@@ -79,6 +79,10 @@ describe('SettingsDefaultsManager', () => {
     expect(SettingsDefaultsManager.loadFromFile(settingsPath)).toMatchObject(defaults);
   });
 
+  it('ships deliverables capture off: the lean fork has no My Work to read the copies', () => {
+    expect(SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_DELIVERABLES_ENABLED).toBe('false');
+  });
+
   it('ships line anchors off until settings.json turns them on (#4943)', () => {
     expect(SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_LINE_ANCHORS_ENABLED).toBe('false');
     expect(SettingsDefaultsManager.loadFromFile(settingsPath).CLAUDE_MEM_LINE_ANCHORS_ENABLED).toBe('false');

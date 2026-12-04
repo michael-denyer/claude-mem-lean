@@ -5,7 +5,6 @@ import { TIMING } from '../constants/timing';
 import { itemDeletedTarget } from '../utils/feed-deletion';
 import { removeSessionRows, sessionDeletedTarget, sessionRefOf, type SessionRef } from '../utils/sessions';
 import { isSyncStatus, presentSync, type SyncStatusForDisplay } from '../utils/sync-presentation';
-import { startViewerActivity } from '../utils/viewer-activity';
 import { retainLiveRow } from '../utils/live-cache';
 
 export interface MemoryChange { kinds?: string[]; projects?: string[]; reconnect?: boolean }
@@ -134,8 +133,6 @@ export function useSSE(handlers: StreamHandlers) {
       syncEvidence.receivedAt = performance.now();
       refreshSync();
     };
-    const host = window.location.hostname;
-    const stopActivity = startViewerActivity({ enabled: host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' });
 
     // A quiet or disconnected stream can leave an old queue count on screen.
     // Reconcile with the worker, but never overwrite a newer stream event.
@@ -297,7 +294,6 @@ export function useSSE(handlers: StreamHandlers) {
       projectRequestRef.current?.abort();
       clearInterval(statusInterval);
       clearInterval(syncClock);
-      stopActivity();
       statusRequest?.abort();
       window.removeEventListener('focus', refreshProcessingStatus);
       document.removeEventListener('visibilitychange', refreshProcessingStatus);

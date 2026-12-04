@@ -98,7 +98,8 @@ beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'claude-mem-deliverables-repo-'));
   outside = mkdtempSync(join(tmpdir(), 'claude-mem-deliverables-outside-'));
   transcriptPath = join(outside, 'transcript.jsonl');
-  delete process.env.CLAUDE_MEM_DELIVERABLES_ENABLED;
+  // The fork ships capture off; these cases turn it on.
+  process.env.CLAUDE_MEM_DELIVERABLES_ENABLED = 'true';
   workerHostForTest = null;
   loggerSpies = [
     spyOn(logger, 'debug').mockImplementation(() => {}),
@@ -214,7 +215,7 @@ describe('Stop hook deliverables capture', () => {
     expect(existsSync(resolveDeliverablesDir())).toBe(false);
     expect(await spooledEntries('summarize')).toHaveLength(1);
 
-    delete process.env.CLAUDE_MEM_DELIVERABLES_ENABLED;
+    process.env.CLAUDE_MEM_DELIVERABLES_ENABLED = 'true';
     writeFileSync(transcriptPath, [user('Thanks'), assistant([{ type: 'text', text: 'You are welcome.' }]), ''].join('\n'));
     tempSpool.restore();
     tempSpool = useTempHookSpoolDataDir();
