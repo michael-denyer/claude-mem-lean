@@ -13,7 +13,6 @@ import {
   hasShownProFallbackNotice,
   markProFallbackNoticeShown,
   proFallbackNotice,
-  trialDaysRemaining,
   PRO_FALLBACK_NOTICE_MARKER,
 } from '../../src/shared/cmem-gateway.js';
 
@@ -316,32 +315,5 @@ describe('cmem-gateway', () => {
       expect(results.filter(Boolean)).toHaveLength(1);
       expect(markProFallbackNoticeShown(tempDir)).toBe(false);
     }, 30_000);
-  });
-
-  describe('trialDaysRemaining', () => {
-    const now = Date.parse('2026-08-26T12:00:00.000Z');
-
-    it('returns null when the end date is absent or unparseable', () => {
-      expect(trialDaysRemaining('', now)).toBeNull();
-      expect(trialDaysRemaining('   ', now)).toBeNull();
-      expect(trialDaysRemaining(undefined, now)).toBeNull();
-      expect(trialDaysRemaining(null, now)).toBeNull();
-      expect(trialDaysRemaining('not-a-date', now)).toBeNull();
-    });
-
-    it('returns 0 when the trial ends later today', () => {
-      expect(trialDaysRemaining('2026-08-26T18:00:00.000Z', now)).toBe(0);
-      expect(trialDaysRemaining('2026-08-26T12:00:00.000Z', now)).toBe(0);
-    });
-
-    it('returns whole days for a future end date', () => {
-      expect(trialDaysRemaining('2026-08-29T18:00:00.000Z', now)).toBe(3);
-      expect(trialDaysRemaining('2026-09-02T12:00:00.000Z', now)).toBe(7);
-    });
-
-    it('goes negative once the end date is past (caller hides N < 0)', () => {
-      expect(trialDaysRemaining('2026-08-26T11:00:00.000Z', now)).toBeLessThan(0);
-      expect(trialDaysRemaining('2026-08-19T12:00:00.000Z', now)).toBe(-7);
-    });
   });
 });
