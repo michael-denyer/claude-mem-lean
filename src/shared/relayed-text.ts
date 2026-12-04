@@ -34,6 +34,18 @@ export function relayedLine(text: string | null | undefined): string {
 }
 
 /**
+ * Caps `text` at `maxUtf16Units` String.length units, the unit context budgets
+ * and host delivery caps count, ending a cut text with `…`. A cut never splits
+ * a surrogate pair.
+ */
+export function clipUtf16(text: string, maxUtf16Units: number): string {
+  if (text.length <= maxUtf16Units) return text;
+  let kept = text.slice(0, Math.max(0, maxUtf16Units - 1));
+  if (/[\uD800-\uDBFF]$/.test(kept)) kept = kept.slice(0, -1);
+  return `${kept.trimEnd()}…`;
+}
+
+/**
  * Where a relayed link may point: the cmem.ai site, OpenRouter (whose remedy
  * pages and model list claude-mem links to), and the claude-mem issue tracker
  * (plan 2026-08-16 §1.1).

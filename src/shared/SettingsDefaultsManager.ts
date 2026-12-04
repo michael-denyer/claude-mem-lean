@@ -3,10 +3,12 @@ import { readFileSync, existsSync, writeFileSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { homedir } from 'os';
 import { HOOK_TIMEOUTS, defaultSessionInitRequestTimeoutMs, getTimeout } from './hook-constants.js';
-import { parseJsonWithBom, writeJsonFileAtomic } from './atomic-json.js';
+import { parseEnv } from 'util';
+import { parseJsonWithBom, stripUtf8Bom, writeJsonFileAtomic } from './atomic-json.js';
 import { isOpenRouterApiUrl } from './openrouter-base-url.js';
 import { settingsTarget, withoutStaleRootCopies } from './settings-document.js';
 import { expandHome } from './expand-home.js';
+import { getDefaultServerPort, getDefaultWorkerPort } from './install-port.js';
 
 // A fresh settings.json is seeded with EVERY default (see loadFromFile), and
 // persisted values then win over DEFAULTS. So any install created after the
@@ -49,9 +51,51 @@ const RETIRED_OPENROUTER_DEFAULT_MODELS: ReadonlySet<string> = new Set([
  * deadline migrations treat a hand-written number as the user choosing it, and
  * anything else is passed through untouched so this never rewrites a value it
  * does not understand.
+ *
+ * Exported for the auto-updater, which reads its own keys from the parsed
+ * document the same way (src/services/auto-update/auto-update-check.ts
+ * readAutoUpdateSettings).
  */
-function coercePersistedSettingValue(value: unknown): unknown {
+export function coercePersistedSettingValue(value: unknown): unknown {
   return typeof value === 'boolean' ? String(value) : value;
+}
+
+// Model policy: claude-mem never pins a dated Claude model id. Defaults use
+// Claude Code's aliases (`haiku`, `sonnet`, `opus`), which resolve to the
+// newest model of that tier, because each new Anthropic release is cheaper or
+// better at the same price. Older installs had `claude-haiku-4-5-20251001`
+// written into settings.json by the default or the installer; rewrite exactly
+// those shipped ids to the alias. A gateway install is left alone, since a custom
+// endpoint serves its own model names: either the saved auth method says gateway,
+// or the claude-mem .env next to settings.json sets ANTHROPIC_BASE_URL (how the
+// installer detects one; such installs often never save the auth method).
+const PINNED_SHIPPED_HAIKU_MODELS: ReadonlySet<string> = new Set([
+  'claude-haiku-4-5-20251001',
+  'claude-haiku-4-5',
+]);
+
+function envFileSetsAnthropicBaseUrl(settingsPath: string): boolean {
+  const envFile = process.env.CLAUDE_MEM_ENV_FILE ?? join(dirname(settingsPath), '.env');
+  try {
+    if (!existsSync(envFile)) return false;
+    // Parse it the way the worker does (EnvManager's parseEnvFile), so this sees
+    // exactly the base URL the worker will use: BOM stripped, empty means unset.
+    const parsed = parseEnv(stripUtf8Bom(readFileSync(envFile, 'utf-8'))) as Record<string, string>;
+    return Boolean(parsed.ANTHROPIC_BASE_URL);
+  } catch {
+    return true;  // unreadable: assume a gateway and leave the model alone
+  }
+}
+
+function hasPinnedShippedHaiku(flatSettings: Record<string, any>, settingsPath: string): boolean {
+  const model = flatSettings.CLAUDE_MEM_MODEL;
+  if (typeof model !== 'string' || !PINNED_SHIPPED_HAIKU_MODELS.has(model.trim())) {
+    return false;
+  }
+  const authMethod = typeof flatSettings.CLAUDE_MEM_CLAUDE_AUTH_METHOD === 'string'
+    ? flatSettings.CLAUDE_MEM_CLAUDE_AUTH_METHOD.trim()
+    : '';
+  return authMethod !== 'gateway' && !envFileSetsAnthropicBaseUrl(settingsPath);
 }
 
 function hasRetiredOpenRouterDefault(flatSettings: Record<string, any>): boolean {
@@ -83,8 +127,9 @@ function hasRetiredOpenRouterDefault(flatSettings: Record<string, any>): boolean
 export const DEFAULT_LLM_TIMEOUT_MS = 180_000;
 
 /**
- * A per-request deadline whose shipped default was raised after installs had
- * seeded the old one. Every settings.json seeded while 30000 was the default
+ * A shipped default that changed after installs had seeded the old one: two
+ * per-request deadlines (below), the image capture switch and the observer
+ * generation budget. Every settings.json seeded while 30000 was the default
  * holds it on disk, and persisted values win over DEFAULTS, so a raise could
  * never reach those installs. The move rewrites the exact string the seeders
  * wrote; any other value, including a hand-written number, is a deliberate
@@ -97,19 +142,44 @@ export const DEFAULT_LLM_TIMEOUT_MS = 180_000;
  * request, one that is too short discards work that may be paid for, and any
  * other value (or the env var) keeps a short one.
  */
-interface RaisedDeadlineDefault {
-  key: 'CLAUDE_MEM_LLM_TIMEOUT_MS' | 'CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS';
+interface ChangedShippedDefault {
+  key:
+    | 'CLAUDE_MEM_LLM_TIMEOUT_MS'
+    | 'CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS'
+    | 'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED'
+    | 'CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS';
   /** The exact string the seeders wrote while it was the default. */
   legacy: string;
   /** Names this key's marker, so each move gets its own one chance. */
   markerTag: string;
+  /** Printed after both values in the log line ('ms' for deadlines). */
+  unit: string;
+  /**
+   * Use the new default only once settings.json holds it. A read-only load or
+   * a failed rewrite then keeps the old value, so the file always says what
+   * the worker does. Required for a switch a user must be able to keep off
+   * by editing the file, such as image capture.
+   */
+  applyOnlyWhenSaved: boolean;
 }
 
-const RAISED_DEADLINE_DEFAULTS: readonly RaisedDeadlineDefault[] = [
+const CHANGED_SHIPPED_DEFAULTS: readonly ChangedShippedDefault[] = [
   // Seeded from #4125 (13.25.2) until #4278.
-  { key: 'CLAUDE_MEM_LLM_TIMEOUT_MS', legacy: '30000', markerTag: 'llm-timeout-migrated-v1' },
+  { key: 'CLAUDE_MEM_LLM_TIMEOUT_MS', legacy: '30000', markerTag: 'llm-timeout-migrated-v1', unit: 'ms', applyOnlyWhenSaved: false },
   // Seeded from #4136 until the field pass got the same deadline.
-  { key: 'CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS', legacy: '30000', markerTag: 'field-optimize-timeout-migrated-v1' },
+  { key: 'CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS', legacy: '30000', markerTag: 'field-optimize-timeout-migrated-v1', unit: 'ms', applyOnlyWhenSaved: false },
+  // Seeded 'false' from #4341 (image capture, off) until capture became on by
+  // default. No viewer switch existed before then, so a saved 'false' is almost
+  // always the seeded value. A 'false' typed by hand reads the same and moves
+  // too; typing it changed nothing while 'false' was the default. After this
+  // one move, a 'false' saved by the "Keep images" switch or by hand stays.
+  { key: 'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED', legacy: 'false', markerTag: 'media-capture-default-on-v1', unit: '', applyOnlyWhenSaved: true },
+  // Seeded '400000' from #3800 until the default came down to 100000 (#5023):
+  // an observer turn measured about 100K tokens at 400000 and about 26K at
+  // 100000. Any other saved value is a deliberate choice and stays. A budget
+  // too long only costs tokens, so a failed rewrite may use the new default in
+  // memory, like the deadlines.
+  { key: 'CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS', legacy: '400000', markerTag: 'observer-max-conversation-chars-v1', unit: ' chars', applyOnlyWhenSaved: false },
 ];
 
 // Present ⇔ this settings file has had its one chance at the move for that key.
@@ -118,11 +188,11 @@ const RAISED_DEADLINE_DEFAULTS: readonly RaisedDeadlineDefault[] = [
 // holds a value the move leaves alone: after a saved rewrite, or when there was
 // nothing to move. It is never written after a failed rewrite, so a read-only
 // settings.json keeps getting the new default in memory.
-function raisedDefaultMarkerPath(settingsPath: string, raised: RaisedDeadlineDefault): string {
+function raisedDefaultMarkerPath(settingsPath: string, raised: ChangedShippedDefault): string {
   return join(dirname(settingsPath), `.${basename(settingsPath)}.${raised.markerTag}`);
 }
 
-function markRaisedDefaultDone(settingsPath: string, raised: RaisedDeadlineDefault): void {
+function markRaisedDefaultDone(settingsPath: string, raised: ChangedShippedDefault): void {
   try {
     writeFileSync(raisedDefaultMarkerPath(settingsPath, raised), new Date().toISOString(), {
       encoding: 'utf-8',
@@ -141,6 +211,7 @@ function markRaisedDefaultDone(settingsPath: string, raised: RaisedDeadlineDefau
 const raisedDefaultFailuresReported = new Set<string>();
 
 export interface SettingsDefaults {
+  CLAUDE_MEM_SKILLS_DISABLED: string;
   CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED: string;
   CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: string;
   CLAUDE_MEM_MEMORY_WATCH_ROOTS: string;
@@ -150,6 +221,7 @@ export interface SettingsDefaults {
   CLAUDE_MEM_CONTEXT_PROJECTS: string;
   CLAUDE_MEM_WORKER_PORT: string;
   CLAUDE_MEM_WORKER_HOST: string;
+  CLAUDE_MEM_WORKER_URL: string;
   CLAUDE_MEM_WORKER_INGEST_TOKEN: string;
   CLAUDE_MEM_WORKER_INGEST_MAX_BYTES: string;
   CLAUDE_MEM_HOOK_SPOOL_TRANSPORT: string;
@@ -157,13 +229,21 @@ export interface SettingsDefaults {
   CLAUDE_MEM_PUBLIC_URL: string;
   CLAUDE_MEM_API_TIMEOUT_MS: string;
   CLAUDE_MEM_SESSION_INIT_TIMEOUT_MS: string;
+  CLAUDE_MEM_HOOK_HANDOFF_TIMEOUT_MS: string;
   CLAUDE_MEM_IDLE_EXIT_SEC: string;  // Worker idle-exit window in seconds; '0' (default) = never idle-exit.
   CLAUDE_MEM_SKIP_TOOLS: string;
   CLAUDE_MEM_SKIP_BASH_PATTERNS: string;
+  CLAUDE_MEM_SKIP_BASH_PATTERNS_MATCH_EVERY_SEGMENT: string;  // 'true' = skip a shell command only when every part of it matches CLAUDE_MEM_SKIP_BASH_PATTERNS
   CLAUDE_MEM_SKIP_SUBAGENT_OBSERVATIONS: string;  // #2736 — skip ALL subagent observations (agent id AND agent type present)
   CLAUDE_MEM_SKIP_AGENT_TYPES: string;            // #2736 — comma-separated subagent agent_type values to skip (e.g. workflow-subagent,Explore)
   CLAUDE_MEM_CAPTURE_ADVISOR_CALLS: string;       // #3165 — record Claude Code `advisor` tool calls (advice text) at Stop
+  CLAUDE_MEM_DELIVERABLES_ENABLED: string;        // Stop hook copies the turn's deliverables into ~/.claude-mem/deliverables/<project>/ and My Work links them
   CLAUDE_MEM_PROVIDER: string;
+  CLAUDE_MEM_PROVIDER_BY_SOURCE: string;          // JSON object mapping a platform source to a provider, e.g. {"codex":"codex"}; empty = off, global provider for every source
+  CLAUDE_MEM_OBSERVER_ENABLED: string;
+  CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS: string;
+  CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: string;
+  CLAUDE_MEM_MEDIA_INFERENCE_ENABLED: string;
   CLAUDE_MEM_CODEX_MODEL: string;
   CLAUDE_MEM_CODEX_PATH: string;
   CLAUDE_MEM_CODEX_REASONING_EFFORT: string;
@@ -190,7 +270,14 @@ export interface SettingsDefaults {
   CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: string;
   CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: string;
   CLAUDE_MEM_OPENAI_COMPAT_MODEL: string;
+  CLAUDE_MEM_OPENAI_COMPAT_DEFAULT_MODEL: string;
+  CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION: string;
+  CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_HOST: string;
+  // JSON provider id → { baseUrl, modelMap?, keyIndexes? }; file/env only; '' = off.
+  CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS: string;
   CLAUDE_MEM_OPENAI_COMPAT_REASONING: string;
+  CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: string;
+  CLAUDE_MEM_OPENAI_COMPAT_OBSERVATION_BATCH_SIZE: string;
   // Quota fallback. Both empty (the default) = off: dispatch is unchanged.
   CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: string;
   CLAUDE_MEM_QUOTA_FALLBACK_MODEL: string;
@@ -224,7 +311,11 @@ export interface SettingsDefaults {
   CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT: string;
   CLAUDE_MEM_WELCOME_HINT_ENABLED: string;
   CLAUDE_MEM_WORK_STATE_ENABLED: string;
+  CLAUDE_MEM_WORK_STATE_BATCH_ENABLED: string;  // 'true' = advertise the grouped `items` form of work_state_write
+  CLAUDE_MEM_AUTO_CLEAR_ENABLED: string;
+  CLAUDE_MEM_AUTO_CLEAR_PERCENT: string;
   CLAUDE_MEM_FILE_READ_GATE_ENABLED: string;
+  CLAUDE_MEM_LINE_ANCHORS_ENABLED: string;
   CLAUDE_MEM_FOLDER_CLAUDEMD_ENABLED: string;
   CLAUDE_MEM_FOLDER_USE_LOCAL_MD: string;  
   CLAUDE_MEM_TRANSCRIPTS_ENABLED: string;  
@@ -249,7 +340,10 @@ export interface SettingsDefaults {
   CLAUDE_MEM_FOLDER_MD_SKELETON_DENYLIST: string;
   CLAUDE_MEM_SEMANTIC_INJECT: string;        
   CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: string;  
+  CLAUDE_MEM_SEMANTIC_INJECT_MAX_PER_SESSION: string;
   CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: string;
+  CLAUDE_MEM_SEMANTIC_INJECT_OBSERVATION_TYPES: string;
+  CLAUDE_MEM_SEMANTIC_INJECT_OBSERVATION_CONCEPTS: string;
   CLAUDE_MEM_TIER_ROUTING_ENABLED: string;
   CLAUDE_MEM_TIER_SIMPLE_MODEL: string;
   CLAUDE_MEM_TIER_SUMMARY_MODEL: string;
@@ -266,22 +360,38 @@ export interface SettingsDefaults {
   CLAUDE_MEM_CHROMA_PREWARM_TIMEOUT_MS: string;
   CLAUDE_MEM_CHROMA_MUTATION_TIMEOUT_MS: string;
   CLAUDE_MEM_CHROMA_MAX_PENDING_MUTATIONS: string;
+  CLAUDE_MEM_CHROMA_BACKFILL_PAUSE_RATIO: string; // bulk backfill sleeps write-time x ratio per row; 0 = off, 0-10
+  CLAUDE_MEM_CHROMA_PROCESS_NICE: string;         // niceness for chroma-mcp (non-Windows, needs `nice`); 0 = off, 0-19
+  CLAUDE_MEM_CHROMA_MAX_THREADS: string;          // opt-in thread & Linux CPU-affinity cap for chroma-mcp; 0 = off (default), max 8192
+  CLAUDE_MEM_CHROMA_EXCLUDE_NEWER: string;        // uvx --exclude-newer cutoff for chroma-mcp; 'default' = this release's, '' = off
   CLAUDE_MEM_CHROMA_EMBEDDING_FUNCTION: string;  // chroma-mcp embedding function for new collections
   CLAUDE_MEM_SERVER_VECTOR_SEARCH: string;       // server search by meaning: 'auto', 'true' or 'false'
-  CLAUDE_MEM_EMBEDDING_BACKFILL_THREADS: string; // CPU threads for embedding stored rows; '' = half, 0 = all
+  CLAUDE_MEM_EMBEDDING_BACKFILL_THREADS: string; // hosted server only (local Chroma uses CLAUDE_MEM_CHROMA_MAX_THREADS): CPU threads for embedding stored rows; '' = half, 0 = all
   CLAUDE_MEM_EMBEDDING_MODEL: string;            // in-process embedding model for server search by meaning
   CLAUDE_MEM_CHROMA_UVX_PATH: string;            // uvx binary (or its folder) to launch chroma-mcp with
   CLAUDE_MEM_SEARCH_RECENCY_DAYS: string;        // Implicit 90-day recency window on date-less semantic searches (#4770); 0 = no window
+  CLAUDE_MEM_SEARCH_MAX_DISTANCE: string;
   CLAUDE_MEM_LLM_TIMEOUT_MS: string;
   CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS: string;
+  CLAUDE_MEM_FIELD_CONDENSE_ENABLED: string;
+  CLAUDE_MEM_FIELD_CONDENSE_MAX_THINKING_TOKENS: string;
+  CLAUDE_MEM_FIELD_CONDENSE_MAX_REPLY_CHARS: string;
   CLAUDE_MEM_LLM_STREAM_IDLE_TIMEOUT_MS: string;
   CLAUDE_MEM_WORKER_HEARTBEAT_STALE_MS: string;
-  // Observation TV remote broadcast. EMPTY = OFF: the read-only guard is not
-  // mounted and the worker behaves exactly as before. Set (with a non-loopback
-  // CLAUDE_MEM_WORKER_HOST) to expose ONLY /tv, /tv.html, /stream and
-  // GET /api/observations to holders of this secret. Mint with:
+  // Local API token (#5141), for hosts with more than one OS user. EMPTY = OFF:
+  // nothing changes. Set, the worker API and the MCP HTTP transport refuse a
+  // request that does not carry it (X-Claude-Mem-Token or Authorization:
+  // Bearer), except GET /api/health and the MCP /health. The viewer opens as
+  // /?token=... File-only: HTTP cannot write it and the environment does not
+  // switch it. Read once at boot; restart to change. Mint with:
   //   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-  CLAUDE_MEM_TV_TOKEN: string;
+  CLAUDE_MEM_LOCAL_API_TOKEN: string;
+  // The one non-loopback worker that may receive that token (#6390). EMPTY = none,
+  // so the token stays on loopback and nothing changes. It must equal
+  // CLAUDE_MEM_WORKER_HOST exactly, or no client sends the token: a token that
+  // settings.json holds for one worker must never reach a host the user did not
+  // name. File-only, like the token it accompanies.
+  CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST: string;
   // claude-mem sign-in funnel state, written by the installer's browser-login
   // step (install.ts promptBrowserLogin/completeTrialPairing). Declared here so
   // loadFromFile round-trips them instead of dropping unknown keys.
@@ -289,6 +399,14 @@ export interface SettingsDefaults {
   CLAUDE_MEM_PRO_TRIAL_AT: string;
   CLAUDE_MEM_PRO_TRIAL_STATE: string;
   CLAUDE_MEM_PRO_TRIAL_ENDS_AT: string;
+  // The installer's optional email opt-in (install.ts promptEmailOptIn).
+  // Declared so loadFromFile round-trips them: a dropped email would re-ask
+  // and POST the waitlist again.
+  CLAUDE_MEM_ONLINE_SIGNUP_EMAIL: string;
+  CLAUDE_MEM_ONLINE_SIGNUP_NOTE: string;
+  CLAUDE_MEM_ONLINE_SIGNUP_AT: string;
+  CLAUDE_MEM_ONLINE_SIGNUP_SENT: string;
+  CLAUDE_MEM_CLAUDE_AUTO_MEMORY_DISABLED: string;
   CLAUDE_MEM_PRO_PLAN: string;
   CLAUDE_MEM_PRO_FALLBACK_AT: string;
   // The gateway's own words for the rejection that set CLAUDE_MEM_PRO_FALLBACK_AT,
@@ -303,6 +421,8 @@ export interface SettingsDefaults {
   CLAUDE_MEM_PRO_MEMORY_KEY: string;
   CLAUDE_MEM_PRO_MEMORY_BASE_URL: string;
   CLAUDE_MEM_PRO_MEMORY_MODEL: string;
+  CLAUDE_MEM_CORPUS_AGENT: string;
+  CLAUDE_MEM_API_AGENT_EXTRA_BODY: string;
   // Automatic local DB snapshots (BackupManager). Opt-in via ENABLED.
   CLAUDE_MEM_BACKUP_ENABLED: string;
   CLAUDE_MEM_BACKUP_INTERVAL_HOURS: string;
@@ -366,23 +486,35 @@ export interface SettingsDefaults {
   CLAUDE_MEM_DEDUP_MIN_PROJECT_DOCS: string;       // cold-start: skip fuzzy Tier-1 below N docs/project (IDF unreliable)
   CLAUDE_MEM_DEDUP_MAX_SCAN: string;               // cap Tier-1 candidate scan per insert (logged when hit)
   CLAUDE_MEM_DEDUP_MAX_BACKFILL_ROWS: string;      // dedup-scan safety valve: skip a project larger than this (avoids OOM)
+  CLAUDE_MEM_TOOL_USES_SEARCH_ENABLED: string; // opt-in raw-tool full-text index; applied on worker restart
   CLAUDE_MEM_TOOL_USES_RETENTION_DAYS: string;     // 0 = keep tool_uses forever; N = at worker start, drop rows older than N days that are linked to an observation
+  CLAUDE_MEM_LOG_RETENTION_DAYS: string;           // 0 = keep daily logs forever; N = the worker deletes claude-mem-YYYY-MM-DD.log files older than N days, 5 min after start and daily
   CLAUDE_MEM_WORKER_AUTOSTART: string;
+  // Daily update to the release the owner promotes (src/services/auto-update/).
+  // SettingsRoutes FILE_ONLY_SETTING_KEYS keeps HTTP from writing them. The
+  // updater reads CLAUDE_MEM_AUTO_UPDATE from the file and the environment,
+  // and the release URL from the file alone (auto-update-check.ts readAutoUpdateSettings).
+  CLAUDE_MEM_AUTO_UPDATE: string;
+  CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: string;
   CLAUDE_MEM_PROJECT_NAME_SOURCE: string;
 }
 
 export class SettingsDefaultsManager {
   private static readonly DEFAULTS: SettingsDefaults = {
+    CLAUDE_MEM_SKILLS_DISABLED: '',
     CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED: 'true',
     CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'true',
     // Explicit JSON [{path, project, platformSource?}]. Empty means no files imported.
     CLAUDE_MEM_MEMORY_WATCH_ROOTS: '',
-    CLAUDE_MEM_MODEL: 'claude-haiku-4-5-20251001',
+    // Never a dated id: `haiku` is Claude Code's alias for the newest Haiku, so the
+    // note-taker moves to each new (cheaper) release on its own. See CLAUDE.md, Model policy.
+    CLAUDE_MEM_MODEL: 'haiku',
     CLAUDE_MEM_CONTEXT_OBSERVATIONS: '25',
     CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES: 'false',
     CLAUDE_MEM_CONTEXT_PROJECTS: 'current', // 'current' = this checkout only; 'all' = SessionStart context spans every project
-    CLAUDE_MEM_WORKER_PORT: String(37700 + ((process.getuid?.() ?? 77) % 100)),
+    CLAUDE_MEM_WORKER_PORT: String(getDefaultWorkerPort()),
     CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
+    CLAUDE_MEM_WORKER_URL: '',
     CLAUDE_MEM_WORKER_INGEST_TOKEN: '',
     CLAUDE_MEM_WORKER_INGEST_MAX_BYTES: '5242880',
     CLAUDE_MEM_HOOK_SPOOL_TRANSPORT: 'auto',
@@ -394,6 +526,7 @@ export class SettingsDefaultsManager {
                                 // https://37700.host.<user>.<domain>). Empty => localhost.
     CLAUDE_MEM_API_TIMEOUT_MS: String(getTimeout(HOOK_TIMEOUTS.API_REQUEST)),
     CLAUDE_MEM_SESSION_INIT_TIMEOUT_MS: String(defaultSessionInitRequestTimeoutMs()),  // 10s; 7s on Windows, whose hook start-up the budget never sees
+    CLAUDE_MEM_HOOK_HANDOFF_TIMEOUT_MS: '250',
     // Worker idle exit (opt-in; minimum 60): after this many seconds with no
     // session activity, no queued work, no open or recent requests and no AI
     // interaction, the worker shuts itself down through the graceful stop
@@ -403,14 +536,28 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_IDLE_EXIT_SEC: '0',
     CLAUDE_MEM_SKIP_TOOLS: 'ListMcpResourcesTool,SlashCommand,Skill,TodoWrite,AskUserQuestion',
     CLAUDE_MEM_SKIP_BASH_PATTERNS: '',  // Regex matched against a shell command (Bash; PowerShell; Codex exec_command); when it matches, the observation is skipped. Empty = capture every command. Use alternation for several patterns, e.g. ^(ls|cat|pwd)\b
+    CLAUDE_MEM_SKIP_BASH_PATTERNS_MATCH_EVERY_SEGMENT: 'false',  // Opt in to matching every segment of a simple compound shell command. It only ever skips fewer commands: any `$`, backslash or other syntax it will not guess about keeps the command.
     CLAUDE_MEM_SKIP_SUBAGENT_OBSERVATIONS: 'false',  // #2736 — default off preserves current behavior; set 'true' to skip every subagent observation (recommended for heavy Dynamic Workflows users)
     CLAUDE_MEM_SKIP_AGENT_TYPES: '',                 // #2736 — default empty preserves current behavior; recommended value 'workflow-subagent' to drop Dynamic Workflows fan-out noise
     CLAUDE_MEM_CAPTURE_ADVISOR_CALLS: 'false',       // #3165 — opt-in: the Stop hook scans the transcript's tail for advisor calls and stores the advice locally (worker runtime only)
+    CLAUDE_MEM_DELIVERABLES_ENABLED: 'true',         // 'false' = the Stop hook neither copies deliverables into the bucket nor records them; files already in the bucket stay
     // Deliberate divergence from the installer prompt: the interactive
     // provider prompt defaults to 'cmem' (the hosted observer), but headless
     // installs land here — no delivered key exists headlessly, so the settings
     // default stays 'claude'.
     CLAUDE_MEM_PROVIDER: 'claude',
+    CLAUDE_MEM_PROVIDER_BY_SOURCE: '',
+    CLAUDE_MEM_OBSERVER_ENABLED: 'true',  // 'false' disables new observation and session-summary capture calls
+    // Image capture is on: the viewer's "Keep images" switch turns it off.
+    // No total local cap, by the owner's call (2026-11-05): each image is
+    // bounded (MEDIA_LIMITS in media-contract.ts: 3 MiB canonical, 256 KiB
+    // model copy), an event keeps at most 4, and the local database and
+    // transcripts have no total cap either. Images stay until their event is
+    // deleted. Installs seeded with 'false' move once (CHANGED_SHIPPED_DEFAULTS).
+    CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'true',
+    CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS: 'false',
+    // Stays off: sending images to the observer model is separate and paid.
+    CLAUDE_MEM_MEDIA_INFERENCE_ENABLED: 'false',
     CLAUDE_MEM_CODEX_MODEL: '', // Empty uses the Codex default model.
     CLAUDE_MEM_CODEX_PATH: 'codex',
     CLAUDE_MEM_CODEX_REASONING_EFFORT: 'low',
@@ -439,13 +586,20 @@ export class SettingsDefaultsManager {
     // Settings file or env only (never the HTTP settings API); never sent to the cmem gateway.
     CLAUDE_MEM_OPENROUTER_EXTRA_BODY: '',
     CLAUDE_MEM_OPENROUTER_REASONING_EFFORT: '',  // none | minimal | low | medium | high. Empty disables reasoning on openrouter.ai and the cmem gateway. A set effort is openrouter.ai only.
-    CLAUDE_MEM_OPENAI_COMPAT_PRESET: '',  // Named endpoint preset for the openai-compatible provider (nvidia-nim, deepseek, groq, together, vllm, ollama, lmstudio). Empty = 'custom', configure the base URL by hand.
+    CLAUDE_MEM_OPENAI_COMPAT_PRESET: '',  // Named endpoint preset for the openai-compatible provider (nvidia-nim, deepseek, groq, together, vllm, ollama, lmstudio, rapidmlx). Empty = 'custom', configure the base URL by hand.
     CLAUDE_MEM_OPENAI_COMPAT_API_KEY: '',  // Key for the openai-compatible provider. Never shares the OpenRouter key or its attribution headers.
     CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: '',  // Optional extra keys (newline/comma separated) for the openai-compatible provider.
     CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: '',  // OpenAI-compatible base URL, e.g. https://integrate.api.nvidia.com/v1. Overrides the preset's base URL when set.
     CLAUDE_MEM_OPENAI_COMPAT_MODEL: '',  // Model id passed verbatim. Empty = the preset's default model.
+    CLAUDE_MEM_OPENAI_COMPAT_DEFAULT_MODEL: '',  // Override of the implicit default chain (last served, then preset.defaultModel): empty keeps it, 'none' removes both, any other id replaces both.
+    CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION: 'false',  // opt-in: use the model selected in the host session
+    CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_HOST: 'false',  // opt-in: read host configured model
+    // JSON provider id → { baseUrl, modelMap?, keyIndexes? }; file/env only; empty = off.
+    CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS: '',
+    CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: '',
     CLAUDE_MEM_OPENAI_COMPAT_REASONING: '',  // off | on. Empty = off: every openai-compatible request sends reasoning:{enabled:false}. "on" leaves reasoning to the endpoint.
-    CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: 'claude',  // 'claude' (the Anthropic plan; '' means this too) | 'gemini' | 'openrouter' | 'openai-compatible' | 'off': where observer work goes while the selected provider cannot serve (spent allowance, rate limit or over capacity past its retries, outage, repeated unusable replies). Claude is used only when a Claude login or key exists
+    CLAUDE_MEM_OPENAI_COMPAT_OBSERVATION_BATCH_SIZE: '1', // Queued same-context events per observer prompt (1-32); opt-in.
+    CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: 'claude',  // 'claude' (the Anthropic plan; '' means this too) | 'codex' (the local Codex CLI's ChatGPT login) | 'gemini' | 'openrouter' | 'openai-compatible' | 'off': where observer work goes while the selected provider cannot serve (spent allowance, rate limit or over capacity past its retries, outage, repeated unusable replies). Claude is used only when a Claude login or key exists; Codex only when a ChatGPT login exists. Values: QUOTA_FALLBACK_OPTIONS in src/ui/provider-options.ts
     CLAUDE_MEM_QUOTA_FALLBACK_MODEL: '',     // Claude model for a Claude fallback run; '' = CLAUDE_MEM_MODEL and tier routing. Ignored for other fallbacks (only ClaudeProvider reads modelOverride)
     CLAUDE_MEM_QUOTA_FALLBACK_AUTH_METHOD: '', // '' (off) | 'subscription' | 'api-key': the Claude credential to run on while the primary one is held for quota. 'subscription': the Claude Code login, for a spent ANTHROPIC_API_KEY. 'api-key': ANTHROPIC_FALLBACK_API_KEY from .env, for a login that is spent or paused by the quota guard. Tried before CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER
     CLAUDE_MEM_QUOTA_THRESHOLD_FIVE_HOUR: '0.95',          // Quota guard (#4230): subscription observer stops at this utilization of the window. A provider rejection always stops it
@@ -474,7 +628,11 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT: 'true',
     CLAUDE_MEM_WELCOME_HINT_ENABLED: 'false',
     CLAUDE_MEM_WORK_STATE_ENABLED: 'true',  // 'false' = no work-state section at SessionStart and no work_state_* MCP tools, for hosts that track work their own way
+    CLAUDE_MEM_WORK_STATE_BATCH_ENABLED: 'false',  // opt-in grouped writes: only 'true' adds the `items` form to work_state_write
+    CLAUDE_MEM_AUTO_CLEAR_ENABLED: 'false', // Claude Code mod (src/mods/auto-clear, in plugin/hooks/hooks-module.js): at CLAUDE_MEM_AUTO_CLEAR_PERCENT of the context window, Claude saves its work state, then /clear runs and a continuation prompt built from that save is sent ("continue" when the save left its blanks out). Off unless set to 'true'. Needs work state on
+    CLAUDE_MEM_AUTO_CLEAR_PERCENT: '40',    // Context window use (1-95) that starts the auto-clear. 40: the maintainer's choice (raised from 33 on 2026-11-17); src/mods/auto-clear/settings.ts keeps the same value
     CLAUDE_MEM_FILE_READ_GATE_ENABLED: 'true',  // 'false' = never block a full-file Read; the file's observation timeline is still added as context
+    CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'false',  // #4943, opt-in: the worker records line anchors in observation metadata and the file-context timeline shows where that code is now (@L123) or "(code changed since)". Only 'true' turns it on
     CLAUDE_MEM_FOLDER_CLAUDEMD_ENABLED: 'false',
     CLAUDE_MEM_FOLDER_USE_LOCAL_MD: 'false',  // When true, writes to CLAUDE.local.md instead of CLAUDE.md
     CLAUDE_MEM_TRANSCRIPTS_ENABLED: 'true',
@@ -485,7 +643,11 @@ export class SettingsDefaultsManager {
     // plan), so capture is opt-in (Wave 3 gate R4-5).
     CLAUDE_MEM_CODEX_SUBAGENT_INGESTION: 'false',
     CLAUDE_MEM_MAX_CONCURRENT_AGENTS: '2',  // Max concurrent Claude SDK agent subprocesses
-    CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS: '400000',  // Retire an observer conversation past this size and start a fresh generation (#3800)
+    // Retire an observer conversation past this size and start a fresh generation (#3800).
+    // 100000, not the first default of 400000: #5023 measured about 100K tokens per
+    // observer turn at 400000 and about 26K at 100000. Installs seeded with '400000'
+    // move once (CHANGED_SHIPPED_DEFAULTS).
+    CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS: '100000',
     CLAUDE_MEM_OBSERVER_THINKING: 'disabled',  // Observer thinking param: 'disabled' (shipped) | 'adaptive' | 'enabled[:budget]' | 'omit' — an always-thinking gateway upstream rejects 'disabled' with 400/1210 (#4732)
     CLAUDE_MEM_OBSERVER_CONTEXT_WINDOW: '',  // Observer model context window in tokens; '' = resolve it (OpenRouter catalogue, Gemini/Claude maps). Lowers the budget above to half the window (#3625)
     CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS: '4096',  // max_tokens / max_completion_tokens / Gemini maxOutputTokens on every HTTP observer request (#3868)
@@ -495,14 +657,17 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_REDACT_DISABLED_BUILTINS: '',              // CSV of built-in pattern names to disable, e.g. 'jwt,slack_token'
     CLAUDE_MEM_REDACT_CUSTOM_PATTERNS: '[]',              // JSON array of { name, regex } objects
     CLAUDE_MEM_REDACT_LOG_MATCHES: 'false',               // Log pattern,count per invocation (no payload)
-    CLAUDE_MEM_REDACT_GENERIC_ENABLED: 'false',           // #4745 — opt-in: also redact un-prefixed credentials (password=, *_TOKEN=, *_SECRET=, *_API_KEY=, Authorization: Bearer)
+    CLAUDE_MEM_REDACT_GENERIC_ENABLED: 'false',           // #4745 — opt-in: also redact un-prefixed credentials (password=, *_TOKEN=, *_SECRET=, *_API_KEY=, Authorization: Bearer, Authorization: Basic)
     CLAUDE_MEM_EXCLUDED_PROJECTS: '',  // Comma-separated glob patterns for excluded project paths
-    CLAUDE_MEM_PROJECT_ENVIRONMENTS: '[]',  // JSON array of {"name","patterns"}: directories matching an environment's globs share one project named after it
+    CLAUDE_MEM_PROJECT_ENVIRONMENTS: '[]',  // JSON array of {"name","patterns","inherit"?}: directories matching an environment's globs share one project named after it; an explicit inherit list replaces the derived read keys ([] reads only the environment)
     CLAUDE_MEM_FOLDER_MD_EXCLUDE: '[]',  // JSON array of folder paths to exclude from CLAUDE.md generation
     CLAUDE_MEM_FOLDER_MD_SKELETON_DENYLIST: '[]',  // #2400 — JSON array of glob patterns; when a folder matches AND its generated CLAUDE.md would be empty/skeleton, skip injection (avoids polluting non-content dirs with empty skeletons). Default [] preserves existing behavior.
     CLAUDE_MEM_SEMANTIC_INJECT: 'false',             // Inject relevant past observations on every UserPromptSubmit (experimental, disabled by default)
     CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5',           // Top-N most relevant observations to inject per prompt
+    CLAUDE_MEM_SEMANTIC_INJECT_MAX_PER_SESSION: '0',
     CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: 'narrative',  // 'narrative' = title + full narrative per match; 'index' = id + title + subtitle, expanded via get_observations
+    CLAUDE_MEM_SEMANTIC_INJECT_OBSERVATION_TYPES: '',
+    CLAUDE_MEM_SEMANTIC_INJECT_OBSERVATION_CONCEPTS: '',
     CLAUDE_MEM_TIER_ROUTING_ENABLED: 'true',         // Route observations to models by complexity
     CLAUDE_MEM_TIER_SIMPLE_MODEL: 'haiku', // Portable tier alias — works across Direct API, Bedrock, Vertex, Azure (see #1463)
     CLAUDE_MEM_TIER_SUMMARY_MODEL: '',                // Empty = use default model for summaries
@@ -519,6 +684,10 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_CHROMA_PREWARM_TIMEOUT_MS: '120000',
     CLAUDE_MEM_CHROMA_MUTATION_TIMEOUT_MS: '600000', // Chroma embedding/index writes can exceed the MCP SDK's 60s default
     CLAUDE_MEM_CHROMA_MAX_PENDING_MUTATIONS: '5000', // Bound burst imports without changing normal live indexing
+    CLAUDE_MEM_CHROMA_BACKFILL_PAUSE_RATIO: '1',     // Bulk backfill sleeps (row write time x ratio) after each row: 1 = at most ~50% duty, 0 = off, max 10. Live sync is never paced
+    CLAUDE_MEM_CHROMA_PROCESS_NICE: '10',            // chroma-mcp starts as `nice -n N uvx ...` where `nice` exists (not Windows). 0 = off, max 19
+    CLAUDE_MEM_CHROMA_MAX_THREADS: '0',              // Opt-in cap on chroma-mcp's embedding threads and Linux CPU affinity (`taskset`). 0 = off: 39f110260 removed an always-on cap that slowed backfill. 2 suits machines where chroma-mcp pins cores (#6365)
+    CLAUDE_MEM_CHROMA_EXCLUDE_NEWER: 'default',      // uvx --exclude-newer cutoff that freezes chroma-mcp's resolve (#3610). Not a date: this file seeds every default, and a seeded date would never follow a release's bump. '' = off (mirrors without PEP 700 upload times); or a YYYY-MM-DD date / RFC 3339 timestamp
     // Embedding function used when creating the Chroma collection. 'default' is
     // the local all-MiniLM-L6-v2 (English-tuned). The pinned chroma-mcp also
     // accepts 'openai', 'cohere', 'jina', 'voyageai' and 'roboflow'; those are
@@ -536,7 +705,10 @@ export class SettingsDefaultsManager {
     // current model (search by meaning just turned on, or the model changed)
     // embeds them in the background, which can take hours on a large store.
     // That start caps the embedder at this many CPU threads until the next
-    // restart: empty is half the machine's threads, 0 is every thread.
+    // restart: empty is half the machine's threads, 0 is every thread. This
+    // applies to the hosted server only: local Chroma uses
+    // CLAUDE_MEM_CHROMA_MAX_THREADS, CLAUDE_MEM_CHROMA_PROCESS_NICE, and
+    // CLAUDE_MEM_CHROMA_BACKFILL_PAUSE_RATIO.
     CLAUDE_MEM_EMBEDDING_BACKFILL_THREADS: '',
     // Embedding model the server's search by meaning uses: a key of
     // EMBEDDING_MODELS in src/services/vector/models.ts, which lists them and
@@ -547,22 +719,28 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_EMBEDDING_MODEL: 'all-MiniLM-L6-v2',
     CLAUDE_MEM_CHROMA_UVX_PATH: '',            // Empty = search uv's install folders, then PATH (#4195)
     CLAUDE_MEM_SEARCH_RECENCY_DAYS: '90',      // Date-less semantic search only ranks matches from the last N days (#4770). 0 = no window (every match eligible); an explicit dateStart/dateEnd always wins. Restart the worker after changing it
+    CLAUDE_MEM_SEARCH_MAX_DISTANCE: '',       // Empty disables the semantic cutoff; keyword matches are unaffected. Restart after changing it.
     CLAUDE_MEM_LLM_TIMEOUT_MS: String(DEFAULT_LLM_TIMEOUT_MS),  // Per-attempt deadline for non-streamed observer requests (retry.ts); streamed OpenRouter/OpenAI-compatible requests use a 90s idle timeout + 300s cap (streamed-chat-completion.ts)
     CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS: String(DEFAULT_LLM_TIMEOUT_MS),  // Oversized-field condensation deadline (field-optimizer.ts); a request to the same backend, so the same deadline
+    CLAUDE_MEM_FIELD_CONDENSE_ENABLED: 'true',  // 'false' skips the oversized-field condense model call; the field is cut by head/tail elision instead (#6503)
+    CLAUDE_MEM_FIELD_CONDENSE_MAX_THINKING_TOKENS: '',  // Optional streaming thinking-token cap (estimated_tokens) for Claude condense calls; empty = uncapped (#6503)
+    CLAUDE_MEM_FIELD_CONDENSE_MAX_REPLY_CHARS: '',  // Optional streaming reply-character cap (text_delta) for Claude condense calls; empty = uncapped (#6503)
     CLAUDE_MEM_LLM_STREAM_IDLE_TIMEOUT_MS: '90000',  // Streamed request idle window (streamed-chat-completion.ts): silence that ends a stream. Self-hosted backends queue behind a load balancer, and the queue wait reads as idle (#4737) — raise it there. Literal because shared cannot import from the worker; a drift test pins it to the shipped constant
     CLAUDE_MEM_WORKER_HEARTBEAT_STALE_MS: '120000', // A silent worker whose liveness heartbeat is younger than this is slow, not dead (10000-3600000).
-    // Observation TV remote broadcast. EMPTY = OFF: the read-only guard is not
-    // mounted and the worker behaves exactly as before. Set (with a non-loopback
-    // CLAUDE_MEM_WORKER_HOST) to expose ONLY /tv, /tv.html, /stream and
-    // GET /api/observations to holders of this secret. Mint with:
-    //   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-    CLAUDE_MEM_TV_TOKEN: '',
+    CLAUDE_MEM_LOCAL_API_TOKEN: '', // Local API token. Empty = off. See the declaration above.
+    CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST: '', // The one remote worker that may receive it. Empty = loopback only.
     // claude-mem sign-in funnel state: all empty until the installer's
     // browser-login step writes them.
     CLAUDE_MEM_PRO_TRIAL_EMAIL: '',     // Email the sign-in link was sent to (don't-re-nag marker)
     CLAUDE_MEM_PRO_TRIAL_AT: '',        // ISO timestamp of the last sign-in link send
     CLAUDE_MEM_PRO_TRIAL_STATE: '',     // 'link_sent' (started, credentials never picked up) | 'active' (done)
     CLAUDE_MEM_PRO_TRIAL_ENDS_AT: '',   // ISO date the free trial ends (from poll trial.ends_at); '' when absent
+    // Installer email opt-in: empty until someone shares an email.
+    CLAUDE_MEM_ONLINE_SIGNUP_EMAIL: '',
+    CLAUDE_MEM_ONLINE_SIGNUP_NOTE: '',
+    CLAUDE_MEM_ONLINE_SIGNUP_AT: '',
+    CLAUDE_MEM_ONLINE_SIGNUP_SENT: '',  // 'true' once the waitlist accepted it, 'false' to retry next install
+    CLAUDE_MEM_CLAUDE_AUTO_MEMORY_DISABLED: '', // 'true' when install wrote CLAUDE_CODE_DISABLE_AUTO_MEMORY itself; uninstall removes only then
     CLAUDE_MEM_PRO_PLAN: '',            // 'trial' | 'pro' | 'none' — plan reported by the poll on ready
     CLAUDE_MEM_PRO_FALLBACK_AT: '',     // ISO timestamp when the cmem gateway terminally rejected the delivered key and memory fell back to the Anthropic plan; '' = no fallback. Event-driven only (never set from trial dates); cleared by a successful gateway response or fresh installer key material.
     CLAUDE_MEM_PRO_FALLBACK_MESSAGE: '', // The gateway's message for that rejection ('' = plan-neutral notice copy)
@@ -571,6 +749,8 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_PRO_MEMORY_KEY: '',       // One-shot browser-pairing memory key, staged until provider selection (settings.json is chmod 0600 by the installer)
     CLAUDE_MEM_PRO_MEMORY_BASE_URL: '',  // Backend-supplied endpoint paired with CLAUDE_MEM_PRO_MEMORY_KEY
     CLAUDE_MEM_PRO_MEMORY_MODEL: '',     // Backend-supplied model paired with CLAUDE_MEM_PRO_MEMORY_KEY
+    CLAUDE_MEM_CORPUS_AGENT: '', // Which agent answers knowledge-corpus prime/query/reprime: '' uses the Claude Agent SDK (the Claude subscription); 'api' answers over chat completions on the selected openrouter/openai-compatible provider and spends that provider's credit
+    CLAUDE_MEM_API_AGENT_EXTRA_BODY: '', // JSON object merged into every api agent request (corpus), e.g. {"chat_template_kwargs":{"enable_thinking":false}} for vLLM (#6223). Parsed like CLAUDE_MEM_OPENROUTER_EXTRA_BODY; never sets reasoning or response_format. File/env only
     // Automatic local DB snapshots (BackupManager). Off by default; opt-in.
     CLAUDE_MEM_BACKUP_ENABLED: 'false',
     CLAUDE_MEM_BACKUP_INTERVAL_HOURS: '24',   // Snapshot cadence in hours
@@ -583,9 +763,9 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_TELEGRAM_WRAPUP_ROUTES: '{}', // JSON project-to-Telegram-route map; entries may carry bot-token overrides.
     CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: 'security_alert,sensitive',
     CLAUDE_MEM_TELEGRAM_TRIGGER_CONCEPTS: '',
-    CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED: 'true',
-    // Pilot agents: LFG + Orifice. Empty list = no writes.
-    CLAUDE_MEM_GROK_BOT_AWARENESS_AGENT_IDS: '521e962d-2ec3-4488-bfbc-54d5209ce118,95601360-61f7-4fd9-bb3a-2c976b2b85c0',
+    CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED: 'false',
+    // Opt-in agent IDs. Empty list = no writes.
+    CLAUDE_MEM_GROK_BOT_AWARENESS_AGENT_IDS: '',
     CLAUDE_MEM_GROK_BOT_AWARENESS_TRIGGER_TYPES: 'decision,bugfix,security_alert,sensitive',
     CLAUDE_MEM_GROK_BOT_AWARENESS_TRIGGER_CONCEPTS: '',
     // Optional brainbeat webhook: awareness-trigger matches are POSTed here
@@ -622,16 +802,16 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_REDIS_HOST: '127.0.0.1',
     CLAUDE_MEM_REDIS_PORT: '6379',
     CLAUDE_MEM_REDIS_MODE: 'external',
-    CLAUDE_MEM_QUEUE_REDIS_PREFIX: `claude_mem_${process.env.CLAUDE_MEM_WORKER_PORT ?? String(37700 + ((process.getuid?.() ?? 77) % 100))}`,
+    CLAUDE_MEM_QUEUE_REDIS_PREFIX: `claude_mem_${process.env.CLAUDE_MEM_WORKER_PORT ?? String(getDefaultWorkerPort())}`,
     CLAUDE_MEM_AUTH_MODE: 'api-key',
     CLAUDE_MEM_RUNTIME: 'worker',
     // Phase 1a (cmem-sdk rename): canonical server settings keys. Hooks read
     // these first; the legacy `*_BETA_*` defaults below remain so existing
     // settings.json files still resolve correctly.
-    CLAUDE_MEM_SERVER_URL: `http://127.0.0.1:${process.env.CLAUDE_MEM_SERVER_PORT ?? String(37877 + ((process.getuid?.() ?? 77) % 100))}`,  // Default server runtime URL — UID-derived for multi-account isolation
+    CLAUDE_MEM_SERVER_URL: `http://127.0.0.1:${process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort())}`,  // Default server runtime URL — aligned with the per-install port fallback
     CLAUDE_MEM_SERVER_API_KEY: '',                          // Local hook API key, populated by installer when runtime=server
     CLAUDE_MEM_SERVER_PROJECT_ID: '',                       // Default Postgres project_id used by hooks when runtime=server
-    CLAUDE_MEM_SERVER_BETA_URL: `http://127.0.0.1:${process.env.CLAUDE_MEM_SERVER_PORT ?? String(37877 + ((process.getuid?.() ?? 77) % 100))}`,  // Legacy server-beta runtime URL — UID-derived for multi-account isolation
+    CLAUDE_MEM_SERVER_BETA_URL: `http://127.0.0.1:${process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort())}`,  // Legacy server-beta runtime URL — aligned with the per-install port fallback
     CLAUDE_MEM_SERVER_BETA_API_KEY: '',                     // Legacy local hook API key (read as fallback when CLAUDE_MEM_SERVER_API_KEY unset)
     CLAUDE_MEM_SERVER_BETA_PROJECT_ID: '',                  // Legacy Postgres project_id (read as fallback when CLAUDE_MEM_SERVER_PROJECT_ID unset)
     CLAUDE_MEM_DEDUP_ENABLED: 'false',                      // #3038 — opt-in; Tier-0 exact auto-merge + Tier-1 review-only candidates
@@ -641,8 +821,17 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_DEDUP_MIN_PROJECT_DOCS: '10',            // cold-start gate: IDF unreliable below ~10 docs/project
     CLAUDE_MEM_DEDUP_MAX_SCAN: '2000',                  // per-insert candidate-scan cap (logged when exceeded)
     CLAUDE_MEM_DEDUP_MAX_BACKFILL_ROWS: '50000',        // dedup-scan skips a project with more rows than this (memory safety)
+    CLAUDE_MEM_TOOL_USES_SEARCH_ENABLED: 'false',
     CLAUDE_MEM_TOOL_USES_RETENTION_DAYS: '0',           // 0 = keep forever (default); N = purge linked tool_uses older than N days at worker start
+    CLAUDE_MEM_LOG_RETENTION_DAYS: '30',                // 30 days of daily logs; 0 = keep forever. Today's and yesterday's files are always kept
     CLAUDE_MEM_WORKER_AUTOSTART: 'true',                    // 'false' = the worker is managed externally: hooks, the MCP server and `start` use a running worker but never launch, kill or recycle one.
+    // Daily update to the release the owner promotes. On by default; Claude
+    // Code's DISABLE_AUTOUPDATER (unless FORCE_AUTOUPDATE_PLUGINS=1),
+    // DISABLE_UPDATES and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also turn it
+    // off, set in the environment or in the env block of Claude Code's user or
+    // managed settings.
+    CLAUDE_MEM_AUTO_UPDATE: 'true',                         // only 'true' (any case) is on; 'false' or any other value = never check for or install an update
+    CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: '',        // Empty = the built-in release switch (DEFAULT_PROMOTED_RELEASE_URL in src/services/auto-update/auto-update-check.ts), so a saved settings.json never pins it; tests and the sandbox run point it at a local server or a file:// path in settings.json, since the updater never reads its environment variable
     CLAUDE_MEM_PROJECT_NAME_SOURCE: 'path',                 // 'path' (default) = folder/git-root basename; 'git-remote' = stable org/repo slug from the git `origin` URL (survives directory renames). Opt-in; default preserves existing behavior.
   };
 
@@ -650,10 +839,29 @@ export class SettingsDefaultsManager {
     return { ...this.DEFAULTS };
   }
 
+  private static defaultsForSettingsPath(settingsPath: string): SettingsDefaults {
+    const defaults = { ...this.DEFAULTS };
+    const dataDir = dirname(settingsPath);
+    const workerPort = String(getDefaultWorkerPort(dataDir));
+    const serverPort = process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort(dataDir));
+    defaults.CLAUDE_MEM_WORKER_PORT = workerPort;
+    defaults.CLAUDE_MEM_QUEUE_REDIS_PREFIX = `claude_mem_${process.env.CLAUDE_MEM_WORKER_PORT ?? workerPort}`;
+    defaults.CLAUDE_MEM_SERVER_URL = `http://127.0.0.1:${serverPort}`;
+    defaults.CLAUDE_MEM_SERVER_BETA_URL = `http://127.0.0.1:${serverPort}`;
+    return defaults;
+  }
+
   static get(key: keyof SettingsDefaults): string {
     const value = process.env[key] ?? this.DEFAULTS[key];
     if (key === 'CLAUDE_MEM_WORKER_HOST') {
       return this.normalizeWorkerHost(value);
+    }
+    // Callers join the data dir into file paths, and fs reads a leading `~` as
+    // a directory name, so expand it the way paths.ts resolves the data dir
+    // (#3350). Otherwise an env value like `~/.claude-mem-work` sends the worker
+    // settings to `<cwd>/~/.claude-mem-work/settings.json`.
+    if (key === 'CLAUDE_MEM_DATA_DIR') {
+      return expandHome(value);
     }
     return value;
   }
@@ -699,22 +907,23 @@ export class SettingsDefaultsManager {
   static loadFromFile(
     settingsPath: string,
     applyEnvOverrides = true,
-    options: { readOnly?: boolean } = {},
+    options: { readOnly?: boolean; warn?: (...args: unknown[]) => void } = {},
   ): SettingsDefaults {
+    const warn = options.warn ?? console.warn;
     try {
+      const defaults = this.defaultsForSettingsPath(settingsPath);
       if (!existsSync(settingsPath)) {
-        const defaults = this.getAllDefaults();
         if (!options.readOnly) {
           try {
             writeJsonFileAtomic(settingsPath, defaults, { mode: 0o600 });
             // A fresh file already holds the raised deadlines: nothing to move.
-            for (const raised of RAISED_DEADLINE_DEFAULTS) markRaisedDefaultDone(settingsPath, raised);
+            for (const raised of CHANGED_SHIPPED_DEFAULTS) markRaisedDefaultDone(settingsPath, raised);
             // stderr, never stdout: this fires on the first boot in a fresh data
             // dir, and CLI commands like `start` promise machine-readable JSON
             // on stdout to the hook framework.
-            console.warn('[SETTINGS] Created settings file with defaults:', settingsPath);
+            warn('[SETTINGS] Created settings file with defaults:', settingsPath);
           } catch (error: unknown) {
-            console.warn('[SETTINGS] Failed to create settings file, using in-memory defaults:', settingsPath, error instanceof Error ? error.message : String(error));
+            warn('[SETTINGS] Failed to create settings file, using in-memory defaults:', settingsPath, error instanceof Error ? error.message : String(error));
           }
         }
         return this.finalizeSettings(defaults, applyEnvOverrides);
@@ -739,9 +948,9 @@ export class SettingsDefaultsManager {
           try {
             writeJsonFileAtomic(settingsPath, flatSettings, { mode: 0o600 });
             // stderr, never stdout — same JSON-on-stdout contract as above.
-            console.warn('[SETTINGS] Migrated settings file from nested to flat schema:', settingsPath);
+            warn('[SETTINGS] Migrated settings file from nested to flat schema:', settingsPath);
           } catch (error: unknown) {
-            console.warn('[SETTINGS] Failed to auto-migrate settings file:', settingsPath, error instanceof Error ? error.message : String(error));
+            warn('[SETTINGS] Failed to auto-migrate settings file:', settingsPath, error instanceof Error ? error.message : String(error));
             // Continue with in-memory migration even if write fails
           }
         }
@@ -761,9 +970,35 @@ export class SettingsDefaultsManager {
               { mode: 0o600 },
             );
             // stderr, never stdout — same JSON-on-stdout contract as above.
-            console.warn('[SETTINGS] Migrated Telegram trigger types off the legacy default:', settingsPath);
+            warn('[SETTINGS] Migrated Telegram trigger types off the legacy default:', settingsPath);
           } catch (error: unknown) {
-            console.warn('[SETTINGS] Failed to migrate Telegram trigger types:', settingsPath, error instanceof Error ? error.message : String(error));
+            warn('[SETTINGS] Failed to migrate Telegram trigger types:', settingsPath, error instanceof Error ? error.message : String(error));
+            // Continue with the in-memory migration even if the write fails
+          }
+        }
+      }
+
+      if (hasPinnedShippedHaiku(flatSettings, settingsPath)) {
+        const pinnedModel = String(flatSettings.CLAUDE_MEM_MODEL).trim();
+        flatSettings = {
+          ...flatSettings,
+          CLAUDE_MEM_MODEL: this.DEFAULTS.CLAUDE_MEM_MODEL,
+        };
+
+        if (!options.readOnly) {
+          try {
+            writeJsonFileAtomic(
+              settingsPath,
+              hasPeerRootKeys ? { ...writableRoot, env: flatSettings } : flatSettings,
+              { mode: 0o600 },
+            );
+            // stderr, never stdout — same JSON-on-stdout contract as above.
+            warn(
+              `[SETTINGS] Migrated Claude model off the pinned ${pinnedModel} to ${this.DEFAULTS.CLAUDE_MEM_MODEL}:`,
+              settingsPath,
+            );
+          } catch (error: unknown) {
+            warn('[SETTINGS] Failed to migrate the pinned Claude model:', settingsPath, error instanceof Error ? error.message : String(error));
             // Continue with the in-memory migration even if the write fails
           }
         }
@@ -784,23 +1019,27 @@ export class SettingsDefaultsManager {
               { mode: 0o600 },
             );
             // stderr, never stdout — same JSON-on-stdout contract as above.
-            console.warn(
+            warn(
               `[SETTINGS] Migrated OpenRouter model off the retired default ${retiredModel} to ${this.DEFAULTS.CLAUDE_MEM_OPENROUTER_MODEL}:`,
               settingsPath,
             );
           } catch (error: unknown) {
-            console.warn('[SETTINGS] Failed to migrate the retired OpenRouter model:', settingsPath, error instanceof Error ? error.message : String(error));
+            warn('[SETTINGS] Failed to migrate the retired OpenRouter model:', settingsPath, error instanceof Error ? error.message : String(error));
             // Continue with the in-memory migration even if the write fails
           }
         }
       }
 
-      for (const raised of RAISED_DEADLINE_DEFAULTS) {
+      for (const raised of CHANGED_SHIPPED_DEFAULTS) {
         if (existsSync(raisedDefaultMarkerPath(settingsPath, raised))) continue;
         if (flatSettings[raised.key] !== raised.legacy) {
           if (!options.readOnly) markRaisedDefaultDone(settingsPath, raised);
           continue;
         }
+        // A read-only load never writes, so a key that must be saved first
+        // keeps its old value until a writable load (the worker's) moves it.
+        if (options.readOnly && raised.applyOnlyWhenSaved) continue;
+        const beforeMove = flatSettings;
         flatSettings = {
           ...flatSettings,
           [raised.key]: this.DEFAULTS[raised.key],
@@ -815,18 +1054,22 @@ export class SettingsDefaultsManager {
             );
             markRaisedDefaultDone(settingsPath, raised);
             // stderr, never stdout — same JSON-on-stdout contract as above.
-            console.warn(
-              `[SETTINGS] Migrated ${raised.key} off the old ${raised.legacy}ms default to ${this.DEFAULTS[raised.key]}ms:`,
+            warn(
+              `[SETTINGS] Migrated ${raised.key} off the old ${raised.legacy}${raised.unit} default to ${this.DEFAULTS[raised.key]}${raised.unit}:`,
               settingsPath,
             );
           } catch (error: unknown) {
-            // Continue with the in-memory migration even if the write fails; with
-            // no marker, the next load tries the rewrite again.
+            // Deadlines continue with the in-memory move even if the write
+            // fails; a key that must be saved first keeps the file's value.
+            // With no marker, the next load tries the rewrite again.
+            if (raised.applyOnlyWhenSaved) flatSettings = beforeMove;
             const reported = `${raised.key}\0${settingsPath}`;
             if (!raisedDefaultFailuresReported.has(reported)) {
               raisedDefaultFailuresReported.add(reported);
-              console.warn(
-                `[SETTINGS] Failed to migrate ${raised.key}; using the new default in memory (reported once per process):`,
+              warn(
+                raised.applyOnlyWhenSaved
+                  ? `[SETTINGS] Failed to migrate ${raised.key}; keeping the saved ${raised.legacy} (reported once per process):`
+                  : `[SETTINGS] Failed to migrate ${raised.key}; using the new default in memory (reported once per process):`,
                 settingsPath,
                 error instanceof Error ? error.message : String(error),
               );
@@ -835,8 +1078,8 @@ export class SettingsDefaultsManager {
         }
       }
 
-      const result: SettingsDefaults = { ...this.DEFAULTS };
-      for (const key of Object.keys(this.DEFAULTS) as Array<keyof SettingsDefaults>) {
+      const result: SettingsDefaults = { ...defaults };
+      for (const key of Object.keys(defaults) as Array<keyof SettingsDefaults>) {
         if (flatSettings[key] !== undefined) {
           result[key] = coercePersistedSettingValue(flatSettings[key]) as string;
         }
@@ -844,8 +1087,8 @@ export class SettingsDefaultsManager {
 
       return this.finalizeSettings(result, applyEnvOverrides);
     } catch (error: unknown) {
-      console.warn('[SETTINGS] Failed to load settings, using defaults:', settingsPath, error instanceof Error ? error.message : String(error));
-      const defaults = this.getAllDefaults();
+      warn('[SETTINGS] Failed to load settings, using defaults:', settingsPath, error instanceof Error ? error.message : String(error));
+      const defaults = this.defaultsForSettingsPath(settingsPath);
       return this.finalizeSettings(defaults, applyEnvOverrides);
     }
   }

@@ -1,9 +1,11 @@
 import { emitContextInvalidation } from '../../shared/context-invalidation.js';
-import { Database, type SQLQueryBindings } from 'bun:sqlite';
-import { createHash } from 'crypto';
-import { DATA_DIR, DB_PATH, ensureDir, OBSERVER_SESSIONS_PROJECT, USER_SETTINGS_PATH } from '../../shared/paths.js';
+import { Database, type SQLQueryBindings, type Statement } from 'bun:sqlite';
+import { createHash, randomUUID } from 'crypto';
+import { DATA_DIR, DB_PATH, ensurePrivateDir, OBSERVER_SESSIONS_PROJECT, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { logger } from '../../utils/logger.js';
+import { historyContentId, isHistoryMemorySessionOf } from '../history-import/content-id.js';
 import type { ProjectKeySource } from '../../utils/project-name.js';
+import type { ProjectExclusionCatalog } from '../../shared/project-list.js';
 import { projectReadKeys, projectScopeSql, scopedProjects } from './project-read-keys.js';
 import {
   TableColumnInfo,
@@ -17,8 +19,8 @@ import {
   LatestPromptResult
 } from '../../types/database.js';
 import type { ObservationSearchResult, SessionSummarySearchResult } from './types.js';
-import { computeObservationContentHash, hasStorableTitle } from './observations/store.js';
-import { replaceObservationFileIndex } from './observations/files.js';
+import { computeObservationContentHash, computeLegacyObservationContentHash, computeObservationDetailsHash, hasStorableTitle, type ObservationDetails } from './observations/store.js';
+import { parseFileList, replaceObservationFileIndex } from './observations/files.js';
 import { seedReinforcement, reinforceObservation } from '../reinforcement/persist.js';
 import {
   createToolUsesSchema,
@@ -26,11 +28,20 @@ import {
   linkToolUsesToObservation as linkToolUsesToObservationRows,
   getToolUsesByIds as getToolUsesByIdsRows,
   queryToolUses as queryToolUsesRows,
+  queryToolUseIndex as queryToolUseIndexRows,
   countToolUses as countToolUsesRows,
   type ToolUseRow,
+  type ToolUseIndexRow,
   type UpsertToolUseInput,
   type ToolUseQueryFilters,
 } from './tool-uses.js';
+import {
+  createDeliverablesSchema,
+  recordDeliverable as recordDeliverableRow,
+  getDeliverable as getDeliverableRow,
+  type DeliverableRow,
+  type RecordDeliverableInput,
+} from './deliverables.js';
 import {
   createWorkStateSchema,
   appendWorkStateEntry as appendWorkStateEntryRow,
@@ -49,10 +60,13 @@ import { DEFAULT_PLATFORM_SOURCE, normalizePlatformSource, sortPlatformSources }
 import { isSubagentEvent } from '../../shared/subagent-predicate.js';
 import { findRecentDuplicateUserPrompt as findRecentDuplicateUserPromptRecord } from './prompts/get.js';
 import { normalizeStoredPromptText, MEDIA_PROMPT_PLACEHOLDER } from './prompt-storage.js';
+import { sessionFirstPrompt } from '../../shared/session-first-prompt.js';
 import { stripMemoryTags } from '../../utils/tag-stripping.js';
 import { applySqliteConnectionPragmas, assertSchemaWriterCompatible, claimSchemaWriter, LATEST_SCHEMA_VERSION } from './connection.js';
 import { streamRows } from './stream-rows.js';
+import { ensureMediaSchema } from './media.js';
 import { OBSERVATIONS_FTS_TRIGGERS_SQL, SESSION_SUMMARIES_FTS_TRIGGERS_SQL } from './SessionSearch.js';
+import { CONCEPT_ARRAY_JSON_SQL } from './concept-array-sql.js';
 
 // A Telegram send normally completes in seconds. A five-minute lease absorbs
 // a slow request while allowing a later SessionEnd delivery to recover work
@@ -147,12 +161,34 @@ export interface SessionCatalogRow {
   project: string;
   platform_source: string;
   custom_title: string | null;
+  /**
+   * What the session was about: the trimmed `request` of its newest summary (by created_at_epoch, then id) that
+   * has words. Null when the session has no such summary. The viewer titles a Sessions row with it.
+   */
+  summary_title: string | null;
+  /**
+   * How the session opened: its stored first prompt (`sdk_sessions.user_prompt`), trimmed and cut to
+   * SESSION_FIRST_PROMPT_MAX_CHARS. Null when it has no words or is the `[media prompt]` stand-in (sessionFirstPrompt).
+   * The viewer names a session by it, as "First prompt", when there is no custom title and no summary.
+   */
+  first_prompt: string | null;
   started_at_epoch: number;
   item_count: number;
 }
 
 const SESSION_CATALOG_DEFAULT_LIMIT = 200;
 const SESSION_CATALOG_MAX_LIMIT = 1000;
+
+/**
+ * The code points JavaScript's String.prototype.trim() removes (ECMAScript WhiteSpace and LineTerminator), as a
+ * SQLite char() call, so "a summary request with words" means the same in the catalog query and in the viewer.
+ * SQLite's one-argument TRIM() removes spaces only, so a request of "\n" would otherwise count as a title.
+ */
+const JS_TRIM_WHITESPACE_SQL = `char(${[
+  0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680,
+  0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+  0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+].join(', ')})`;
 
 /** #3038 near-duplicate dedup tables/columns. v50–55 are taken on main (v53: sdk_sessions.cwd, #3525; v54: FTS trigger scoping, #3284; v55: NOCASE project indexes, #3536). */
 const DEDUP_SCHEMA_VERSION = 56;
@@ -182,15 +218,36 @@ function positiveIntegerRowLimit(limit: unknown): number | undefined {
   return Number.isSafeInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : undefined;
 }
 
+/** The projects whose context an imported row changes: its own and the one it is merged into. */
+function importedRowProjects(row: { project: string; merged_into_project?: string | null }): string[] {
+  return typeof row.merged_into_project === 'string' && row.merged_into_project
+    ? [row.project, row.merged_into_project] : [row.project];
+}
+
+/**
+ * One observer turn's discovery tokens across the rows it inserted. Readers sum
+ * discovery_tokens per observation, so giving each row the whole turn counts the
+ * turn once per row. The first row carries the turn and the others carry 0.
+ * An even split would also add up, but the agent-cost-report skill counts a turn
+ * once by (memory session, created_at_epoch, discovery_tokens), and every row of
+ * a turn shares one timestamp: equal shares would collapse into one key there.
+ */
+export function splitTurnDiscoveryTokens(turnTokens: number, rowCount: number): number[] {
+  if (rowCount <= 0) return [];
+  return Array.from({ length: rowCount }, (_, index) => (index === 0 ? turnTokens : 0));
+}
+
 export class SessionStore {
   public db: Database;
+  /** See cachedStatement. Keyed by SQL text; only fixed SQL ever goes in. */
+  private readonly statementCache = new Map<string, Statement>();
 
   constructor(dbPathOrDb: string | Database = DB_PATH) {
     if (dbPathOrDb instanceof Database) {
       this.db = dbPathOrDb;
     } else {
       if (dbPathOrDb !== ':memory:') {
-        ensureDir(DATA_DIR);
+        ensurePrivateDir(DATA_DIR);
       }
       this.db = new Database(dbPathOrDb);
     }
@@ -244,6 +301,8 @@ export class SessionStore {
     this.normalizeConceptTags();
     this.ensureSDKSessionsObservedColumns();
     this.ensureToolUsesTable();
+    this.ensureCommittedToolUsesTable();
+    this.ensureDeletedSessionCutoffTriggers();
     this.ensureTelegramWrapupsTable();
     this.addDedupTables();
     this.refreshUnicodeTitleNormKeys();
@@ -254,12 +313,104 @@ export class SessionStore {
     this.ensureAdvisorCallsTable();
     this.ensureSessionProjectKeySourceColumn();
     this.ensureWorkStateTable();
+    this.ensureDeliverablesTable();
     this.ensureHookSpoolConsumedTable();
     this.ensureProjectRecencyIndexes();
+    this.ensureSessionCatalogRecencyIndex();
     this.ensureMergedIntoProjectCoveringIndexes();
     this.ensureNativePromptIdentity();
     this.dropSyncSchema();
     this.ensureObservationFileIndex();
+    this.ensureHistoryReplayReceiptsTable();
+    this.ensurePrivatePromptTurnsTable();
+    this.ensureHistoryReplayProjects();
+    ensureMediaSchema(this.db);
+  }
+
+  /**
+   * v76: per-turn receipts for `claude-mem import chats --apply`. One row per
+   * source message that finished replay (stored or a genuine skip), keyed by the
+   * source message and a digest of its words, so a rerun resumes with no model
+   * call and a changed source turn is refused. Holds no transcript text or model
+   * output. Idempotent DDL, like v51/v75, so fresh and migrating DBs converge.
+   */
+  private ensureHistoryReplayReceiptsTable(): void {
+    this.db.run(`CREATE TABLE IF NOT EXISTS history_replay_receipts (
+      source_key TEXT PRIMARY KEY, source_digest TEXT NOT NULL, observation_ids TEXT NOT NULL
+    )`);
+    this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(76, new Date().toISOString());
+  }
+
+  /** v78: pin the local destination of an exported project across catalog renames. */
+  private ensureHistoryReplayProjects(): void {
+    if (this.db.query('SELECT 1 FROM schema_versions WHERE version = 78').get()) return;
+    this.db.transaction(() => {
+      this.db.run(`CREATE TABLE IF NOT EXISTS history_replay_projects (
+        provider TEXT NOT NULL, conversation_id TEXT NOT NULL, project_id TEXT NOT NULL, project TEXT NOT NULL,
+        PRIMARY KEY (provider, conversation_id, project_id)
+      ) WITHOUT ROWID`);
+      // Recover the original destination from observations still owned by a v76 receipt.
+      // A row's project can be renamed after import, so a name counts only when it
+      // reproduces the row's session identity. Skips, deletions or a remap can leave no
+      // proof of the former name; such a group stays unbound and is verified on import.
+      const rows = this.db.query<{
+        provider: string; conversation_id: string; project_id: string; project: string; memory_session_id: string | null;
+      }, []>(`SELECT o.metadata ->> '$.importSource.provider' AS provider,
+               o.metadata ->> '$.importSource.conversationId' AS conversation_id,
+               o.metadata ->> '$.importSource.projectId' AS project_id,
+               o.project, o.memory_session_id
+        FROM history_replay_receipts r
+        JOIN json_each(r.observation_ids) ids
+        JOIN observations o ON o.id = ids.value
+        WHERE CASE WHEN json_valid(o.metadata) THEN o.metadata ->> '$.sourceFingerprint' END = 'history:' || r.source_key
+          AND o.metadata ->> '$.importSource.provider' IN ('claude', 'chatgpt')
+          AND o.metadata ->> '$.importSource.projectId' IS NOT NULL`).all();
+      const groups = new Map<string, { key: [string, string, string]; names: Set<string | null> }>();
+      for (const row of rows) {
+        const key: [string, string, string] = [row.provider, row.conversation_id, row.project_id];
+        const id = JSON.stringify(key);
+        const group = groups.get(id) ?? { key, names: new Set() };
+        groups.set(id, group);
+        const proven = row.memory_session_id !== null && isHistoryMemorySessionOf(
+          historyContentId(row.provider, row.conversation_id, row.project_id, row.project), row.memory_session_id);
+        group.names.add(proven ? row.project : null);
+      }
+      const bind = this.db.prepare('INSERT OR IGNORE INTO history_replay_projects VALUES (?, ?, ?, ?)');
+      for (const { key, names } of groups.values()) {
+        const [name] = names;
+        if (names.size === 1 && name !== null) bind.run(...key, name);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(78, new Date().toISOString());
+    }).immediate();
+  }
+
+  /**
+   * v77: the numbering anchor for a fully-private turn. A turn whose whole
+   * prompt is private saves no `user_prompts` row — every reader of that
+   * table would see it (Cloud Sync's prompt drain, the Chroma backfill,
+   * /api/prompts, search, My Work) — so without an anchor a tool use during
+   * the private turn resolves to the previous public prompt, whose text the
+   * privacy validator then reads, and the private turn's tool output reaches
+   * the observer. The anchor holds no text: only the fact that turn N of this
+   * session happened at this time and must resolve to '' (see getUserPrompt).
+   *
+   * Idempotent DDL, like v51/v68/v75/v76, so fresh and migrating DBs converge.
+   * The trigger keeps a deleted session from stranding its anchors.
+   */
+  private ensurePrivatePromptTurnsTable(): void {
+    this.db.transaction(() => {
+      this.db.run(`CREATE TABLE IF NOT EXISTS private_prompt_turns (
+        session_db_id INTEGER NOT NULL,
+        prompt_number INTEGER NOT NULL,
+        created_at_epoch INTEGER NOT NULL,
+        PRIMARY KEY (session_db_id, prompt_number)
+      )`);
+      this.db.run(`CREATE TRIGGER IF NOT EXISTS forget_private_prompt_turns AFTER DELETE ON sdk_sessions
+        BEGIN
+          DELETE FROM private_prompt_turns WHERE session_db_id = OLD.id;
+        END`);
+      this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(77, new Date().toISOString());
+    }).immediate();
   }
 
   /**
@@ -322,7 +473,7 @@ export class SessionStore {
       if (typeof filePath === 'string' && filePath.length > 0) paths.add(filePath);
     }
     if (paths.size === 0) return;
-    const insert = this.db.prepare(
+    const insert = this.cachedStatement(
       'INSERT OR IGNORE INTO observation_files(path, observation_id) VALUES (?, ?)',
     );
     for (const filePath of paths) insert.run(filePath, observationId);
@@ -337,6 +488,9 @@ export class SessionStore {
       }
       this.db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_prompts_native_identity
         ON user_prompts(session_db_id, native_prompt_id) WHERE native_prompt_id IS NOT NULL`);
+      // The feed checks only the next legacy retry window, not the whole session.
+      this.db.run(`CREATE INDEX IF NOT EXISTS idx_user_prompts_legacy_window
+        ON user_prompts(session_db_id, created_at_epoch) WHERE native_prompt_id IS NULL`);
     }).immediate();
   }
 
@@ -1645,10 +1799,24 @@ export class SessionStore {
   private ensureToolUsesTable(): void {
     createToolUsesSchema(this.db);
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(51, new Date().toISOString());
+    this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(75, new Date().toISOString());
   }
 
   // v61 — the agent's to-do lists and working state (./work-state.ts). Idempotent
   // DDL like v51, so fresh and migrating databases converge.
+  /** The deliverables bucket's records (deliverables.ts): CREATE IF NOT EXISTS, no version row, so an older worker sharing the database is unaffected. */
+  private ensureDeliverablesTable(): void {
+    createDeliverablesSchema(this.db);
+  }
+
+  recordDeliverable(input: RecordDeliverableInput): { id: number; inserted: boolean } {
+    return recordDeliverableRow(this.db, input);
+  }
+
+  getDeliverable(id: number): DeliverableRow | null {
+    return getDeliverableRow(this.db, id);
+  }
+
   private ensureWorkStateTable(): void {
     createWorkStateSchema(this.db);
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(61, new Date().toISOString());
@@ -1664,6 +1832,14 @@ export class SessionStore {
     this.db.run('CREATE INDEX IF NOT EXISTS idx_summaries_project_nocase_recent ON session_summaries(project COLLATE NOCASE, created_at_epoch DESC)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_summaries_merged_into_nocase_recent ON session_summaries(merged_into_project COLLATE NOCASE, created_at_epoch DESC)');
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(63, new Date().toISOString());
+  }
+
+  // A project-filtered viewer catalog needs only its next page. Include both
+  // ordering keys so SQLite can stop in index order instead of sorting every
+  // session in the project, including sessions tied at the same millisecond.
+  private ensureSessionCatalogRecencyIndex(): void {
+    this.db.run(`CREATE INDEX IF NOT EXISTS idx_sdk_sessions_project_nocase_recent
+      ON sdk_sessions(project COLLATE NOCASE, started_at_epoch DESC, id DESC)`);
   }
 
   // v64 — projectReadKeys (context cache, every SessionStart render) reads
@@ -1687,6 +1863,201 @@ export class SessionStore {
       )
     `);
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(62, new Date().toISOString());
+  }
+
+  // v73: terminal capture and explicit deletion must both survive transcript replay.
+  private ensureCommittedToolUsesTable(): void {
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS committed_observation_tool_uses (
+        platform_source TEXT NOT NULL,
+        content_session_id TEXT NOT NULL,
+        tool_use_id TEXT NOT NULL,
+        committed_at_epoch_ms INTEGER NOT NULL,
+        PRIMARY KEY (platform_source, content_session_id, tool_use_id)
+      )
+    `);
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS deleted_content_sessions (
+        platform_source TEXT NOT NULL,
+        content_session_id TEXT NOT NULL,
+        deleted_at_epoch_ms INTEGER NOT NULL,
+        PRIMARY KEY (platform_source, content_session_id)
+      )
+    `);
+    // Memory IDs are globally unique in sdk_sessions and sync row payloads can
+    // arrive with only this identity, without the original content session ID.
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS deleted_memory_sessions (
+        memory_session_id TEXT PRIMARY KEY,
+        deleted_at_epoch_ms INTEGER NOT NULL
+      )
+    `);
+    this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(73, new Date().toISOString());
+  }
+
+  // v74: a deleted session's tombstone is a cutoff, not a permanent block.
+  // Content from before the deletion stays out; new work in the same
+  // conversation (a resumed Claude Code session) recreates the session.
+  // Replaces v73's triggers, which blocked the content session id forever.
+  private ensureDeletedSessionCutoffTriggers(): void {
+    this.db.transaction(() => {
+      for (const v73Trigger of [
+        'prevent_deleted_sdk_session_insert',
+        'prevent_deleted_sdk_session_update',
+        'prevent_deleted_tool_use_insert',
+        'prevent_deleted_tool_use_update',
+      ]) {
+        this.db.run(`DROP TRIGGER IF EXISTS ${v73Trigger}`);
+      }
+      // The trigger closes the race between the caller's preflight and INSERT on
+      // another SQLite connection. createSDKSession stamps started_at_epoch
+      // before its preflight, so a row whose preflight ran before a DELETE that
+      // committed in between is never newer than that deletion.
+      this.db.run(`
+        CREATE TRIGGER IF NOT EXISTS block_pre_deletion_sdk_session_insert
+        BEFORE INSERT ON sdk_sessions
+        WHEN EXISTS (
+          SELECT 1 FROM deleted_content_sessions
+          WHERE platform_source = NEW.platform_source
+            AND content_session_id = NEW.content_session_id
+            AND NEW.started_at_epoch <= deleted_at_epoch_ms
+        ) OR EXISTS (
+          SELECT 1 FROM deleted_memory_sessions
+          WHERE memory_session_id = NEW.memory_session_id
+        )
+        BEGIN SELECT RAISE(ABORT, 'session_deleted'); END
+      `);
+      // No row may take a deleted memory identity, and no other row may be
+      // re-keyed into a deleted content identity. A recreated row keeps its
+      // own identity and may still record its new memory session id.
+      this.db.run(`
+        CREATE TRIGGER IF NOT EXISTS block_deleted_sdk_session_rekey
+        BEFORE UPDATE OF memory_session_id, content_session_id, platform_source ON sdk_sessions
+        WHEN EXISTS (
+          SELECT 1 FROM deleted_memory_sessions
+          WHERE memory_session_id = NEW.memory_session_id
+        ) OR (
+          (NEW.content_session_id IS NOT OLD.content_session_id OR NEW.platform_source IS NOT OLD.platform_source)
+          AND EXISTS (
+            SELECT 1 FROM deleted_content_sessions
+            WHERE platform_source = NEW.platform_source
+              AND content_session_id = NEW.content_session_id
+          )
+        )
+        BEGIN SELECT RAISE(ABORT, 'session_deleted'); END
+      `);
+      // Media conversion can yield after session resolution. Guard the raw side
+      // index at the write boundary as well as at ingest so another connection's
+      // completed DELETE cannot be undone between a preflight and this INSERT.
+      // Only a session row recreated after the deletion (ids are AUTOINCREMENT,
+      // so the deleted row's id never comes back) may hold raw tool data again.
+      for (const [name, event] of [
+        ['block_pre_deletion_tool_use_insert', 'INSERT'],
+        ['block_pre_deletion_tool_use_update', 'UPDATE'],
+      ]) {
+        this.db.run(`
+          CREATE TRIGGER IF NOT EXISTS ${name}
+          BEFORE ${event} ON tool_uses
+          WHEN EXISTS (
+            SELECT 1 FROM deleted_content_sessions
+            WHERE platform_source = NEW.platform_source
+              AND content_session_id = NEW.content_session_id
+          ) AND NOT EXISTS (
+            SELECT 1 FROM sdk_sessions
+            WHERE id = NEW.session_db_id
+              AND platform_source = NEW.platform_source
+              AND content_session_id = NEW.content_session_id
+          )
+          BEGIN SELECT RAISE(ABORT, 'session_deleted'); END
+        `);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(74, new Date().toISOString());
+    })();
+  }
+
+  hasCommittedToolUse(platformSource: string, contentSessionId: string, toolUseId: string): boolean {
+    if (!contentSessionId || !toolUseId) return false;
+    return this.db.prepare(`
+      SELECT 1 FROM committed_observation_tool_uses
+      WHERE platform_source = ? AND content_session_id = ? AND tool_use_id = ?
+    `).get(normalizePlatformSource(platformSource), contentSessionId, toolUseId) != null;
+  }
+
+  markSessionDeleted(platformSource: string, contentSessionId: string, memorySessionId?: string | null): void {
+    // A conversation can be deleted, resumed and deleted again: the cutoff
+    // moves to the newest deletion, so work between the two stays out too.
+    const deletedAtEpochMs = Date.now();
+    this.db.prepare(`
+      INSERT INTO deleted_content_sessions
+        (platform_source, content_session_id, deleted_at_epoch_ms)
+      VALUES (?, ?, ?)
+      ON CONFLICT(platform_source, content_session_id)
+      DO UPDATE SET deleted_at_epoch_ms = MAX(deleted_at_epoch_ms, excluded.deleted_at_epoch_ms)
+    `).run(normalizePlatformSource(platformSource), contentSessionId, deletedAtEpochMs);
+    if (memorySessionId) {
+      this.db.prepare(`
+        INSERT OR IGNORE INTO deleted_memory_sessions
+          (memory_session_id, deleted_at_epoch_ms)
+        VALUES (?, ?)
+      `).run(memorySessionId, deletedAtEpochMs);
+    }
+  }
+
+  isSessionDeleted(platformSource: string, contentSessionId: string): boolean {
+    return this.getSessionDeletedAtEpochMs(platformSource, contentSessionId) !== null;
+  }
+
+  /** When the user last deleted this session, or null if they never did. */
+  getSessionDeletedAtEpochMs(platformSource: string, contentSessionId: string): number | null {
+    const row = this.db.prepare(`
+      SELECT deleted_at_epoch_ms FROM deleted_content_sessions
+      WHERE platform_source = ? AND content_session_id = ?
+    `).get(normalizePlatformSource(platformSource), contentSessionId) as { deleted_at_epoch_ms: number } | null;
+    return row?.deleted_at_epoch_ms ?? null;
+  }
+
+  /**
+   * True when this event belongs to a deleted session and cannot prove it
+   * happened after the deletion: content that existed when the user deleted
+   * the session must never come back. Only a source time (the hook's clock,
+   * a transcript line's timestamp) later than the deletion marks new work in
+   * the same conversation. An event without one stays out.
+   */
+  isBeforeSessionDeletion(
+    platformSource: string,
+    contentSessionId: string,
+    eventOccurredAtEpochMs: number | null | undefined,
+  ): boolean {
+    const deletedAtEpochMs = this.getSessionDeletedAtEpochMs(platformSource, contentSessionId);
+    if (deletedAtEpochMs === null) return false;
+    return !(typeof eventOccurredAtEpochMs === 'number'
+      && Number.isFinite(eventOccurredAtEpochMs)
+      && eventOccurredAtEpochMs > deletedAtEpochMs);
+  }
+
+  /**
+   * Its own transaction, which nests as a savepoint inside the result
+   * transaction: a failure there rolls back the stored result too.
+   */
+  markCommittedToolUses(input: {
+    platformSource: string;
+    contentSessionId: string;
+    toolUseIds: string[];
+  }): void {
+    if (!input.contentSessionId) throw new Error('Committed tool uses require a content session');
+    const insert = this.cachedStatement(`
+      INSERT OR IGNORE INTO committed_observation_tool_uses
+      (platform_source, content_session_id, tool_use_id, committed_at_epoch_ms)
+      VALUES (?, ?, ?, ?)
+    `);
+    const platformSource = normalizePlatformSource(input.platformSource);
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const toolUseId of new Set(input.toolUseIds)) {
+        if (!toolUseId) continue;
+        insert.run(platformSource, input.contentSessionId, toolUseId, now);
+      }
+    })();
   }
 
   isHookSpoolEntryConsumed(entryKey: string): boolean {
@@ -1918,6 +2289,7 @@ export class SessionStore {
     this.db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_advisor_calls_tool_use ON advisor_calls(tool_use_id)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_advisor_calls_session ON advisor_calls(session_db_id)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_advisor_calls_project ON advisor_calls(project)');
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_advisor_calls_project_nocase ON advisor_calls(project COLLATE NOCASE)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_advisor_calls_occurred ON advisor_calls(occurred_at_epoch DESC)');
 
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(58, new Date().toISOString());
@@ -1979,7 +2351,7 @@ export class SessionStore {
     const conditions: string[] = [];
 
     if (project) {
-      conditions.push('project = ?');
+      conditions.push('project COLLATE NOCASE = ?');
       params.push(project);
     } else {
       conditions.push('project != ?');
@@ -2164,6 +2536,17 @@ export class SessionStore {
       logger.debug('DB', 'Added metadata column to observations table (#2116)');
     }
 
+    // Match saveMemory's guarded JSON expression so replay checks can seek to
+    // a fingerprint while holding the write lock. Ordinary observations do not
+    // need an entry, and malformed legacy metadata must remain safe to read.
+    this.db.run(`
+      CREATE INDEX IF NOT EXISTS idx_observations_source_fingerprint ON observations(
+        project,
+        CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.sourceFingerprint') END,
+        id DESC
+      ) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.sourceFingerprint') END IS NOT NULL
+    `);
+
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(30, new Date().toISOString());
   }
 
@@ -2314,7 +2697,7 @@ export class SessionStore {
     return rows.map(row => row.project);
   }
 
-  getProjectCatalog(): {
+  getProjectCatalog(includeCheckoutPaths = false): Partial<ProjectExclusionCatalog> & {
     projects: string[];
     sources: string[];
     projectsBySource: Record<string, string[]>;
@@ -2323,27 +2706,31 @@ export class SessionStore {
       SELECT
         COALESCE(platform_source, '${DEFAULT_PLATFORM_SOURCE}') as platform_source,
         project,
+        ${includeCheckoutPaths ? 'cwd,' : ''}
         MAX(started_at_epoch) as latest_epoch
       FROM sdk_sessions
       WHERE project IS NOT NULL AND project != ''
         AND project != ?
-      GROUP BY COALESCE(platform_source, '${DEFAULT_PLATFORM_SOURCE}'), project
+      GROUP BY COALESCE(platform_source, '${DEFAULT_PLATFORM_SOURCE}'), project${includeCheckoutPaths ? ', cwd' : ''}
       ORDER BY latest_epoch DESC
-    `).all(OBSERVER_SESSIONS_PROJECT) as Array<{ platform_source: string; project: string; latest_epoch: number }>;
+    `).all(OBSERVER_SESSIONS_PROJECT) as Array<{ platform_source: string; project: string; cwd?: string | null }>;
 
     const projects: string[] = [];
     const seenProjects = new Set<string>();
-    const projectsBySource: Record<string, string[]> = {};
+    const projectsBySource = new Map<string, Set<string>>();
+    const checkoutPaths = new Map<string, Set<string>>();
 
     for (const row of rows) {
       const source = normalizePlatformSource(row.platform_source);
 
-      if (!projectsBySource[source]) {
-        projectsBySource[source] = [];
-      }
+      let sourceProjects = projectsBySource.get(source);
+      if (!sourceProjects) projectsBySource.set(source, sourceProjects = new Set());
+      sourceProjects.add(row.project);
 
-      if (!projectsBySource[source].includes(row.project)) {
-        projectsBySource[source].push(row.project);
+      if (row.cwd) {
+        let paths = checkoutPaths.get(row.project);
+        if (!paths) checkoutPaths.set(row.project, paths = new Set());
+        paths.add(row.cwd);
       }
 
       if (!seenProjects.has(row.project)) {
@@ -2352,13 +2739,24 @@ export class SessionStore {
       }
     }
 
-    const sources = sortPlatformSources(Object.keys(projectsBySource));
+    const sources = sortPlatformSources([...projectsBySource.keys()]);
 
     return {
       projects,
       sources,
+      ...(includeCheckoutPaths && {
+        checkoutPathsByProject: Object.fromEntries([...checkoutPaths].map(([key, paths]) => [key, [...paths]])),
+        // A single adopted observation or summary is enough to read its source through the target.
+        projectMerges: this.db.query<ProjectExclusionCatalog['projectMerges'][number], []>(`
+          SELECT project AS source, merged_into_project AS target FROM observations
+          WHERE merged_into_project COLLATE NOCASE IS NOT NULL
+          UNION
+          SELECT project, merged_into_project FROM session_summaries
+          WHERE merged_into_project COLLATE NOCASE IS NOT NULL
+        `).all(),
+      }),
       projectsBySource: Object.fromEntries(
-        sources.map(source => [source, projectsBySource[source] || []])
+        sources.map(source => [source, [...(projectsBySource.get(source) ?? [])]])
       )
     };
   }
@@ -2366,9 +2764,11 @@ export class SessionStore {
   /**
    * Session catalog for the viewer's Sessions view: newest first, one row per
    * (platform_source, content_session_id), with the session's combined
-   * observation + summary + prompt count. Paged by `limit`/`offset` and
-   * filterable by project and platform so the payload stays small on large
-   * databases; `hasMore` says whether older sessions follow this page.
+   * observation + summary + prompt count, its newest summary's request as
+   * `summary_title` and its opening prompt as `first_prompt`. Paged by `limit`/`offset` and filterable by project and
+   * platform so the payload stays small on large databases; `hasMore` says
+   * whether older sessions follow this page. Read-only: every per-session
+   * subquery is an index search, never a table scan or a sort.
    */
   getSessionCatalog(
     options: { project?: string; platformSource?: string; limit?: number; offset?: number } = {}
@@ -2381,6 +2781,29 @@ export class SessionStore {
         s.project,
         COALESCE(s.platform_source, '${DEFAULT_PLATFORM_SOURCE}') as platform_source,
         s.custom_title,
+        -- Newest summary with words: its time is the MAX among them, and id breaks a tie in the
+        -- index's own rowid order. Same result as ORDER BY created_at_epoch DESC, id DESC LIMIT 1,
+        -- without a per-session sort (the plan stays free of temp B-trees, which
+        -- tests/sqlite/session-catalog-recency.test.ts checks).
+        (
+          SELECT TRIM(ss.request, ${JS_TRIM_WHITESPACE_SQL})
+          FROM session_summaries ss
+          WHERE ss.memory_session_id = s.memory_session_id
+            AND TRIM(ss.request, ${JS_TRIM_WHITESPACE_SQL}) != ''
+            AND ss.created_at_epoch = (
+              SELECT MAX(newest.created_at_epoch)
+              FROM session_summaries newest
+              WHERE newest.memory_session_id = s.memory_session_id
+                AND TRIM(newest.request, ${JS_TRIM_WHITESPACE_SQL}) != ''
+            )
+          ORDER BY ss.id DESC
+          LIMIT 1
+        ) as summary_title,
+        -- The session row's own column: no lookup, so the plan is unchanged. Read whole (the store caps it at
+        -- MAX_STORED_PROMPT_CHARS): today's writes strip its <private> blocks before storing, but older rows, imports
+        -- and synced copies may hold them, and only the whole prompt can be stripped safely. sessionFirstPrompt strips
+        -- and cuts it below; a row never carries more than its cut.
+        s.user_prompt as first_prompt,
         s.started_at_epoch,
         (
           (SELECT COUNT(*) FROM observations o WHERE o.memory_session_id = s.memory_session_id)
@@ -2407,7 +2830,10 @@ export class SessionStore {
     params.push(limit + 1, offset);
 
     const rows = this.db.prepare(query).all(...params) as SessionCatalogRow[];
-    return { sessions: rows.slice(0, limit), hasMore: rows.length > limit };
+    return {
+      sessions: rows.slice(0, limit).map(row => ({ ...row, first_prompt: sessionFirstPrompt(row.first_prompt) })),
+      hasMore: rows.length > limit,
+    };
   }
 
   /** One saved prompt with its session's fields, by the row id its save returned. */
@@ -2442,7 +2868,11 @@ export class SessionStore {
   }
 
   getRecentSessionsWithStatus(project: string, limit: number = 3, platformSource?: string): RecentSessionStatusRow[] {
-    const params: any[] = [project];
+    // Adoption retains the session's original project. Use the same complete
+    // merge chains as search, without promoting a partially adopted source.
+    const readKeys = this.getProjectReadKeys([project]);
+    const scope = projectScopeSql('s', readKeys.length ? readKeys : [project], { includeMerged: false });
+    const params: any[] = [...scope.params];
     let platformClause = '';
     if (platformSource) {
       platformClause = `AND COALESCE(NULLIF(s.platform_source, ''), '${DEFAULT_PLATFORM_SOURCE}') = ?`;
@@ -2458,12 +2888,11 @@ export class SessionStore {
           s.started_at,
           s.started_at_epoch,
           s.user_prompt,
-          CASE WHEN sum.memory_session_id IS NOT NULL THEN 1 ELSE 0 END as has_summary
+          EXISTS (SELECT 1 FROM session_summaries sum
+            WHERE sum.memory_session_id = s.memory_session_id) as has_summary
         FROM sdk_sessions s
-        LEFT JOIN session_summaries sum ON s.memory_session_id = sum.memory_session_id
-        WHERE s.project COLLATE NOCASE = ? AND s.memory_session_id IS NOT NULL
+        WHERE ${scope.sql} AND s.memory_session_id IS NOT NULL
         ${platformClause}
-        GROUP BY s.memory_session_id
         ORDER BY s.started_at_epoch DESC
         LIMIT ?
       )
@@ -2532,6 +2961,7 @@ export class SessionStore {
 
   linkToolUsesToObservation(params: {
     contentSessionId: string;
+    platformSource?: string;
     toolUseIds: string[];
     observationId: number;
     memorySessionId?: string | null;
@@ -2541,7 +2971,7 @@ export class SessionStore {
 
   getToolUsesByIds(
     ids: Array<number | string>,
-    options: { limit?: number; project?: string; platformSource?: string; contentSessionId?: string } = {}
+    options: { limit?: number; project?: string; projects?: string[]; platformSource?: string; contentSessionId?: string } = {}
   ): ToolUseRow[] {
     return getToolUsesByIdsRows(this.db, ids, options);
   }
@@ -2550,9 +2980,13 @@ export class SessionStore {
     return queryToolUsesRows(this.db, filters);
   }
 
+  queryToolUseIndex(filters: ToolUseQueryFilters = {}): ToolUseIndexRow[] {
+    return queryToolUseIndexRows(this.db, filters);
+  }
+
   appendWorkStateEntry(entry: { project: string; listName: string; fields: WorkStateFields; createdAtEpoch?: number }): number {
     const entryId = appendWorkStateEntryRow(this.db, entry);
-    emitContextInvalidation({ projects: [entry.project] }, 'appendWorkStateEntry');
+    emitContextInvalidation({ projects: [entry.project] }, 'appendWorkStateEntry', 'additive', { kinds: ['work_state'], workStateLists: [entry.listName] });
     return entryId;
   }
 
@@ -2581,8 +3015,9 @@ export class SessionStore {
     const orderClause = preserveIdOrder ? '' : `ORDER BY o.created_at_epoch ${direction}, o.id ${direction}`;
     const limitClause = limit && !preserveIdOrder ? 'LIMIT ?' : '';
 
-    const placeholders = ids.map(() => '?').join(',');
-    const params: any[] = [...ids];
+    // Corpus builds can select more rows than SQLite permits bind parameters.
+    // Keep one native ID membership query, with filters/order/limit applied once.
+    const params: any[] = [JSON.stringify(ids)];
     const additionalConditions: string[] = [];
 
     if (projects.length > 0) {
@@ -2609,13 +3044,9 @@ export class SessionStore {
 
     if (concepts) {
       const conceptsList = Array.isArray(concepts) ? concepts : [concepts];
-      // Match the keyword read: legacy concepts may be plain strings or JSON strings.
-      const conceptArray = `CASE WHEN json_valid(o.concepts) THEN CASE
-        WHEN json_type(o.concepts) = 'array' THEN o.concepts
-        WHEN json_type(o.concepts) = 'text' THEN json_array(json_extract(o.concepts, '$'))
-        ELSE json_array(o.concepts) END ELSE json_array(o.concepts) END`;
+      // Legacy concepts may be plain strings or JSON strings.
       const conceptConditions = conceptsList.map(() =>
-        `EXISTS (SELECT 1 FROM json_each(${conceptArray}) WHERE type = 'text' AND value = ?)`
+        `EXISTS (SELECT 1 FROM json_each(${CONCEPT_ARRAY_JSON_SQL}) WHERE type = 'text' AND value = ?)`
       );
       if (conceptConditions.length > 0) {
         params.push(...conceptsList);
@@ -2629,12 +3060,12 @@ export class SessionStore {
       const fileArrayJson = (column: string): string =>
         `CASE WHEN json_valid(${column}) THEN CASE WHEN json_type(${column}) = 'array' THEN ${column} ELSE '[]' END ELSE '[]' END`;
       const fileConditions = filesList.map(() => {
-        return `(EXISTS (SELECT 1 FROM json_each(${fileArrayJson('o.files_read')}) WHERE type = 'text' AND value LIKE ? ESCAPE '\\') OR EXISTS (SELECT 1 FROM json_each(${fileArrayJson('o.files_modified')}) WHERE type = 'text' AND value LIKE ? ESCAPE '\\'))`;
+        return `(EXISTS (SELECT 1 FROM json_each(${fileArrayJson('o.files_read')}) WHERE type = 'text' AND replace(value, '\\', '/') LIKE ? ESCAPE '\\') OR EXISTS (SELECT 1 FROM json_each(${fileArrayJson('o.files_modified')}) WHERE type = 'text' AND replace(value, '\\', '/') LIKE ? ESCAPE '\\'))`;
       });
       if (fileConditions.length > 0) {
         filesList.forEach(file => {
-          // The hydration filter receives literal file paths, like SQLite search.
-          const literal = file.replace(/[\\%_]/g, '\\$&');
+          // Match SQLite search's separator normalization and literal LIKE escaping.
+          const literal = file.replace(/\\/g, '/').replace(/[\\%_]/g, '\\$&');
           params.push(`%${literal}%`, `%${literal}%`);
         });
         additionalConditions.push(`(${fileConditions.join(' OR ')})`);
@@ -2642,8 +3073,8 @@ export class SessionStore {
     }
 
     const whereClause = additionalConditions.length > 0
-      ? `WHERE o.id IN (${placeholders}) AND ${additionalConditions.join(' AND ')}`
-      : `WHERE o.id IN (${placeholders})`;
+      ? `WHERE o.id IN (SELECT value FROM json_each(?)) AND ${additionalConditions.join(' AND ')}`
+      : `WHERE o.id IN (SELECT value FROM json_each(?))`;
     if (limitClause) params.push(limit);
 
     const stmt = this.db.prepare(`
@@ -2893,26 +3324,105 @@ export class SessionStore {
    * `createdAtOrBeforeEpochMs` answers "which prompt was current at that
    * moment" instead — for an event that happened earlier than it is being
    * ingested (a hook spool entry drained after an outage).
+   *
+   * Private-turn anchors (v77) count too: a fully-private turn saves no
+   * `user_prompts` row, but a tool use during it must resolve to the anchor
+   * so its output is suppressed, and the next legacy or native-id turn must
+   * be numbered after it. Under the same at-or-before bound, the larger of
+   * the two maxima wins.
+   *
+   * `includePrivateTurns: false` counts the recorded turns only. A caller that
+   * attributes an event to a turn (a summary) uses it when it has no event
+   * time: without a moment there is no answer to "which turn was current", and
+   * a Stop that lands after a later private turn would otherwise be filed
+   * under that private turn and dropped.
    */
   getPromptNumberFromUserPrompts(
     contentSessionId: string,
     sessionDbId?: number,
     createdAtOrBeforeEpochMs?: number,
+    options: { includePrivateTurns?: boolean } = {},
   ): number {
     const resolvedSessionDbId = this.resolvePromptSessionDbId(contentSessionId, sessionDbId);
     const sessionClause = resolvedSessionDbId !== null ? 'session_db_id = ?' : 'content_session_id = ?';
     const sessionParam = resolvedSessionDbId !== null ? resolvedSessionDbId : contentSessionId;
+    let count: number;
     if (createdAtOrBeforeEpochMs !== undefined) {
       const result = this.db.prepare(`
         SELECT COALESCE(MAX(prompt_number), 0) as count FROM user_prompts WHERE ${sessionClause} AND created_at_epoch <= ?
       `).get(sessionParam, createdAtOrBeforeEpochMs) as { count: number };
-      return result.count;
+      count = result.count;
+    } else {
+      const result = this.db.prepare(`
+        SELECT COALESCE(MAX(prompt_number), 0) as count FROM user_prompts WHERE ${sessionClause}
+      `).get(sessionParam) as { count: number };
+      count = result.count;
     }
+    if (resolvedSessionDbId !== null && options.includePrivateTurns !== false) {
+      // Anchors are keyed by session_db_id only; a session this resolver
+      // cannot name cannot hold one.
+      const anchored = createdAtOrBeforeEpochMs !== undefined
+        ? this.db.prepare('SELECT COALESCE(MAX(prompt_number), 0) as count FROM private_prompt_turns WHERE session_db_id = ? AND created_at_epoch <= ?')
+          .get(resolvedSessionDbId, createdAtOrBeforeEpochMs)
+        : this.db.prepare('SELECT COALESCE(MAX(prompt_number), 0) as count FROM private_prompt_turns WHERE session_db_id = ?')
+          .get(resolvedSessionDbId);
+      count = Math.max(count, (anchored as { count: number }).count);
+    }
+    return count;
+  }
 
-    const result = this.db.prepare(`
-      SELECT COALESCE(MAX(prompt_number), 0) as count FROM user_prompts WHERE ${sessionClause}
-    `).get(sessionParam) as { count: number };
-    return result.count;
+  /**
+   * Anchor a fully-private turn (v77). Computes the turn's number inside an
+   * immediate transaction, reuses an existing anchor with the same event time
+   * (a hook retry re-sends the same turn), and returns the anchored number.
+   * `occurredAtEpochMs` of null or a non-finite value falls back to now: the
+   * at-or-before bound still resolves the turn's own tool uses, which arrive
+   * after this call.
+   */
+  savePrivatePromptTurn(contentSessionId: string, sessionDbId: number, occurredAtEpochMs: number | null | undefined): number {
+    return this.db.transaction(() => {
+      const at = occurredAtEpochMs !== null && occurredAtEpochMs !== undefined
+        && Number.isSafeInteger(occurredAtEpochMs) && occurredAtEpochMs > 0
+        ? occurredAtEpochMs
+        : Date.now();
+      const reused = this.db.prepare('SELECT prompt_number FROM private_prompt_turns WHERE session_db_id = ? AND created_at_epoch = ?')
+        .get(sessionDbId, at) as { prompt_number: number } | undefined;
+      if (reused) return reused.prompt_number;
+      const promptNumber = this.getPromptNumberFromUserPrompts(contentSessionId, sessionDbId) + 1;
+      this.db.prepare('INSERT OR IGNORE INTO private_prompt_turns(session_db_id, prompt_number, created_at_epoch) VALUES (?, ?, ?)')
+        .run(sessionDbId, promptNumber, at);
+      const row = this.db.prepare('SELECT COALESCE(MAX(prompt_number), 0) as n FROM private_prompt_turns WHERE session_db_id = ?')
+        .get(sessionDbId) as { n: number };
+      return row.n;
+    }).immediate();
+  }
+
+  /**
+   * Whether a private-turn anchor (v77) sits after prompt `promptNumber` in
+   * this session. Only then can a legacy same-text re-ask that dedupes onto
+   * that row have its tool uses resolve to a newer private anchor.
+   */
+  hasPrivatePromptTurnAfter(sessionDbId: number, promptNumber: number): boolean {
+    return this.db.prepare('SELECT 1 FROM private_prompt_turns WHERE session_db_id = ? AND prompt_number > ? LIMIT 1')
+      .get(sessionDbId, promptNumber) !== null;
+  }
+
+  /**
+   * The newest turn boundary this session has recorded: the larger of the
+   * newest `user_prompts` row's time and the newest private-turn anchor's
+   * time, or null when the session has neither. A legacy re-ask whose source
+   * time is strictly newer than this boundary is a genuine new turn, not a
+   * retry of an already-recorded one.
+   */
+  latestPromptTurnBoundaryAt(sessionDbId: number): number | null {
+    const row = this.db.prepare(`
+      SELECT MAX(at) AS at FROM (
+        SELECT MAX(created_at_epoch) AS at FROM user_prompts WHERE session_db_id = ?
+        UNION ALL
+        SELECT MAX(created_at_epoch) AS at FROM private_prompt_turns WHERE session_db_id = ?
+      )
+    `).get(sessionDbId, sessionDbId) as { at: number | null };
+    return row?.at ?? null;
   }
 
   getLatestPromptTextFromUserPrompts(contentSessionId: string, sessionDbId?: number): string | null {
@@ -2931,16 +3441,46 @@ export class SessionStore {
     return result?.prompt_text ?? null;
   }
 
+  /**
+   * Epoch ms of this device's newest user prompt or captured tool use, or null
+   * when the database holds neither. It is the auto-updater's durable "quiet"
+   * signal (src/services/auto-update/auto-update-check.ts
+   * isWorkerQuietBySignals): every host's prompts are saved to user_prompts
+   * (SessionRoutes) and every captured tool use to tool_uses (the one
+   * choke point in http/shared.ts), and unlike the in-memory session map it
+   * survives a worker restart.
+   *
+   * Each half reads its created_at_epoch index from the newest end
+   * (idx_user_prompts_created, idx_tool_uses_created_at_epoch). The
+   * auto-updater calls it at most twice per hourly tick.
+   */
+  getNewestCapturedActivityEpoch(): number | null {
+    const row = this.db.prepare(`
+      SELECT MAX(newest) AS newest FROM (
+        SELECT MAX(created_at_epoch) AS newest FROM user_prompts
+        UNION ALL
+        SELECT MAX(created_at_epoch) AS newest FROM tool_uses
+      )
+    `).get() as { newest: number | null } | null;
+    return row?.newest ?? null;
+  }
+
   createSDKSession(
     contentSessionId: string,
     project: string,
     userPrompt: string,
     customTitle?: string,
-    platformSource?: string
+    platformSource?: string,
+    /** When the event creating or resolving the session happened at its source; see isBeforeSessionDeletion. */
+    eventOccurredAtEpochMs?: number | null,
   ): number {
+    // Stamped before the deletion preflight: the insert trigger relies on it.
     const now = new Date();
     const nowEpoch = now.getTime();
     const normalizedPlatformSource = platformSource ? normalizePlatformSource(platformSource) : DEFAULT_PLATFORM_SOURCE;
+    if (this.isBeforeSessionDeletion(normalizedPlatformSource, contentSessionId, eventOccurredAtEpochMs)) {
+      throw new Error('session_deleted');
+    }
     const storedUserPrompt = normalizeStoredPromptText(userPrompt);
     const existing = this.db.prepare(`
       SELECT id, platform_source
@@ -3010,8 +3550,18 @@ export class SessionStore {
     return row?.cwd ?? null;
   }
 
-  saveUserPrompt(contentSessionId: string, promptNumber: number, promptText: string, sessionDbId?: number, nativePromptId?: string, nativePromptHash?: string): number {
-    const now = new Date();
+  /** Notify only at an owned commit boundary. A caller already inside a
+   * transaction must announce its whole committed operation after it returns;
+   * publishing here could otherwise expose a prompt that later rolls back. */
+  private promptCommitted(reason: string, sessionDbId: number | null): void {
+    if (this.db.inTransaction) return;
+    const session = sessionDbId === null ? null : this.db.prepare('SELECT project FROM sdk_sessions WHERE id = ?')
+      .get(sessionDbId) as { project: string } | null;
+    emitContextInvalidation(session ? { projects: [session.project] } : 'all', reason, 'additive', { kinds: ['prompt'] });
+  }
+
+  saveUserPrompt(contentSessionId: string, promptNumber: number, promptText: string, sessionDbId?: number, nativePromptId?: string, nativePromptHash?: string, createdAtEpoch?: number): number {
+    const now = new Date(createdAtEpoch ?? Date.now());
     const nowEpoch = now.getTime();
     const storedPromptText = normalizeStoredPromptText(promptText);
     const resolvedSessionDbId = this.resolvePromptSessionDbId(contentSessionId, sessionDbId);
@@ -3023,6 +3573,7 @@ export class SessionStore {
     `);
 
     const result = stmt.run(resolvedSessionDbId, contentSessionId, promptNumber, storedPromptText, now.toISOString(), nowEpoch, nativePromptId ?? null, nativePromptHash ?? null);
+    this.promptCommitted('saveUserPrompt', resolvedSessionDbId);
     return result.lastInsertRowid as number;
   }
 
@@ -3040,7 +3591,7 @@ export class SessionStore {
     // Compare the entire cleaned ask, before storage/HTTP truncation. Equal
     // 4,000-character previews must not hide different bodies on a stale retry.
     const promptHash = createHash('sha256').update(stripMemoryTags(identityPromptText).trim()).digest('hex');
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
       const existing = this.db.prepare(`SELECT id, prompt_number, native_prompt_hash FROM user_prompts
         WHERE session_db_id = ? AND native_prompt_id = ?`).get(sessionDbId, nativePromptId) as
         { id: number; prompt_number: number; native_prompt_hash: string | null } | null;
@@ -3053,8 +3604,29 @@ export class SessionStore {
       const id = this.saveUserPrompt(contentSessionId, promptNumber, text, sessionDbId, nativePromptId, promptHash);
       return { id, promptNumber, duplicate: false };
     }).immediate();
+    if (!result.duplicate) this.promptCommitted('saveNativeUserPrompt', sessionDbId);
+    return result;
   }
 
+  /** Every observation's token fields, streamed in id order (fed to calculateTokenEconomics). */
+  streamObservationTokenFields(): Iterable<{
+    title: string | null; subtitle: string | null; narrative: string | null; facts: string | null; discovery_tokens: number | null;
+  }> {
+    return streamRows(this.db.prepare(`SELECT title, subtitle, narrative, facts, discovery_tokens FROM observations ORDER BY id`)) as Iterable<{
+      title: string | null; subtitle: string | null; narrative: string | null; facts: string | null; discovery_tokens: number | null;
+    }>;
+  }
+
+  /**
+   * The prompt text saved for a turn, or null when the session has no row for
+   * that number (the #2794 absent-row case — not a privacy signal).
+   *
+   * An anchored private turn (v77) returns '': there is no `user_prompts` row
+   * by design, but the turn is genuinely private, so every reader must take
+   * the entirely-private branch (PrivacyCheckValidator suppresses the turn's
+   * tool output; the work-state gate stops reading a previous public prompt)
+   * instead of the absent-row branch that ingests anyway.
+   */
   getUserPrompt(contentSessionId: string, promptNumber: number, sessionDbId?: number): string | null {
     const resolvedSessionDbId = this.resolvePromptSessionDbId(contentSessionId, sessionDbId);
     if (resolvedSessionDbId !== null) {
@@ -3064,7 +3636,10 @@ export class SessionStore {
         WHERE session_db_id = ? AND prompt_number = ?
         LIMIT 1
       `).get(resolvedSessionDbId, promptNumber) as { prompt_text: string } | undefined;
-      return result?.prompt_text ?? null;
+      if (result) return result.prompt_text;
+      const anchored = this.db.prepare('SELECT 1 FROM private_prompt_turns WHERE session_db_id = ? AND prompt_number = ?')
+        .get(resolvedSessionDbId, promptNumber);
+      return anchored ? '' : null;
     }
 
     const stmt = this.db.prepare(`
@@ -3075,7 +3650,10 @@ export class SessionStore {
     `);
 
     const result = stmt.get(contentSessionId, promptNumber) as { prompt_text: string } | undefined;
-    return result?.prompt_text ?? null;
+    if (result) return result.prompt_text;
+    // This resolver cannot name the session, and anchors live on one, so an
+    // anchored number is out of reach here: the absent-row answer stands.
+    return null;
   }
 
   // #3038 — resolve the dedup knobs from settings.json (env overrides apply);
@@ -3127,9 +3705,14 @@ export class SessionStore {
     const statusFilter = '(? IS NULL OR c.status = ?) ';
     const order = 'ORDER BY c.score DESC, c.id DESC LIMIT ?';
     const statusArg = status ?? null;
+    // The count is bound as a SQL `LIMIT ?`, which takes neither a float
+    // ("datatype mismatch") nor a negative number (SQLite reads a negative LIMIT
+    // as "no limit"), so it is clamped here as well as rejected at the route:
+    // any caller reaches the same bounded read.
+    const boundLimit = Number.isFinite(limit) ? Math.max(1, Math.trunc(limit)) : 100;
     return project
-      ? this.db.prepare(`${select}WHERE c.project = ? AND ${statusFilter}${order}`).all(project, statusArg, statusArg, limit) as Row[]
-      : this.db.prepare(`${select}WHERE ${statusFilter}${order}`).all(statusArg, statusArg, limit) as Row[];
+      ? this.db.prepare(`${select}WHERE c.project = ? AND ${statusFilter}${order}`).all(project, statusArg, statusArg, boundLimit) as Row[]
+      : this.db.prepare(`${select}WHERE ${statusFilter}${order}`).all(statusArg, statusArg, boundLimit) as Row[];
   }
 
   // #3038 — record a reviewer's verdict on a candidate. `merged` is not accepted here:
@@ -3181,7 +3764,10 @@ export class SessionStore {
     discoveryTokens: number = 0,
     overrideTimestampEpoch?: number,
     generatedByModel?: string,
-    options: { skipTitleDedup?: boolean } = {}
+    options: {
+      skipTitleDedup?: boolean;
+      committedToolUses?: { platformSource: string; contentSessionId: string; toolUseIds: string[] };
+    } = {}
   ): { id: number; createdAtEpoch: number; mergedIntoExisting: boolean } {
     // storeObservations skips empty-title rows, which would leave no id to return here.
     // This wrapper stores exactly one observation, so require a title up front rather than
@@ -3290,7 +3876,12 @@ export class SessionStore {
     discoveryTokens: number = 0,
     overrideTimestampEpoch?: number,
     generatedByModel?: string,
-    options: { skipTitleDedup?: boolean } = {}
+    options: {
+      skipTitleDedup?: boolean;
+      /** Historical replay records distinct source turns even when the observer gives them identical text. */
+      sourceEventKey?: string;
+      committedToolUses?: { platformSource: string; contentSessionId: string; toolUseIds: string[] };
+    } = {}
   ): {
     observationIds: number[];
     /** Parallel to observationIds: true where a Tier-0 merge reused an existing row (nothing new was stored). */
@@ -3303,6 +3894,7 @@ export class SessionStore {
     insertedObservationIds: number[];
     summaryId: number | null;
     createdAtEpoch: number;
+    summaryUpdated?: boolean;
   } {
     const timestampEpoch = overrideTimestampEpoch ?? Date.now();
     const timestampIso = new Date(timestampEpoch).toISOString();
@@ -3315,7 +3907,7 @@ export class SessionStore {
     // Context is platform-scoped, so Tier-0 must be too: a Codex observation
     // merged into a Claude row would vanish from Codex context.
     const sessionPlatform = normalizePlatformSource(
-      (this.db.prepare('SELECT platform_source FROM sdk_sessions WHERE memory_session_id = ? LIMIT 1')
+      (this.cachedStatement('SELECT platform_source FROM sdk_sessions WHERE memory_session_id = ? LIMIT 1')
         .get(memorySessionId) as { platform_source: string | null } | undefined)?.platform_source
     );
 
@@ -3324,7 +3916,7 @@ export class SessionStore {
       const mergedIntoExisting: boolean[] = [];
       const insertedObservationIds: number[] = [];
 
-      const obsStmt = this.db.prepare(`
+      const obsStmt = this.cachedStatement(`
         INSERT INTO observations
         (memory_session_id, project, type, title, subtitle, facts, narrative, concepts,
          files_read, files_modified, prompt_number, discovery_tokens, agent_type, agent_id, content_hash, created_at, created_at_epoch,
@@ -3333,9 +3925,10 @@ export class SessionStore {
         ON CONFLICT(memory_session_id, content_hash) DO NOTHING
         RETURNING id
       `);
-      const lookupExistingStmt = this.db.prepare(
-        'SELECT id FROM observations WHERE memory_session_id = ? AND content_hash = ?'
+      const lookupExistingStmt = this.cachedStatement(
+        'SELECT id, type, subtitle, facts, concepts FROM observations WHERE memory_session_id = ? AND content_hash = ?'
       );
+      type ExistingObservation = ObservationDetails & { id: number };
 
       for (const observation of observations) {
         // Skip observations with an empty title (see hasStorableTitle). The worker
@@ -3345,7 +3938,39 @@ export class SessionStore {
           continue;
         }
 
-        const contentHash = computeObservationContentHash(memorySessionId, observation.title, observation.narrative);
+        const legacyHash = options.sourceEventKey
+          ? 'event-' + createHash('sha256').update(JSON.stringify([memorySessionId, options.sourceEventKey, observation.title, observation.narrative])).digest('hex')
+          : computeObservationContentHash(memorySessionId, observation.title, observation.narrative);
+        if (legacyHash.startsWith('tuple-')) {
+          const previousHash = computeLegacyObservationContentHash(memorySessionId, observation.title, observation.narrative);
+          const previousDetailsHash = computeObservationDetailsHash(previousHash, observation);
+          // Both old hashes are ambiguous. Reuse only a complete content match,
+          // never restore an old base hash that could select another variant.
+          const previous = (this.cachedStatement(`SELECT id, type, subtitle, facts, concepts FROM observations
+            WHERE memory_session_id = ? AND content_hash IN (?, ?)
+              AND title IS ? AND COALESCE(narrative, '') = ?
+            ORDER BY content_hash = ? DESC`)
+            .all(memorySessionId, previousHash, previousDetailsHash,
+              observation.title, observation.narrative ?? '', previousDetailsHash) as ExistingObservation[])
+            .find(row => computeObservationDetailsHash(previousHash, row) === previousDetailsHash);
+          if (previous) {
+            reinforceObservation(this.db, previous.id, reconfirmedOn);
+            observationIds.push(previous.id);
+            mergedIntoExisting.push(false);
+            continue;
+          }
+        }
+        const detailsHash = computeObservationDetailsHash(legacyHash, observation);
+        let contentHash = legacyHash;
+        // A variant keeps its identity even if the row occupying the legacy
+        // hash was subsequently deleted. Check it before choosing a free hash.
+        const detailedRetry = lookupExistingStmt.get(memorySessionId, detailsHash) as ExistingObservation | null;
+        if (detailedRetry) {
+          reinforceObservation(this.db, detailedRetry.id, reconfirmedOn);
+          observationIds.push(detailedRetry.id);
+          mergedIntoExisting.push(false);
+          continue;
+        }
         const titleNormKey = computeTitleNormKey(
           project,
           sessionPlatform,
@@ -3358,7 +3983,11 @@ export class SessionStore {
         if (dedup.enabled) {
           // Retry idempotency: identical (session, content_hash) redelivery returns
           // the existing row without bumping occurrence_count (same as ON CONFLICT).
-          const retry = lookupExistingStmt.get(memorySessionId, contentHash) as { id: number } | null;
+          let retry = lookupExistingStmt.get(memorySessionId, contentHash) as ExistingObservation | null;
+          if (retry && computeObservationDetailsHash(legacyHash, retry) !== detailsHash) {
+            contentHash = detailsHash;
+            retry = null;
+          }
           if (retry) {
             reinforceObservation(this.db, retry.id, reconfirmedOn);
             observationIds.push(retry.id);
@@ -3368,9 +3997,9 @@ export class SessionStore {
 
           // Authored note revisions may keep a title while changing their facts.
           // They still dedupe exact content, but must not collapse by title alone.
-          const canonical = options.skipTitleDedup ? null : findTier0Canonical(this.db, project, titleNormKey);
+          const canonical = options.skipTitleDedup ? null : findTier0Canonical(this.db, project, titleNormKey, observation.title);
           if (canonical) {
-            this.db.prepare('UPDATE observations SET occurrence_count = occurrence_count + 1 WHERE id = ?').run(canonical.id);
+            this.cachedStatement('UPDATE observations SET occurrence_count = occurrence_count + 1 WHERE id = ?').run(canonical.id);
             reinforceObservation(this.db, canonical.id, reconfirmedOn);
             observationIds.push(canonical.id);
             mergedIntoExisting.push(true);
@@ -3378,7 +4007,7 @@ export class SessionStore {
           }
         }
 
-        const inserted = obsStmt.get(
+        const insertObservation = () => (obsStmt.all(
           memorySessionId,
           project,
           observation.type,
@@ -3401,7 +4030,18 @@ export class SessionStore {
           titleNormKey,
           reinforcementSeed.dates,
           reinforcementSeed.lastReinforced
-        ) as { id: number } | null;
+        ) as { id: number }[])[0] ?? null;
+
+        let inserted = insertObservation();
+        let existing = inserted ? null : lookupExistingStmt.get(memorySessionId, contentHash) as ExistingObservation | null;
+        // Equal title/narrative can still carry different structured content.
+        // Keep the legacy row's id/hash and store the other details separately.
+        if (existing && contentHash === legacyHash
+          && computeObservationDetailsHash(legacyHash, existing) !== detailsHash) {
+          contentHash = detailsHash;
+          inserted = insertObservation();
+          existing = inserted ? null : lookupExistingStmt.get(memorySessionId, contentHash) as ExistingObservation | null;
+        }
 
         if (inserted) {
           if (dedup.enabled) this.maintainDedupOnInsert(project, inserted.id, observation.title, dedup);
@@ -3412,7 +4052,6 @@ export class SessionStore {
           continue;
         }
 
-        const existing = lookupExistingStmt.get(memorySessionId, contentHash) as { id: number } | null;
         if (!existing) {
           throw new Error(
             `storeObservations: ON CONFLICT without existing row for content_hash=${contentHash}`
@@ -3425,42 +4064,126 @@ export class SessionStore {
         mergedIntoExisting.push(false);
       }
 
+      if (insertedObservationIds.length > 1) {
+        const shareStmt = this.cachedStatement('UPDATE observations SET discovery_tokens = ? WHERE id = ?');
+        const shares = splitTurnDiscoveryTokens(discoveryTokens, insertedObservationIds.length);
+        insertedObservationIds.forEach((id, index) => shareStmt.run(shares[index], id));
+      }
+
       let summaryId: number | null = null;
+      let summaryUpdated = false;
       if (summary) {
         const rolledUp = rollupObservationFileLists(observations);
         const filesRead = summary.files_read ?? rolledUp.files_read;
         const filesEdited = summary.files_edited ?? rolledUp.files_edited;
-        const summaryStmt = this.db.prepare(`
-          INSERT INTO session_summaries
-          (memory_session_id, project, request, investigated, learned, completed,
-           next_steps, files_read, files_edited, notes, prompt_number, discovery_tokens, created_at, created_at_epoch)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
 
-        const result = summaryStmt.run(
-          memorySessionId,
-          project,
-          summary.request,
-          summary.investigated,
-          summary.learned,
-          summary.completed,
-          summary.next_steps,
-          JSON.stringify(filesRead),
-          JSON.stringify(filesEdited),
-          summary.notes,
-          promptNumber || null,
-          discoveryTokens,
-          timestampIso,
-          timestampEpoch
-        );
-        summaryId = Number(result.lastInsertRowid);
+        const existingSummary = promptNumber
+          ? (this.cachedStatement(
+              `SELECT id, request, investigated, learned, completed, next_steps,
+                      files_read, files_edited, notes, discovery_tokens
+               FROM session_summaries
+               WHERE memory_session_id = ? AND prompt_number = ?
+               ORDER BY id DESC LIMIT 1`
+            ).get(memorySessionId, promptNumber) as {
+              id: number;
+              request: string | null;
+              investigated: string | null;
+              learned: string | null;
+              completed: string | null;
+              next_steps: string | null;
+              files_read: string | null;
+              files_edited: string | null;
+              notes: string | null;
+              discovery_tokens: number | null;
+            } | undefined)
+          : undefined;
+
+        if (existingSummary) {
+          const mergedRequest = (summary.request && summary.request.trim()) ? summary.request : (existingSummary.request ?? '');
+          const mergedInvestigated = (summary.investigated && summary.investigated.trim()) ? summary.investigated : (existingSummary.investigated ?? '');
+          const mergedLearned = (summary.learned && summary.learned.trim()) ? summary.learned : (existingSummary.learned ?? '');
+          const mergedCompleted = (summary.completed && summary.completed.trim()) ? summary.completed : (existingSummary.completed ?? '');
+          // next_steps describes what is left as of this stop, so the latest value wins even when empty.
+          const mergedNextSteps = summary.next_steps ?? '';
+          const mergedNotes = (summary.notes && summary.notes.trim()) ? summary.notes : existingSummary.notes;
+
+          const mergedFilesRead = [...new Set([...parseFileList(existingSummary.files_read), ...filesRead])];
+          const mergedFilesEdited = [...new Set([...parseFileList(existingSummary.files_edited), ...filesEdited])];
+
+          const mergedTokens = Math.max(existingSummary.discovery_tokens ?? 0, discoveryTokens);
+
+          this.cachedStatement(`
+            UPDATE session_summaries SET
+              request = ?, investigated = ?, learned = ?, completed = ?, next_steps = ?,
+              files_read = ?, files_edited = ?, notes = ?, discovery_tokens = ?,
+              created_at = ?, created_at_epoch = ?
+            WHERE id = ?
+          `).run(
+            mergedRequest,
+            mergedInvestigated,
+            mergedLearned,
+            mergedCompleted,
+            mergedNextSteps,
+            JSON.stringify(mergedFilesRead),
+            JSON.stringify(mergedFilesEdited),
+            mergedNotes,
+            mergedTokens,
+            timestampIso,
+            timestampEpoch,
+            existingSummary.id
+          );
+
+          summary.request = mergedRequest;
+          summary.investigated = mergedInvestigated;
+          summary.learned = mergedLearned;
+          summary.completed = mergedCompleted;
+          summary.next_steps = mergedNextSteps;
+          summary.notes = mergedNotes;
+          summary.files_read = mergedFilesRead;
+          summary.files_edited = mergedFilesEdited;
+
+          summaryId = existingSummary.id;
+          summaryUpdated = true;
+        } else {
+          const summaryStmt = this.cachedStatement(`
+            INSERT INTO session_summaries
+            (memory_session_id, project, request, investigated, learned, completed,
+             next_steps, files_read, files_edited, notes, prompt_number, discovery_tokens, created_at, created_at_epoch)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+
+          const result = summaryStmt.run(
+            memorySessionId,
+            project,
+            summary.request,
+            summary.investigated,
+            summary.learned,
+            summary.completed,
+            summary.next_steps,
+            JSON.stringify(filesRead),
+            JSON.stringify(filesEdited),
+            summary.notes,
+            promptNumber || null,
+            discoveryTokens,
+            timestampIso,
+            timestampEpoch
+          );
+          summaryId = Number(result.lastInsertRowid);
+        }
       }
 
-      return { observationIds, mergedIntoExisting, insertedObservationIds, summaryId, createdAtEpoch: timestampEpoch };
+      if (options.committedToolUses?.toolUseIds.length) {
+        this.markCommittedToolUses(options.committedToolUses);
+      }
+      return { observationIds, mergedIntoExisting, insertedObservationIds, summaryId, createdAtEpoch: timestampEpoch, summaryUpdated };
     });
 
-    const stored = storeTx();
-    emitContextInvalidation({ projects: [project] }, 'storeObservations');
+    // Identity reads and their writes share the writer lock, avoiding a stale
+    // read snapshot if another connection commits before our first insert.
+    const stored = storeTx.immediate();
+    // A later stop replaces the same prompt's summary, including clearing
+    // completed next steps. Do not serve that previous text while rendering.
+    emitContextInvalidation({ projects: [project] }, 'storeObservations', stored.summaryUpdated ? 'removal' : 'additive');
     return stored;
   }
 
@@ -3469,17 +4192,31 @@ export class SessionStore {
    * derives it from the turn's streamed assistant frames, which a gateway that
    * synthesizes streaming reports with zero input tokens (#3664); the turn's
    * result message carries the real usage. Callers pass only rows the turn
-   * inserted, never ones it merged into from earlier turns.
+   * inserted, never ones it merged into from earlier turns. The first observation
+   * carries the total and the others 0; the summary keeps the whole turn.
    */
   updateDiscoveryTokens(observationIds: number[], summaryId: number | null, discoveryTokens: number): void {
     if (observationIds.length === 0 && summaryId === null) return;
+    const projects = new Set<string>();
     this.db.transaction(() => {
-      const observationStmt = this.db.prepare('UPDATE observations SET discovery_tokens = ? WHERE id = ?');
-      for (const id of observationIds) observationStmt.run(discoveryTokens, id);
+      const observationStmt = this.cachedStatement(`UPDATE observations SET discovery_tokens = ?
+        WHERE id = ? AND discovery_tokens IS NOT ? RETURNING project, merged_into_project`);
+      const existsStmt = this.cachedStatement('SELECT 1 FROM observations WHERE id = ?');
+      const turnRows = [...new Set(observationIds)].filter(id => existsStmt.get(id) != null);
+      const shares = splitTurnDiscoveryTokens(discoveryTokens, turnRows.length);
+      for (const [index, id] of turnRows.entries()) {
+        const share = shares[index];
+        const changed = observationStmt.all(share, id, share) as Array<{ project: string; merged_into_project: string | null }>;
+        for (const row of changed) for (const project of importedRowProjects(row)) projects.add(project);
+      }
       if (summaryId !== null) {
-        this.db.prepare('UPDATE session_summaries SET discovery_tokens = ? WHERE id = ?').run(discoveryTokens, summaryId);
+        this.cachedStatement('UPDATE session_summaries SET discovery_tokens = MAX(COALESCE(discovery_tokens, 0), ?) WHERE id = ?')
+          .run(discoveryTokens, summaryId);
       }
     })();
+    // A completed result can correct usage after the first context render.
+    // Refresh only blocks reading changed observations, after the write commits.
+    if (projects.size > 0) emitContextInvalidation({ projects: [...projects] }, 'updateDiscoveryTokens');
   }
 
   getSessionSummariesByIds(
@@ -3495,8 +4232,7 @@ export class SessionStore {
     const direction = orderBy === 'date_asc' ? 'ASC' : 'DESC';
     const orderClause = preserveIdOrder ? '' : `ORDER BY ss.created_at_epoch ${direction}, ss.id ${direction}`;
     const limitClause = limit && !preserveIdOrder ? 'LIMIT ?' : '';
-    const placeholders = ids.map(() => '?').join(',');
-    const params: any[] = [...ids];
+    const params: any[] = [JSON.stringify(ids)];
     const additionalConditions: string[] = [];
 
     if (projects.length > 0) {
@@ -3519,7 +4255,7 @@ export class SessionStore {
       SELECT ss.*
       FROM session_summaries ss
       LEFT JOIN sdk_sessions s ON s.memory_session_id = ss.memory_session_id
-      WHERE ss.id IN (${placeholders}) ${additionalFilter}
+      WHERE ss.id IN (SELECT value FROM json_each(?)) ${additionalFilter}
       ${orderClause}
       ${limitClause}
     `);
@@ -3545,8 +4281,7 @@ export class SessionStore {
     const direction = orderBy === 'date_asc' ? 'ASC' : 'DESC';
     const orderClause = preserveIdOrder ? '' : `ORDER BY up.created_at_epoch ${direction}, up.id ${direction}`;
     const limitClause = limit && !preserveIdOrder ? 'LIMIT ?' : '';
-    const placeholders = ids.map(() => '?').join(',');
-    const params: any[] = [...ids];
+    const params: any[] = [JSON.stringify(ids)];
     const additionalConditions: string[] = [];
 
     if (projects.length > 0) {
@@ -3573,7 +4308,7 @@ export class SessionStore {
         COALESCE(NULLIF(s.platform_source, ''), '${DEFAULT_PLATFORM_SOURCE}') as platform_source
       FROM user_prompts up
       JOIN sdk_sessions s ON up.session_db_id = s.id
-      WHERE up.id IN (${placeholders}) ${additionalFilter}
+      WHERE up.id IN (SELECT value FROM json_each(?)) ${additionalFilter}
       ${orderClause}
       ${limitClause}
     `);
@@ -3584,6 +4319,57 @@ export class SessionStore {
     const rowMap = new Map(rows.map(r => [r.id, r]));
     const ordered = ids.map(id => rowMap.get(id)).filter((r): r is UserPromptRecord => !!r);
     return limit ? ordered.slice(0, limit) : ordered;
+  }
+
+  /**
+   * The ids of every row a semantic search with this scope can return, for
+   * ChromaSync's narrowed filtered fallback (#5091). Each category uses the
+   * joins, project scope and platform clause of its get*ByIds hydration, so no
+   * row the hydration would keep is missing. Chroma's `sqlite_id` repeats
+   * across doc types, so the categories share one list. Null when more than
+   * `maxIds` rows match.
+   */
+  getSearchScopeRowIds(
+    categories: { observations: boolean; sessions: boolean; prompts: boolean },
+    options: { project?: string; projects?: string[]; platformSource?: string },
+    maxIds: number
+  ): number[] | null {
+    const projects = scopedProjects(options);
+    const platformSource = options.platformSource ? normalizePlatformSource(options.platformSource) : undefined;
+    const sources = [
+      categories.observations && { alias: 'o', includeMerged: true,
+        from: 'SELECT o.id FROM observations o LEFT JOIN sdk_sessions s ON s.memory_session_id = o.memory_session_id' },
+      categories.sessions && { alias: 'ss', includeMerged: true,
+        from: 'SELECT ss.id FROM session_summaries ss LEFT JOIN sdk_sessions s ON s.memory_session_id = ss.memory_session_id' },
+      categories.prompts && { alias: 's', includeMerged: false,
+        from: 'SELECT up.id FROM user_prompts up JOIN sdk_sessions s ON up.session_db_id = s.id' },
+    ].filter((source): source is { alias: string; includeMerged: boolean; from: string } => !!source);
+
+    const ids = new Set<number>();
+    for (const source of sources) {
+      const conditions: string[] = [];
+      const params: Array<string | number> = [];
+      if (projects.length > 0) {
+        const scope = projectScopeSql(source.alias, projects, { includeMerged: source.includeMerged });
+        conditions.push(scope.sql);
+        params.push(...scope.params);
+      }
+      if (platformSource) {
+        conditions.push(`COALESCE(NULLIF(s.platform_source, ''), '${DEFAULT_PLATFORM_SOURCE}') = ?`);
+        params.push(platformSource);
+      }
+      const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const statement = this.db.prepare(`${source.from} ${where} LIMIT ?`);
+      let rows: Array<{ id: number }>;
+      try {
+        rows = statement.all(...params, maxIds + 1) as Array<{ id: number }>;
+      } finally {
+        statement.finalize();
+      }
+      for (const row of rows) ids.add(row.id);
+      if (ids.size > maxIds) return null;
+    }
+    return [...ids];
   }
 
   getTimelineAroundTimestamp(
@@ -3728,35 +4514,73 @@ export class SessionStore {
       }
     }
 
-    // `id` breaks created_at_epoch ties so a turn's rows (which share one epoch) render in the
-    // order they were written instead of whatever order the index scan returns them in.
-    const obsQuery = `
-      SELECT o.*
-      FROM observations o
-      LEFT JOIN sdk_sessions src ON src.memory_session_id = o.memory_session_id
-      WHERE o.created_at_epoch >= ? AND o.created_at_epoch <= ? ${observationScope.clause}
-      ORDER BY o.created_at_epoch ASC, o.id ASC
-    `;
+    // The rendered timeline counts all three record kinds. Observation-only
+    // bounds miss prompts and summaries outside the observation history (or
+    // every neighbor when a project has no observations). Probe those kinds
+    // with the same scope and include their requested boundary epochs too.
+    for (const source of [
+      { alias: 'ss', from: 'session_summaries ss LEFT JOIN sdk_sessions src ON src.memory_session_id = ss.memory_session_id', scope: summaryScope },
+      { alias: 'up', from: 'user_prompts up JOIN sdk_sessions s ON up.session_db_id = s.id', scope: promptScope },
+    ]) {
+      for (const side of [
+        { comparison: '<', order: 'DESC', depth: depthBefore },
+        { comparison: '>', order: 'ASC', depth: depthAfter },
+      ]) {
+        if (side.depth === 0) continue;
+        const rows = this.db.prepare(`
+          SELECT ${source.alias}.created_at_epoch
+          FROM ${source.from}
+          WHERE ${source.alias}.created_at_epoch ${side.comparison} ? ${source.scope.clause}
+          ORDER BY ${source.alias}.created_at_epoch ${side.order}
+          LIMIT ?
+        `).all(anchorEpoch, ...source.scope.params, side.depth) as Array<{ created_at_epoch: number }>;
+        const boundary = rows.at(-1)?.created_at_epoch ?? anchorEpoch;
+        startEpoch = Math.min(startEpoch, boundary);
+        endEpoch = Math.max(endEpoch, boundary);
+      }
+    }
 
-    const sessQuery = `
-      SELECT ss.*
-      FROM session_summaries ss
-      LEFT JOIN sdk_sessions src ON src.memory_session_id = ss.memory_session_id
-      WHERE ss.created_at_epoch >= ? AND ss.created_at_epoch <= ? ${summaryScope.clause}
-      ORDER BY ss.created_at_epoch ASC, ss.id ASC
-    `;
+    // A sparse category can stretch the shared time window over thousands of
+    // rows in a dense one. Only depthBefore/depthAfter neighbors per category
+    // can survive the final merged depth selection; apply those limits before
+    // hydrating full bodies. Keep the entire anchor epoch group, which an
+    // epoch/session anchor deliberately returns even with zero depth.
+    const readCandidates = <T>(
+      select: string,
+      from: string,
+      alias: string,
+      scope: { clause: string; params: any[] }
+    ): T[] => this.db.prepare(`
+      SELECT * FROM (
+        SELECT ${select} FROM ${from}
+        WHERE ${alias}.created_at_epoch >= ? AND ${alias}.created_at_epoch < ? ${scope.clause}
+        ORDER BY ${alias}.created_at_epoch DESC, ${alias}.id DESC LIMIT ?
+      )
+      UNION ALL
+      SELECT ${select} FROM ${from}
+      WHERE ${alias}.created_at_epoch = ? ${scope.clause}
+      UNION ALL
+      SELECT * FROM (
+        SELECT ${select} FROM ${from}
+        WHERE ${alias}.created_at_epoch > ? AND ${alias}.created_at_epoch <= ? ${scope.clause}
+        ORDER BY ${alias}.created_at_epoch ASC, ${alias}.id ASC LIMIT ?
+      )
+      ORDER BY created_at_epoch ASC, id ASC
+    `).all(
+      startEpoch, anchorEpoch, ...scope.params, depthBefore,
+      anchorEpoch, ...scope.params,
+      anchorEpoch, endEpoch, ...scope.params, depthAfter,
+    ) as T[];
 
-    const promptQuery = `
-      SELECT up.*, s.project, s.memory_session_id, COALESCE(NULLIF(s.platform_source, ''), '${DEFAULT_PLATFORM_SOURCE}') as platform_source
-      FROM user_prompts up
-      JOIN sdk_sessions s ON up.session_db_id = s.id
-      WHERE up.created_at_epoch >= ? AND up.created_at_epoch <= ? ${promptScope.clause}
-      ORDER BY up.created_at_epoch ASC, up.id ASC
-    `;
-
-    const observations = this.db.prepare(obsQuery).all(startEpoch, endEpoch, ...observationScope.params) as ObservationRecord[];
-    const sessions = this.db.prepare(sessQuery).all(startEpoch, endEpoch, ...summaryScope.params) as SessionSummaryRecord[];
-    const prompts = this.db.prepare(promptQuery).all(startEpoch, endEpoch, ...promptScope.params) as UserPromptRecord[];
+    const observations = readCandidates<ObservationRecord>('o.*',
+      'observations o LEFT JOIN sdk_sessions src ON src.memory_session_id = o.memory_session_id',
+      'o', observationScope);
+    const sessions = readCandidates<SessionSummaryRecord>('ss.*',
+      'session_summaries ss LEFT JOIN sdk_sessions src ON src.memory_session_id = ss.memory_session_id',
+      'ss', summaryScope);
+    const prompts = readCandidates<UserPromptRecord>(
+      `up.*, s.project, s.memory_session_id, COALESCE(NULLIF(s.platform_source, ''), '${DEFAULT_PLATFORM_SOURCE}') as platform_source`,
+      'user_prompts up JOIN sdk_sessions s ON up.session_db_id = s.id', 'up', promptScope);
 
     return {
       observations,
@@ -3784,31 +4608,101 @@ export class SessionStore {
   }
 
   getOrCreateManualSession(project: string, platformSource = DEFAULT_PLATFORM_SOURCE): string {
-    const normalizedPlatformSource = normalizePlatformSource(platformSource);
-    const memorySessionId = `manual-${project}-${normalizedPlatformSource}`;
-    const contentSessionId = `manual-content-${project}-${normalizedPlatformSource}`;
+    // Order session selection/creation with DELETE, including other connections.
+    return this.db.transaction(() => {
+      const normalizedPlatformSource = normalizePlatformSource(platformSource);
+      const baseMemorySessionId = `manual-${project}-${normalizedPlatformSource}`;
+      const contentSessionId = `manual-content-${project}-${normalizedPlatformSource}`;
+      const existing = this.db.prepare(`
+        SELECT memory_session_id FROM sdk_sessions WHERE platform_source = ? AND content_session_id = ?
+      `).get(normalizedPlatformSource, contentSessionId) as { memory_session_id: string } | undefined;
+      if (existing) return existing.memory_session_id;
 
-    const existing = this.db.prepare(
-      'SELECT memory_session_id FROM sdk_sessions WHERE memory_session_id = ?'
-    ).get(memorySessionId) as { memory_session_id: string } | undefined;
+      // Manual sessions written before the content-session lookup above can
+      // carry another content_session_id shape (e.g. equal to the memory ID).
+      // The base memory ID is unique, so reuse that row rather than INSERT a
+      // duplicate, which failed every save in the project with a UNIQUE error.
+      const existingByMemoryId = this.db.prepare(
+        'SELECT memory_session_id, project, platform_source FROM sdk_sessions WHERE memory_session_id = ?'
+      ).get(baseMemorySessionId) as { memory_session_id: string; project: string; platform_source: string } | undefined;
+      if (existingByMemoryId?.project === project
+        && normalizePlatformSource(existingByMemoryId.platform_source) === normalizedPlatformSource) {
+        return existingByMemoryId.memory_session_id;
+      }
 
-    if (existing) {
+      // A deleted memory ID stays forbidden to delayed sync/backup rows. A new
+      // manual save gets a fresh identity, then reuses it through the stable
+      // content session lookup above, including after a worker restart.
+      const wasDeleted = this.db.prepare(
+        'SELECT 1 FROM deleted_memory_sessions WHERE memory_session_id = ?'
+      ).get(baseMemorySessionId);
+      // Hyphens in a project or custom source can give distinct pairs the
+      // same base ID. Never reuse another pair's session or its attribution.
+      const memorySessionId = wasDeleted || existingByMemoryId ? `${baseMemorySessionId}-${randomUUID()}` : baseMemorySessionId;
+      const deletedAt = this.getSessionDeletedAtEpochMs(normalizedPlatformSource, contentSessionId);
+      // This explicit save follows the deletion observed under the writer lock,
+      // even when both operations share one wall-clock millisecond.
+      const now = new Date(Math.max(Date.now(), (deletedAt ?? -1) + 1));
+      this.db.prepare(`
+        INSERT INTO sdk_sessions (memory_session_id, content_session_id, project, platform_source, started_at, started_at_epoch, status)
+        VALUES (?, ?, ?, ?, ?, ?, 'active')
+      `).run(memorySessionId, contentSessionId, project, normalizedPlatformSource, now.toISOString(), now.getTime());
+
+      logger.info('SESSION', 'Created manual session', { memorySessionId, project, platformSource: normalizedPlatformSource });
       return memorySessionId;
-    }
+    }).immediate();
+  }
 
-    const now = new Date();
-    this.db.prepare(`
-      INSERT INTO sdk_sessions (memory_session_id, content_session_id, project, platform_source, started_at, started_at_epoch, status)
-      VALUES (?, ?, ?, ?, ?, ?, 'active')
-    `).run(memorySessionId, contentSessionId, project, normalizedPlatformSource, now.toISOString(), now.getTime());
-
-    logger.info('SESSION', 'Created manual session', { memorySessionId, project, platformSource: normalizedPlatformSource });
-
-    return memorySessionId;
+  /**
+   * Finalize the cached hot-path statements while leaving a shared connection
+   * open. A manager that owns the database closes it itself and never calls
+   * `close()`, so it has to finalize these first: bun keeps the connection,
+   * its WAL index mapping and the database file alive until every statement is
+   * finalized or collected. On Windows the file or its directory cannot be
+   * renamed or removed before then.
+   */
+  finalizeCachedStatements(): void {
+    for (const statement of this.statementCache.values()) statement.finalize();
+    this.statementCache.clear();
   }
 
   close(): void {
-    this.db.close();
+    // bun keeps a prepared statement — and with it the connection, its WAL index mapping and the
+    // database file — alive until the statement is finalized or collected, so a plain `db.close()`
+    // releases nothing while this store still holds its cache. Finalize the cached statements first,
+    // the way initializeOwnedDatabase does; then close strict, which Windows needs before the file
+    // or its directory can be renamed or removed.
+    this.finalizeCachedStatements();
+    try {
+      this.db.close(true);
+    } catch (error) {
+      // Bun before 1.4 refuses a strict close ("database is locked") while any statement is still
+      // outstanding, and this store also prepares uncached statements (db.prepare / db.query).
+      // package.json allows those Bun versions, so fall back to the lazy close main always did
+      // and say so, instead of throwing out of every close().
+      logger.warn('DB', 'Strict close refused (statements outstanding on this Bun); falling back to lazy close', {}, error as Error);
+      this.db.close(false);
+    }
+  }
+
+  /**
+   * One prepared statement per SQL text, for this store's hot write paths.
+   *
+   * A fresh `prepare()` per call made a native statement that lived until GC
+   * finalized it, and on long sessions they piled up until prepare() itself
+   * ran out of memory (#3537). storeObservations and updateDiscoveryTokens run
+   * once per observer turn, so their statements are cached. bun's own
+   * `db.query()` cache is shared by every caller on the connection and bounded
+   * (Database.MAX_QUERY_CACHE_SIZE, 20 by default), so whether a statement
+   * stays cached there depends on what else ran.
+   */
+  private cachedStatement(sql: string): Statement {
+    let statement = this.statementCache.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.statementCache.set(sql, statement);
+    }
+    return statement;
   }
 
   importSdkSession(session: {
@@ -3884,6 +4778,7 @@ export class SessionStore {
     discovery_tokens: number;
     created_at: string;
     created_at_epoch: number;
+    merged_into_project?: string | null;
   }): { imported: boolean; id: number } {
     // Same exposure as importObservation below: an import row can arrive
     // without a usable session id, and session_summaries.memory_session_id is
@@ -3919,8 +4814,8 @@ export class SessionStore {
       INSERT INTO session_summaries (
         memory_session_id, project, request, investigated, learned,
         completed, next_steps, files_read, files_edited, notes,
-        prompt_number, discovery_tokens, created_at, created_at_epoch
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        prompt_number, discovery_tokens, created_at, created_at_epoch, merged_into_project
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
@@ -3937,9 +4832,10 @@ export class SessionStore {
       summary.prompt_number,
       summary.discovery_tokens || 0,
       summary.created_at,
-      summary.created_at_epoch
+      summary.created_at_epoch,
+      typeof summary.merged_into_project === 'string' ? summary.merged_into_project : null
     );
-    emitContextInvalidation({ projects: [summary.project] }, 'importSessionSummary');
+    emitContextInvalidation({ projects: importedRowProjects(summary) }, 'importSessionSummary');
 
     return { imported: true, id: result.lastInsertRowid as number };
   }
@@ -3962,6 +4858,12 @@ export class SessionStore {
     created_at_epoch: number;
     agent_type?: string | null;
     agent_id?: string | null;
+    merged_into_project?: string | null;
+    metadata?: string | null;
+    generated_by_model?: string | null;
+    occurrence_count?: number;
+    reinforcement_dates?: string | null;
+    last_reinforced?: string | null;
   }): { imported: boolean; id: number } {
     // A row from a legacy or hand-edited export can arrive without a session
     // id, and observations.memory_session_id is NOT NULL. /api/import validates
@@ -3996,13 +4898,27 @@ export class SessionStore {
       return { imported: false, id: existing.id };
     }
 
+    // These are recorded memory attributes, not this installation's sync
+    // identity. Keep them on a fresh import so note fingerprints still prevent
+    // re-ingestion and reinforced memories retain their selection history.
+    for (const field of ['metadata', 'generated_by_model', 'reinforcement_dates', 'last_reinforced'] as const) {
+      if (obs[field] != null && typeof obs[field] !== 'string') {
+        throw new TypeError(`Imported ${field} must be a string or null`);
+      }
+    }
+    const occurrenceCount = obs.occurrence_count ?? 1;
+    if (!Number.isSafeInteger(occurrenceCount) || occurrenceCount < 1) {
+      throw new TypeError('Imported occurrence_count must be a positive safe integer');
+    }
+
     const stmt = this.db.prepare(`
       INSERT INTO observations (
         memory_session_id, project, text, type, title, subtitle,
         facts, narrative, concepts, files_read, files_modified,
         prompt_number, discovery_tokens, agent_type, agent_id,
-        created_at, created_at_epoch
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, created_at_epoch, merged_into_project,
+        metadata, generated_by_model, occurrence_count, reinforcement_dates, last_reinforced
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     // The row and its observation_files mappings commit together: an import
@@ -4027,13 +4943,33 @@ export class SessionStore {
         obs.agent_type ?? null,
         obs.agent_id ?? null,
         obs.created_at,
-        obs.created_at_epoch
+        obs.created_at_epoch,
+        typeof obs.merged_into_project === 'string' ? obs.merged_into_project : null,
+        obs.metadata ?? null,
+        obs.generated_by_model ?? null,
+        occurrenceCount,
+        obs.reinforcement_dates ?? null,
+        obs.last_reinforced ?? null
       );
       const id = result.lastInsertRowid as number;
       replaceObservationFileIndex(this.db, id, obs.files_read, obs.files_modified);
+      // Restore derived lookup data too, without merging historical rows.
+      // Read SQLite's saved title (legacy imports can have numeric/boolean
+      // values) and the actual local parent, not an exported platform hint.
+      const saved = this.db.prepare(`SELECT o.title, o.agent_id, o.agent_type, s.platform_source
+        FROM observations o LEFT JOIN sdk_sessions s ON s.memory_session_id = o.memory_session_id
+        WHERE o.id = ?`).get(id) as {
+          title: string | null; agent_id: string | null; agent_type: string | null; platform_source: string | null;
+        };
+      this.db.prepare('UPDATE observations SET title_norm_key = ? WHERE id = ?').run(
+        computeTitleNormKey(obs.project, saved.platform_source, saved.title,
+          isSubagentEvent(saved.agent_id, saved.agent_type)), id,
+      );
+      const dedup = this.dedupConfig();
+      if (dedup.enabled) this.maintainDedupOnInsert(obs.project, id, saved.title, dedup);
       return id;
     })();
-    emitContextInvalidation({ projects: [obs.project] }, 'importObservation');
+    emitContextInvalidation({ projects: importedRowProjects(obs) }, 'importObservation');
 
     return { imported: true, id: importedId };
   }
@@ -4091,10 +5027,25 @@ export class SessionStore {
       );
     }
 
-    const existing = this.db.prepare(`
+    // A prompt number is local to the writer's history. Synced devices can
+    // contribute distinct prompts with the same number to one session, so a
+    // restore matches the retained row, not just its turn number.
+    // A native receipt is the prompt's identity (UNIQUE per session), so an
+    // incoming receipt matches on it alone. Without one, or with no receipt hit,
+    // the row matches on its number, text and time; an export taken before
+    // receipts still matches a destination row that has gained one since.
+    const sessionClause = sessionDbId !== null ? 'session_db_id = ?' : 'content_session_id = ?';
+    const sessionKey = sessionDbId ?? prompt.content_session_id;
+    const nativePromptId = prompt.native_prompt_id ?? null;
+    const existingByReceipt = nativePromptId === null ? undefined : this.db.prepare(`
+      SELECT id FROM user_prompts WHERE ${sessionClause} AND native_prompt_id = ?
+    `).get(sessionKey, nativePromptId) as { id: number } | undefined;
+    const existing = existingByReceipt ?? this.db.prepare(`
       SELECT id FROM user_prompts
-      WHERE ${sessionDbId !== null ? 'session_db_id = ?' : 'content_session_id = ?'} AND prompt_number = ?
-    `).get(sessionDbId ?? prompt.content_session_id, prompt.prompt_number) as { id: number } | undefined;
+      WHERE ${sessionClause} AND prompt_number = ? AND prompt_text IS ? AND created_at_epoch = ?
+        ${nativePromptId === null ? '' : 'AND native_prompt_id IS NULL'}
+    `).get(sessionKey, prompt.prompt_number, coerceBindValue(prompt.prompt_text),
+      prompt.created_at_epoch) as { id: number } | undefined;
 
     if (existing) {
       return { imported: false, id: existing.id };
@@ -4118,6 +5069,7 @@ export class SessionStore {
       prompt.native_prompt_hash ?? null
     );
 
+    this.promptCommitted('importUserPrompt', sessionDbId);
     return { imported: true, id: result.lastInsertRowid as number };
   }
 }

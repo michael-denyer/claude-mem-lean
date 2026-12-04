@@ -82,15 +82,24 @@ export interface ExtractAdvisorCallsOptions {
 
 /**
  * The last `maxBytes` of a file, starting at a line boundary, and the byte
- * offset where that text starts in the file.
+ * offset where that text starts in the file. Shared with the deliverables
+ * scan (deliverables-transcript.ts), which reads the same tail.
  */
-function readTail(transcriptPath: string, maxBytes: number): { text: string; startOffset: number } {
+export function readTranscriptTail(transcriptPath: string, maxBytes: number): { text: string; startOffset: number } {
   const fd = openSync(transcriptPath, 'r');
   try {
     const size = fstatSync(fd).size;
     const start = Math.max(0, size - maxBytes);
-    const buffer = Buffer.alloc(size - start);
-    readSync(fd, buffer, 0, buffer.length, start);
+    const allocated = Buffer.alloc(size - start);
+    let bytesRead = 0;
+    while (bytesRead < allocated.length) {
+      const count = readSync(fd, allocated, bytesRead, allocated.length - bytesRead, start + bytesRead);
+      if (count === 0) break;
+      bytesRead += count;
+    }
+    // A successful read may be short, and the file may shrink after fstat.
+    // Decode only actual bytes, after completing the bounded read.
+    const buffer = allocated.subarray(0, bytesRead);
     if (start === 0) {
       return { text: buffer.toString('utf-8'), startOffset: 0 };
     }
@@ -120,7 +129,7 @@ export function extractAdvisorCalls(
   if (!transcriptPath || !existsSync(transcriptPath)) {
     return [];
   }
-  const { text, startOffset } = readTail(transcriptPath, options.maxTailBytes ?? ADVISOR_SCAN_TAIL_BYTES);
+  const { text, startOffset } = readTranscriptTail(transcriptPath, options.maxTailBytes ?? ADVISOR_SCAN_TAIL_BYTES);
   if (!text.trim()) {
     return [];
   }
@@ -164,6 +173,8 @@ export function extractAdvisorCallsFromJsonl(
     const msgContent = entry?.message?.content;
 
     if (entryType === 'user') {
+      // Automatic notices and scheduled prompts retain the originating user's turn.
+      if (entry.isMeta === true) continue;
       const text = stripSystemReminderBlocks(textFromContent(msgContent))
         .replace(/\n{3,}/g, '\n\n')
         .trim();

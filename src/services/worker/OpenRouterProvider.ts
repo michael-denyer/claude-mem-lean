@@ -2,17 +2,20 @@
 import { getCredential } from '../../shared/EnvManager.js';
 import { isOpenRouterApiUrl, resolveOpenRouterChatCompletionsUrl } from '../../shared/openrouter-base-url.js';
 import { openRouterAttributionHeaders, OPENROUTER_APP_TITLE } from '../../shared/openrouter-attribution.js';
+import { isMaxCompletionTokensCompatibilityError } from '../../shared/openrouter-token-compatibility.js';
 import { describeNetworkFailure, isConnectionRefused, networkFailureSuffix } from '../../shared/network-failure.js';
 import { parseOpenRouterExtraBody, withOpenRouterExtraBody } from '../../shared/openrouter-extra-body.js';
 import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { clearProFallbackOnGatewaySuccess, isCmemGatewayUrl, isKeyAllowedForEndpoint, keysForEndpoint } from '../../shared/cmem-gateway.js';
+import { clearCmemCapProbe, cmemCapProbeAllowed, noteCmemCapExhausted } from '../../shared/cmem-cap-probe.js';
 import { logger } from '../../utils/logger.js';
-import type { ActiveSession, ConversationMessage } from '../worker-types.js';
+import type { ActiveSession, ConversationMessage, PendingMessageWithId } from '../worker-types.js';
 import { DatabaseManager } from './DatabaseManager.js';
 import { SessionManager } from './SessionManager.js';
 import { randomUUID } from 'crypto';
-import { ClassifiedProviderError, rateLimitUntilNextKey, type ProviderErrorClass } from './provider-errors.js';
+import { buildCmemCorrelationHeader, CMEM_CORRELATION_HEADER } from './cmem-request-correlation.js';
+import { CmemAllowanceExhaustedError, ClassifiedProviderError, isClassified, rateLimitUntilNextKey, type ProviderErrorClass } from './provider-errors.js';
 import type { PaidSendBudget } from './paid-send-budget.js';
 import { withRetry, parseRetryAfterMs } from './retry.js';
 import {
@@ -42,6 +45,7 @@ import {
   claimReasoningBudgetRetry,
   combineBilledChatUsage,
   isLengthTruncatedEmptyReply,
+  isReasoningDisabledRejection,
   reasoningBudgetGiveUpMessage,
   reasoningBudgetRetryMessage,
   reasoningBudgetSkippedMessage,
@@ -50,6 +54,60 @@ import {
   startReasoningRetryDeadline,
 } from './reasoning-budget.js';
 import { namesPeriodRateLimit } from '../../shared/period-rate-limit.js';
+import { imageTurnContent, prepareTurnImages, type ChatContentPart, type PreparedTurnMedia, type TurnImage, type TurnImageRequest } from '../media/inference.js';
+import { resolveObserverImageCapability } from './media-capability.js';
+import { MediaError } from '../../shared/media-contract.js';
+
+/**
+ * One chat message in the request body. Every message is string content
+ * except, on an image turn, the final user message (imageTurnContent).
+ */
+export type OpenRouterRequestMessage =
+  | OpenAIMessage
+  | { role: 'user'; content: ChatContentPart[] };
+
+/** The gateway's bad_request detail for a rejected image request (docs/media-contract-v1.md). */
+const MEDIA_REQUEST_INVALID_MARKER = 'media_request_invalid:';
+
+/**
+ * The request messages for this turn: unchanged string messages, except that
+ * with images the final message, when it is the user turn, becomes the
+ * contract's text-first content array. Returns null when the images cannot
+ * be attached (no final user message), so the turn goes text-only.
+ */
+/**
+ * The images that fit the contract's request body bound, in request order:
+ * each image is kept only if the serialized body with it stays within
+ * `maxBodyBytes`. Images that do not fit stay uninspected on their events.
+ * Null when none fit (or there is no final user turn): the turn goes text-only.
+ */
+export function fitTurnImagesToBody(
+  messages: OpenAIMessage[],
+  request: TurnImageRequest,
+  buildBody: (messages: OpenRouterRequestMessage[]) => Record<string, unknown>,
+): { messages: OpenRouterRequestMessage[]; images: TurnImage[] } | null {
+  let kept: TurnImage[] = [];
+  let keptMessages: OpenRouterRequestMessage[] | null = null;
+  for (const image of request.images) {
+    const candidate = [...kept, image];
+    const candidateMessages = withTurnImages(messages, candidate);
+    if (!candidateMessages) return null;
+    if (Buffer.byteLength(JSON.stringify(buildBody(candidateMessages))) <= request.maxBodyBytes) {
+      kept = candidate;
+      keptMessages = candidateMessages;
+    } else {
+      logger.debug('SDK', 'Image left out of the request: the body would exceed its bound', { code: 'image_too_large' });
+    }
+  }
+  return keptMessages && kept.length > 0 ? { messages: keptMessages, images: kept } : null;
+}
+
+export function withTurnImages(messages: OpenAIMessage[], turnImages: readonly TurnImage[] | undefined): OpenRouterRequestMessage[] | null {
+  if (!turnImages?.length) return messages;
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'user') return null;
+  return [...messages.slice(0, -1), { role: 'user', content: imageTurnContent(last.content, turnImages) }];
+}
 
 /**
  * OpenAI-compatible client configuration.
@@ -121,6 +179,29 @@ function parseUpstreamErrorEnvelope(bodyText: string): UpstreamErrorEnvelope | n
 }
 
 /**
+ * litellm's words when it could not parse the downstream model's response.
+ * The model ran and was billed; only its output was lost.
+ */
+const UPSTREAM_OUTPUT_FAILURE_MARKERS = ['unable to get json', 'expecting value'];
+
+/**
+ * The status to classify by. Once OpenRouter has accepted a request the HTTP
+ * status is already 200, so a later failure (a rate limit, an overloaded
+ * upstream) arrives as an error envelope in the body whose numeric `error.code`
+ * is the real status. A litellm output failure keeps its 200 whatever its code
+ * (OpenRouter reports an invalid upstream response as a 502): promoting it to
+ * a 5xx would resend it and pay twice.
+ */
+function effectiveStatus(status: number | undefined, envelope: UpstreamErrorEnvelope | null, lowerBody: string): number | undefined {
+  const code = envelope?.code;
+  if (UPSTREAM_OUTPUT_FAILURE_MARKERS.some(marker => lowerBody.includes(marker))) return status;
+  if (status !== undefined && status >= 200 && status < 300 && typeof code === 'number' && code >= 400 && code < 600) {
+    return code;
+  }
+  return status;
+}
+
+/**
  * OpenRouter's answers when the configured model id itself is gone: a retired
  * model (404 "This model has been deprecated. It is recommended to migrate to
  * …", #3659), an id that is not in the catalog (400 "… is not a valid model
@@ -172,13 +253,13 @@ export function classifyOpenRouterError(input: {
   /** The URL a request with no response was sent to, named in the network-error message. */
   requestUrl?: string;
 }): ClassifiedProviderError {
-  const status = input.status;
   const body = input.bodyText ?? '';
   const lower = body.toLowerCase();
   const headers = input.headers;
   const retryAfterHeader = headers?.get('retry-after') ?? null;
   const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
   const envelope = parseUpstreamErrorEnvelope(body);
+  const status = effectiveStatus(input.status, envelope, lower);
 
   // Structured taxonomy envelope from the cmem.ai gateway: carry it verbatim.
   if (envelope && typeof envelope.code === 'string' && Object.prototype.hasOwnProperty.call(GATEWAY_CODE_TO_KIND, envelope.code)) {
@@ -193,7 +274,9 @@ export function classifyOpenRouterError(input: {
     // Preserve the gateway default only for an absent hint. An invalid hint
     // must use ordinary retry backoff rather than reintroducing a full minute.
     const gatewayRetryAfterMs = retryAfterHeader === null ? 60_000 : retryAfterMs;
-    return new ClassifiedProviderError(message, {
+    const ErrorClass = input.status === 402 && code === 'allowance_exhausted' && isCmemGatewayUrl(input.requestUrl)
+      ? CmemAllowanceExhaustedError : ClassifiedProviderError;
+    return new ErrorClass(message, {
       kind,
       cause: input.cause,
       code,
@@ -327,7 +410,7 @@ export function classifyOpenRouterError(input: {
   // only its output was lost. Resending pays for the same work again, so it is
   // an output failure and never retried ("never pay twice"). Kept
   // marker-scoped so it carries its own words in the log.
-  if (lower.includes('unable to get json') || lower.includes('expecting value')) {
+  if (UPSTREAM_OUTPUT_FAILURE_MARKERS.some(marker => lower.includes(marker))) {
     return new ClassifiedProviderError(
       describe('upstream output failure'),
       { kind: 'unrecoverable', paidSendOutcome: 'output_failure', cause: input.cause, ...detail },
@@ -550,7 +633,10 @@ export function openRouterReasoningBudgetTokens(input: {
   reasoningEffort?: OpenRouterReasoningEffort;
   label?: ObserverRequestLabel;
   forceReasoningOff?: boolean;
+  /** The #5265 resend leaves reasoning out, so it adds no reasoning budget. */
+  omitReasoning?: boolean;
 }): number {
+  if (input.omitReasoning === true) return 0;
   const answerOnly = (input.plainText || input.label?.kind === 'field_compression') && input.forceReasoningOff !== true;
   const typedReasoning = isOpenRouterApiUrl(input.apiUrl) && !answerOnly && input.forceReasoningOff !== true
     && input.reasoningEffort !== undefined;
@@ -576,7 +662,7 @@ export function openRouterReasoningBudgetTokens(input: {
 export function buildOpenRouterRequestBody(input: {
   model: string;
   fallbackModels: string[];
-  messages: OpenAIMessage[];
+  messages: OpenRouterRequestMessage[];
   apiUrl: string;
   plainText?: boolean;
   /** CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS; the #4003 retry resends it as max_completion_tokens. */
@@ -593,23 +679,33 @@ export function buildOpenRouterRequestBody(input: {
    * extra body cannot put it back.
    */
   forceReasoningOff?: boolean;
+  /**
+   * One-shot resend after OpenRouter rejects `reasoning: {enabled: false}`
+   * because reasoning is mandatory for that endpoint (#5265). The field is
+   * left out entirely, including a reasoning key in the extra body.
+   */
+  omitReasoning?: boolean;
 }): Record<string, unknown> {
   const isOpenRouter = isOpenRouterApiUrl(input.apiUrl);
   // openrouter.ai itself, or the cmem gateway, which forwards the body there.
   const reachesOpenRouter = isOpenRouter || isCmemGatewayUrl(input.apiUrl);
   const useFallbacks = isOpenRouter && input.fallbackModels.length > 0;
+  const omitReasoning = input.omitReasoning === true;
   const force = input.forceReasoningOff === true;
   // A field condensation is a short rewrite like a wrap-up: a reasoning model
   // otherwise spends the whole output cap thinking and the pass is discarded
   // as cut off (#2995). A forced retry is an observation turn, not a wrap-up.
   const answerOnly = (input.plainText || input.label?.kind === 'field_compression') && !force;
-  const typedReasoning = isOpenRouter && !answerOnly && !force && input.reasoningEffort !== undefined;
+  const typedReasoning = isOpenRouter && !answerOnly && !force && !omitReasoning && input.reasoningEffort !== undefined;
   // Default for anything that reaches OpenRouter: reasoning off, so a
   // reasoning-by-default model cannot spend max_tokens thinking and return
-  // empty content. A typed effort still opts back in, on openrouter.ai only.
-  // A custom gateway gets no reasoning field until a length-truncated empty
-  // reply retries once with it forced off — unknown fields 400 on strict servers.
-  const defaultReasoningOff = force || (reachesOpenRouter && !answerOnly && !typedReasoning);
+  // empty content (#5029). A typed effort still opts back in, on openrouter.ai
+  // only. A custom gateway gets no reasoning field until a length-truncated
+  // empty reply retries once with it forced off — unknown fields 400 on
+  // strict servers. The #5265 resend leaves the field out: an endpoint where
+  // reasoning is mandatory rejects the disable with a 400, and that 400 is
+  // otherwise unrecoverable.
+  const defaultReasoningOff = !omitReasoning && (force || (reachesOpenRouter && !answerOnly && !typedReasoning));
   return withOpenRouterExtraBody({
     ...(useFallbacks
       ? { models: [input.model, ...input.fallbackModels] }
@@ -631,7 +727,7 @@ export function buildOpenRouterRequestBody(input: {
     // accept the vendor-specific reasoning control (cmem forwards it).
     ...(answerOnly && reachesOpenRouter ? {
       response_format: { type: 'text' },
-      reasoning: { enabled: false },
+      ...(omitReasoning ? {} : { reasoning: { enabled: false } }),
     } : {}),
     ...(defaultReasoningOff ? { reasoning: { enabled: false } } : {}),
     // The reasoning-effort setting, for openrouter.ai only: a custom gateway's
@@ -649,7 +745,7 @@ export function buildOpenRouterRequestBody(input: {
     // OpenRouter. A custom gateway gets neither: strict ones 400 on unknown
     // body fields.
     ...(input.label && reachesOpenRouter ? openRouterRequestLabels(input.label) : {}),
-  }, typedReasoning || force ? withoutReasoning(input.extraBody) : input.extraBody, input.apiUrl,
+  }, typedReasoning || force || omitReasoning ? withoutReasoning(input.extraBody) : input.extraBody, input.apiUrl,
   // A wrap-up, a field condensation that reaches OpenRouter, and a forced
   // retry own the reasoning field. A custom gateway's extra body keeps its
   // own control until that retry.
@@ -851,6 +947,30 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     session.endpointClass = isOpenRouterApiUrl(config.apiUrl) ? 'openrouter' : 'custom';
   }
 
+  /**
+   * Image side refs for the current observation turn, when image inference
+   * is enabled and this endpoint qualifies (media-capability.ts). The
+   * derivatives come from the Phase 2 MediaStore; nothing else is read.
+   */
+  protected async prepareObservationMedia(
+    _session: ActiveSession,
+    messages: PendingMessageWithId[],
+    config: OpenRouterConfig,
+  ): Promise<PreparedTurnMedia | null> {
+    const capability = await resolveObserverImageCapability(config);
+    if (!capability.supported) {
+      logger.debug('SDK', 'Observation images deferred; the turn is sent text-only', { reason: capability.reason });
+      return null;
+    }
+    const store = this.dbManager.getMediaStore();
+    return prepareTurnImages(messages, async attachmentId => {
+      const metadata = store.getMetadata(attachmentId).llm;
+      if (!metadata) throw new MediaError('media_not_ready');
+      // readVariant verifies the bytes against this immutable stored variant.
+      return { bytes: await store.readVariant(attachmentId, 'llm'), width: metadata.width, height: metadata.height };
+    }, capability.bounds);
+  }
+
   protected resolveContextWindow(config: OpenRouterConfig): Promise<number> {
     return resolveContextWindowTokens('openrouter', config.model, config.apiUrl);
   }
@@ -882,6 +1002,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     perAttemptTimeoutMs?: number,
     paidSendBudget?: PaidSendBudget,
     label?: ObserverRequestLabel,
+    turnImages?: TurnImageRequest,
   ): Promise<ProviderQueryResult> {
     // Rotation wraps withRetry rather than living inside it: the inner retry
     // still owns transient failures against one key, and this outer sweep moves
@@ -893,6 +1014,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       ({ key, poolSize }) => this.queryOpenRouterMultiTurn(
         history, key, poolSize, config.model, config.fallbackModels, config.apiUrl, config.siteUrl, config.appName,
         signal, config.plainText, perAttemptTimeoutMs, config.extraBody, config.reasoningEffort, paidSendBudget, label,
+        turnImages,
       ),
     );
   }
@@ -906,12 +1028,12 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
   protected streamIdleTimeoutMs: number | undefined;
 
   /** POST the chat-completions request and read its (streamed) reply. */
-  private requestChatCompletion(
+  private async requestChatCompletion(
     apiUrl: string,
     apiKey: string,
     model: string,
     fallbackModels: string[],
-    messages: OpenAIMessage[],
+    messages: OpenRouterRequestMessage[],
     siteUrl: string | undefined,
     appName: string | undefined,
     clientAttemptId: string,
@@ -923,32 +1045,77 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     reasoningEffort?: OpenRouterReasoningEffort,
     label?: ObserverRequestLabel,
     forceReasoningOff: boolean = false,
+    carriesImages: boolean = false,
+    cmemCorrelationHeaderValue?: string,
   ): Promise<ChatCompletionExchange> {
-    return sendChatCompletion({
-      url: apiUrl,
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        ...openRouterAttributionHeaders(siteUrl, appName),
-        'Content-Type': 'application/json',
-        // Tracing only: names every send of one batch in our logs and the
-        // provider's. Never treated as server-side idempotency.
-        'x-client-request-id': clientAttemptId,
-      },
-      body: buildOpenRouterRequestBody({
+    const send = (omitReasoning: boolean) => {
+      const request = {
         model, fallbackModels, messages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label, forceReasoningOff,
-      }),
-      // The #4003 resend carries the body's whole cap: answer plus reasoning.
-      maxOutputTokens: maxOutputTokens + openRouterReasoningBudgetTokens({
-        apiUrl, plainText, reasoningEffort, label, forceReasoningOff,
-      }),
-      signal: attemptSignal,
-      liveness,
-      label: 'OpenRouter',
-      classify: (input) => {
-        const requestId = openRouterRequestId(input.headers);
-        return classifyOpenRouterError({ ...input, requestUrl: apiUrl, ...(requestId ? { requestId } : {}) });
-      },
-    });
+        ...(omitReasoning ? { omitReasoning: true } : {}),
+      };
+      return sendChatCompletion({
+        url: apiUrl,
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          ...openRouterAttributionHeaders(siteUrl, appName),
+          'Content-Type': 'application/json',
+          // Tracing only: names every send of one batch in our logs and the
+          // provider's. Never treated as server-side idempotency.
+          'x-client-request-id': clientAttemptId,
+          // ID-only correlation, cmem gateway only (cmem-request-correlation.ts).
+          ...(cmemCorrelationHeaderValue ? { [CMEM_CORRELATION_HEADER]: cmemCorrelationHeaderValue } : {}),
+        },
+        body: buildOpenRouterRequestBody(request),
+        // The #4003 resend carries the body's whole cap: answer plus reasoning.
+        maxOutputTokens: maxOutputTokens + openRouterReasoningBudgetTokens(request),
+        signal: attemptSignal,
+        liveness,
+        label: 'OpenRouter',
+        // max_completion_tokens is never sent with images: an endpoint that
+        // requires it rejects the image request, which goes out again text-only.
+        allowMaxCompletionTokensRetry: !carriesImages,
+        classify: (input) => {
+          if (carriesImages && input.status !== undefined && input.bodyText !== undefined) {
+            if (input.status === 400 && input.bodyText.includes(MEDIA_REQUEST_INVALID_MARKER)) {
+              return new MediaRequestRejectedError(input.bodyText);
+            }
+            if (isMaxCompletionTokensCompatibilityError(input.status, input.bodyText)) {
+              return new MediaRequestRejectedError('media_request_invalid:max_completion_tokens_required');
+            }
+          }
+          const requestId = openRouterRequestId(input.headers);
+          return classifyOpenRouterError({ ...input, requestUrl: apiUrl, ...(requestId ? { requestId } : {}) });
+        },
+      });
+    };
+
+    // The length-truncated retry is already the send that forces reasoning
+    // off. A mandatory-reasoning 400 there is the caller's give-up, not a
+    // second copy of the request that just burned the budget.
+    if (forceReasoningOff) return send(false);
+
+    try {
+      return await send(false);
+    } catch (error) {
+      // #5029 disables reasoning by default so a reasoning model cannot spend
+      // the answer budget thinking. An endpoint where reasoning is mandatory
+      // rejects that body with a 400, which is unrecoverable and drops the
+      // batch (#5265). Resend once without the field. Not remembered against
+      // the URL: a router serves a different model on the next request, and
+      // the ones that accept the disable should keep getting it. A refusal that
+      // arrives after the reply started is an output failure: that send was
+      // billed, so it is never resent.
+      const text = error instanceof Error ? error.message : String(error);
+      if (!isClassified(error) || error.kind !== 'unrecoverable' || error.paidSendOutcome === 'output_failure' || !isReasoningDisabledRejection(text)) {
+        throw error;
+      }
+      const sent = buildOpenRouterRequestBody({
+        model, fallbackModels, messages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label, forceReasoningOff,
+      });
+      if (!requestDisablesReasoning(sent)) throw error;
+      logger.warn('SDK', 'OpenRouter refused to disable reasoning; resending once without the reasoning field', { url: apiUrl });
+      return send(true);
+    }
   }
 
   private async queryOpenRouterMultiTurn(
@@ -968,9 +1135,82 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     reasoningEffort?: OpenRouterReasoningEffort,
     paidSendBudget?: PaidSendBudget,
     label?: ObserverRequestLabel,
+    turnImages?: TurnImageRequest,
   ): Promise<ProviderQueryResult> {
     const messages = this.conversationToOpenAIMessages(history);
+    if (turnImages?.images.length) {
+      const maxOutputTokens = resolveObserverMaxOutputTokens();
+      const fitted = fitTurnImagesToBody(messages, turnImages, body => buildOpenRouterRequestBody({
+        model, fallbackModels, messages: body, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label,
+      }));
+      if (fitted) {
+        try {
+          const result = await this.queryOpenRouterRequest(
+            history, messages, fitted.messages, apiKey, poolSize, model, fallbackModels, apiUrl, siteUrl, appName,
+            signal, plainText, perAttemptTimeoutMs, extraBody, reasoningEffort, paidSendBudget, label, fitted.images.length,
+            fitted.images.map(image => image.eventKey),
+          );
+          return { ...result, deliveredImageLabels: fitted.images.map(image => image.requestLabel) };
+        } catch (error) {
+          if (!(error instanceof MediaRequestRejectedError)) throw error;
+          // Rejected before any upstream inference (gateway validator), or the
+          // endpoint needs max_completion_tokens, which is never sent with
+          // images. Resend this turn once, text-only; its images stay
+          // uninspected and the resend is not a vision call.
+          logger.warn('SDK', 'Image request rejected; resending the turn text-only', { code: error.reason });
+        }
+      }
+    }
+    const result = await this.queryOpenRouterRequest(
+      history, messages, messages, apiKey, poolSize, model, fallbackModels, apiUrl, siteUrl, appName,
+      signal, plainText, perAttemptTimeoutMs, extraBody, reasoningEffort, paidSendBudget, label, 0,
+      turnImages?.images.map(image => image.eventKey) ?? [],
+    );
+    return turnImages?.images.length ? { ...result, deliveredImageLabels: [] } : result;
+  }
+
+  /** One observer request: `requestMessages` is `messages` with this turn's images, if any. */
+  private async queryOpenRouterRequest(
+    history: ConversationMessage[],
+    messages: OpenAIMessage[],
+    requestMessages: OpenRouterRequestMessage[],
+    apiKey: string,
+    poolSize: number,
+    model: string,
+    fallbackModels: string[],
+    apiUrl: string,
+    siteUrl?: string,
+    appName?: string,
+    signal?: AbortSignal,
+    plainText?: boolean,
+    perAttemptTimeoutMs?: number,
+    extraBody?: Record<string, unknown>,
+    reasoningEffort?: OpenRouterReasoningEffort,
+    paidSendBudget?: PaidSendBudget,
+    label?: ObserverRequestLabel,
+    imageCount = 0,
+    /** Media source events this request carries (or, text-only, came from); IDs only. */
+    correlationEventKeys: readonly string[] = [],
+  ): Promise<ProviderQueryResult> {
+    // The gateway emits pro_inference_cap_exhausted on every spent request.
+    // After the first refusal, further sends wait until the next day.
+    if (isCmemGatewayUrl(apiUrl) && !cmemCapProbeAllowed()) {
+      throw new CmemAllowanceExhaustedError('cmem.ai inference allowance is still spent; the next probe is tomorrow', {
+        kind: 'quota_exhausted', code: 'allowance_exhausted', cause: new Error('cap probe withheld'),
+      });
+    }
+    const carriesImages = imageCount > 0;
+    // One logical request: every send (retries, the reasoning retry) shares
+    // request_id and counts attempts.
+    const correlationRequestId = randomUUID();
+    let correlationAttempt = 0;
+    const nextCorrelationHeaderValue = (): string | undefined => {
+      if (!isCmemGatewayUrl(apiUrl)) return undefined;
+      correlationAttempt += 1;
+      return buildCmemCorrelationHeader({ requestId: correlationRequestId, attempt: correlationAttempt, eventKeys: correlationEventKeys });
+    };
     const totalChars = history.reduce((sum, m) => sum + m.content.length, 0);
+    // Text only: image token cost is provider-specific, so it is reported as a count.
     const estimatedTokens = this.estimateTokens(messages.map(m => m.content).join(''));
     const maxOutputTokens = resolveObserverMaxOutputTokens();
 
@@ -979,6 +1219,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       totalChars,
       estimatedTokens,
       maxOutputTokens,
+      ...(carriesImages ? { images: imageCount } : {}),
     });
 
     const clientAttemptId = paidSendBudget?.clientAttemptId ?? randomUUID();
@@ -988,7 +1229,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     // forced retry must not flip this: an already-disabled request that comes
     // back empty is a give-up, not a second identical send.
     const disabledOnSend = requestDisablesReasoning(buildOpenRouterRequestBody({
-      model, fallbackModels, messages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label,
+      model, fallbackModels, messages: requestMessages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label,
     }));
 
     // Decided once, so every attempt is bounded the way withRetry was told.
@@ -996,19 +1237,26 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     const liveness = streamed
       ? resolveStreamLiveness(perAttemptTimeoutMs, this.streamIdleTimeoutMs ?? resolveStreamIdleTimeoutMs())
       : null;
-    let data = await withRetry<OpenRouterResponse>(async (attemptSignal) => {
+    let data: OpenRouterResponse;
+    try {
+      data = await withRetry<OpenRouterResponse>(async (attemptSignal) => {
       const exchange = await this.requestChatCompletion(
-        apiUrl, apiKey, model, fallbackModels, messages, siteUrl, appName, clientAttemptId, attemptSignal,
-        maxOutputTokens, liveness, plainText, extraBody, reasoningEffort, label,
+        apiUrl, apiKey, model, fallbackModels, requestMessages, siteUrl, appName, clientAttemptId, attemptSignal,
+        maxOutputTokens, liveness, plainText, extraBody, reasoningEffort, label, false, carriesImages,
+        nextCorrelationHeaderValue(),
       );
       const requestId = openRouterRequestId(exchange.headers);
       finalRequestId = requestId;
       const responseData = exchange.body as OpenRouterResponse;
 
+      if (carriesImages && responseData.error && isMaxCompletionTokensCompatibilityError(exchange.status, JSON.stringify(responseData))) {
+        throw new MediaRequestRejectedError('media_request_invalid:max_completion_tokens_required');
+      }
       if (responseData.error) {
         // Per OpenRouter spec, errors can come in 200 responses too.
         throw classifyOpenRouterError({
           status: exchange.status,
+          requestUrl: apiUrl,
           bodyText: JSON.stringify(responseData),
           headers: exchange.headers,
           cause: new Error(`OpenRouter API error: ${responseData.error.code} - ${responseData.error.message}`),
@@ -1024,11 +1272,16 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       ...(streamed ? { attemptDeadlineOwnedByCaller: true, retryBeforeOutput: true } : {}),
       ...(signal ? { maxRetries: 0 } : {}), ...retryPolicyForPool(poolSize),
     });
+    } catch (error) {
+      if (error instanceof CmemAllowanceExhaustedError) noteCmemCapExhausted();
+      throw error;
+    }
 
     // A successful cmem-gateway response proves the delivered key is funded
     // again (resubscribed) — clear the trial-expiry fallback marker so
     // dispatch returns to the gateway. No-op for every other endpoint.
     clearProFallbackOnGatewaySuccess(apiUrl);
+    if (isCmemGatewayUrl(apiUrl)) clearCmemCapProbe();
 
     const choice = data.choices?.[0];
     let message = choice?.message;
@@ -1088,8 +1341,9 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
         try {
           const retrySignal = deadline?.signal ?? signal ?? new AbortController().signal;
           const exchange = await this.requestChatCompletion(
-            apiUrl, apiKey, model, fallbackModels, messages, siteUrl, appName, clientAttemptId, retrySignal,
-            maxOutputTokens, liveness, plainText, extraBody, reasoningEffort, label, true,
+            apiUrl, apiKey, model, fallbackModels, requestMessages, siteUrl, appName, clientAttemptId, retrySignal,
+            maxOutputTokens, liveness, plainText, extraBody, reasoningEffort, label, true, carriesImages,
+            nextCorrelationHeaderValue(),
           );
           const requestId = openRouterRequestId(exchange.headers);
           finalRequestId = requestId;
@@ -1116,6 +1370,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
             });
           }
         } catch (error) {
+          signal?.throwIfAborted();
           logger.error('SDK', reasoningBudgetGiveUpMessage('OpenRouter', finishReason), {
             model,
             requestId: finalRequestId,
@@ -1191,6 +1446,21 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     };
   }
 
+}
+
+/**
+ * The cmem gateway refused an image request (`bad_request`,
+ * `media_request_invalid:<reason>`). Unrecoverable for this request shape, so
+ * never retried as is; the caller resends the turn once text-only.
+ */
+class MediaRequestRejectedError extends ClassifiedProviderError {
+  readonly reason: string;
+  constructor(bodyText: string) {
+    const match = /media_request_invalid:([a-z_]{1,40})/.exec(bodyText);
+    super('Gateway rejected the image request', { kind: 'unrecoverable', cause: null, code: 'media_request_invalid' });
+    this.name = 'MediaRequestRejectedError';
+    this.reason = match ? match[1] : 'unknown';
+  }
 }
 
 export function isOpenRouterAvailable(settingsPath: string = USER_SETTINGS_PATH): boolean {

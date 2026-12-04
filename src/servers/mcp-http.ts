@@ -11,39 +11,47 @@
 // Where a session's working directory comes from, highest priority first:
 //   1. the `X-Claude-Mem-Cwd` request header (Claude Code: `${CLAUDE_PROJECT_DIR}`),
 //   2. the MCP `roots/list` answer of the client (opencode answers with the project),
-//   3. the server process' own cwd.
+//   3. `PWD` only when process.cwd() is inside this plugin root (Antigravity may launch there),
+//   4. the server process' own cwd.
 //
 // Trust model for that directory: it becomes the sandbox root of smart_outline,
-// smart_unfold and smart_search (resolveWithinWorkspace). Over stdio the root is the
-// cwd the client started the server in, so the client already picks it; over HTTP
-// the client names it per request instead. Either way the client is a local process
-// of this OS user (loopback peer, loopback Host, no foreign browser Origin), so it can
-// name no directory it could not already read. The header must be an absolute path
+// smart_unfold and smart_search (resolveWithinWorkspace). Over stdio, client roots win;
+// otherwise the server launch directory or the guarded PWD fallback is used. Over HTTP
+// the client names it per request. Either way the client is a local process of this OS
+// user (loopback peer, loopback Host, no foreign browser Origin), so it can name no
+// directory it could not already read. The header must be an absolute path
 // to an existing directory, and an unusable one is refused (400) rather than
 // silently replaced by the session or process cwd.
+//
+// Several OS users on one host: a loopback peer is then any of them. With an local API token
+// set (CLAUDE_MEM_LOCAL_API_TOKEN, StartMcpHttpOptions.localApiToken) every /mcp request must
+// carry it, so the working-directory header above is only ever honored on a request that
+// does. Unset, nothing changes.
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+
 import type { Request as ExpressRequest } from 'express';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest, RootsListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { isLocalhost } from '../server/middleware/request-auth-helpers.js';
 import { isOwnPageOrigin, type WorkerOriginPolicy } from '../services/worker/http/origin-policy.js';
+import { extractLocalApiToken, safeEqualSecret } from '../shared/local-api-token.js';
 import { logger } from '../utils/logger.js';
+import { MAX_MCP_ROOTS_ATTEMPTS, MCP_ROOTS_TIMEOUT_MS, normalizeCwd, resolveMcpProjectCwd } from './mcp-project-cwd.js';
+import { WORKER_JSON_BODY_LIMIT_BYTES } from '../shared/worker-http-limits.js';
+export { cwdFromRoots, normalizeCwd } from './mcp-project-cwd.js';
 
 export const CWD_HEADER = 'x-claude-mem-cwd';
 export const MCP_HTTP_PATH = '/mcp';
 export const DEFAULT_HTTP_HOST = '127.0.0.1';
 export const DEFAULT_HTTP_PORT = 37790;
 
-// The same cap as the worker's JSON body limit (express.json({ limit: '5mb' }) in
-// src/services/worker/http/middleware.ts): tool arguments are forwarded to the worker,
-// so a larger request could never succeed there anyway.
-const MAX_BODY_BYTES = 5 * 1024 * 1024;
+// The worker's own JSON body limit (WORKER_JSON_BODY_LIMIT_BYTES, which
+// src/services/worker/http/middleware.ts passes to express.json): tool arguments are
+// forwarded to the worker, so a larger request could never succeed there anyway.
+const MAX_BODY_BYTES = WORKER_JSON_BODY_LIMIT_BYTES;
 // Reaps sessions whose client went away without a DELETE (abandoned-session memory
 // protection). Reaping a live but idle session is cheap: the MCP Streamable HTTP spec
 // requires a client that gets 404 for its session id to initialize a new one.
@@ -56,11 +64,8 @@ const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 // standalone SSE stream cannot answer, and the SDK's default request timeout (60 s)
 // would stall that call a minute. A client that can answer is a local process on
 // loopback.
-const ROOTS_TIMEOUT_MS = 2000;
-// Each failed roots/list attempt can add ROOTS_TIMEOUT_MS to a tool call, so a client
-// that never answers costs at most 6 s in total before the session settles on the
-// process cwd (logged).
-const MAX_ROOTS_ATTEMPTS = 3;
+// Each failed roots/list attempt can add MCP_ROOTS_TIMEOUT_MS to a tool call, so a client
+// that never answers costs at most 6 s in total before the session settles on its fallback cwd.
 // Abuse protection: every session holds an MCP Server and transport in memory until
 // it is closed or swept. A local client stuck in an initialize loop would otherwise
 // grow the process for an hour. Real use is one session per open editor or agent on
@@ -73,6 +78,8 @@ export interface McpHttpOptions {
   /** 127.0.0.1, ::1 or localhost; anything else is refused. */
   host: string;
   port: number;
+  /** The MCP plugin root, used only to decide when PWD is safer than process.cwd(). */
+  pluginRoot?: string;
 }
 
 /** Resolves the project directory for one tool call from the request that carries it. */
@@ -98,7 +105,7 @@ function loopbackHostOrThrow(raw: string): string {
 export function parseHttpArgs(argv: readonly string[], env: NodeJS.ProcessEnv): McpHttpOptions | null {
   const flag = (name: string): string | undefined => {
     for (let i = 0; i < argv.length; i++) {
-      if (argv[i] === `--${name}`) return argv[i + 1];
+      if (argv[i] === `--${name}`) return argv[i + 1] ?? '';
       if (argv[i].startsWith(`--${name}=`)) return argv[i].slice(name.length + 3);
     }
     return undefined;
@@ -109,7 +116,7 @@ export function parseHttpArgs(argv: readonly string[], env: NodeJS.ProcessEnv): 
   const host = loopbackHostOrThrow(flag('host') ?? env.CLAUDE_MEM_MCP_HTTP_HOST ?? DEFAULT_HTTP_HOST);
   const portText = flag('port') ?? env.CLAUDE_MEM_MCP_HTTP_PORT ?? String(DEFAULT_HTTP_PORT);
   const port = Number(portText);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  if (!portText.trim() || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`Invalid MCP HTTP port: ${portText}`);
   }
   return { host, port };
@@ -123,36 +130,6 @@ export function headerCwd(headers: Record<string, string | string[] | undefined>
   return normalizeCwd(Array.isArray(value) ? value[0] : value);
 }
 
-/** A usable project directory from a header value or file:// URI, or null. */
-export function normalizeCwd(value: string | undefined | null): string | null {
-  if (typeof value !== 'string') return null;
-  let candidate = value.trim();
-  if (candidate.length === 0 || candidate.includes('\0')) return null;
-  if (candidate.startsWith('file://')) {
-    try {
-      candidate = fileURLToPath(candidate);
-    } catch {
-      return null;
-    }
-  }
-  if (!isAbsolute(candidate)) return null;
-  const resolved = resolve(candidate);
-  try {
-    return statSync(resolved).isDirectory() ? resolved : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The first usable directory in an MCP `roots/list` result. */
-export function cwdFromRoots(roots: ReadonlyArray<{ uri: string }> | undefined): string | null {
-  for (const root of roots ?? []) {
-    const cwd = normalizeCwd(root.uri);
-    if (cwd) return cwd;
-  }
-  return null;
-}
-
 /** Host header values we answer to (DNS rebinding protection): the loopback names, with and without the port. */
 export function allowedHosts(port: number): string[] {
   return LOOPBACK_HOSTS
@@ -160,7 +137,7 @@ export function allowedHosts(port: number): string[] {
     .flatMap((h) => [h, `${h}:${port}`]);
 }
 
-type CwdSource = 'header' | 'roots' | 'default';
+type CwdSource = 'header' | 'roots' | 'pwd' | 'default';
 
 interface Session {
   transport: StreamableHTTPServerTransport;
@@ -171,13 +148,24 @@ interface Session {
   rootsAttempts: number;
   /** The client said its roots changed: ask again before the next request. */
   rootsStale: boolean;
+  rootsRevision: number;
   rootsInFlight?: Promise<void>;
+  rootsInFlightRevision?: number;
 }
 
 export interface McpHttpHandle {
   port: number;
   sessionCount(): number;
   close(): Promise<void>;
+}
+
+/** The request path without its query string, for logs: a query can carry a secret. */
+function requestPathname(req: IncomingMessage): string {
+  try {
+    return new URL(req.url ?? '/', 'http://localhost').pathname;
+  } catch {
+    return '/';
+  }
 }
 
 export interface StartMcpHttpOptions extends McpHttpOptions {
@@ -189,6 +177,12 @@ export interface StartMcpHttpOptions extends McpHttpOptions {
    * governs this server. Local MCP clients send no Origin.
    */
   originPolicy: WorkerOriginPolicy;
+  /**
+   * The local API token (CLAUDE_MEM_LOCAL_API_TOKEN). When non-empty, every /mcp request must
+   * carry it as `X-Claude-Mem-Token` or `Authorization: Bearer`, or it is refused with
+   * 401. `/health` stays open. Empty or absent: no check.
+   */
+  localApiToken?: string;
   /** Defaults to MAX_SESSIONS; tests lower it. */
   maxSessions?: number;
 }
@@ -245,33 +239,54 @@ export async function startMcpHttpServer(options: StartMcpHttpOptions): Promise<
   // Sessions between createSession and the SDK's onsessioninitialized, so concurrent
   // initialize requests cannot slip past the cap.
   let initializing = 0;
-  const defaultCwd = process.cwd();
+  const defaultCwdResolution = resolveMcpProjectCwd({
+    fallbackCwd: process.cwd(),
+    pwd: process.env.PWD,
+    pluginRoot: options.pluginRoot,
+  });
+  const defaultCwd = defaultCwdResolution.cwd;
+  if (defaultCwdResolution.source === 'pwd') {
+    logger.info('SYSTEM', 'MCP HTTP working directory resolved from PWD because process.cwd() is inside the plugin root');
+  }
 
   const applyHeaderCwd = (session: Session, req: IncomingMessage): void => {
-    const cwd = normalizeCwd(firstHeader(req.headers[CWD_HEADER]));
-    if (cwd) {
-      session.cwd = cwd;
+    const resolution = resolveMcpProjectCwd({
+      headerCwd: firstHeader(req.headers[CWD_HEADER]),
+      fallbackCwd: session.cwd,
+      pwd: process.env.PWD,
+      pluginRoot: options.pluginRoot,
+    });
+    if (resolution.source === 'header') {
+      session.cwd = resolution.cwd;
       session.cwdSource = 'header';
     }
   };
 
-  const refreshRoots = async (session: Session): Promise<void> => {
+  const refreshRoots = async (session: Session, revision: number): Promise<void> => {
     if (session.cwdSource === 'header') return;
     if (!session.server.getClientCapabilities()?.roots) return;
     session.rootsAttempts++;
     try {
-      const { roots } = await session.server.listRoots(undefined, { timeout: ROOTS_TIMEOUT_MS });
-      const cwd = cwdFromRoots(roots);
+      const { roots } = await session.server.listRoots(undefined, { timeout: MCP_ROOTS_TIMEOUT_MS });
+      if (revision !== session.rootsRevision) return;
+      const resolution = resolveMcpProjectCwd({
+        roots,
+        fallbackCwd: session.cwd,
+        pwd: process.env.PWD,
+        pluginRoot: options.pluginRoot,
+      });
       session.rootsStale = false;
       // The header may have arrived while we waited for the client's answer.
-      if (cwd && (session.cwdSource as CwdSource) !== 'header') {
-        session.cwd = cwd;
-        session.cwdSource = 'roots';
+      if ((session.cwdSource as CwdSource) !== 'header' && (resolution.source === 'roots' || resolution.source === 'pwd')) {
+        session.cwd = resolution.cwd;
+        session.cwdSource = resolution.source;
+        logger.info('SYSTEM', `MCP HTTP working directory resolved from ${resolution.source}`);
       }
     } catch (error) {
-      const givingUp = session.rootsAttempts >= MAX_ROOTS_ATTEMPTS;
+      if (revision !== session.rootsRevision) return;
+      const givingUp = session.rootsAttempts >= MAX_MCP_ROOTS_ATTEMPTS;
       logger.warn('SYSTEM', givingUp
-        ? `MCP HTTP: roots/list failed ${MAX_ROOTS_ATTEMPTS} times, this session stays on ${session.cwd}`
+        ? `MCP HTTP: roots/list failed ${MAX_MCP_ROOTS_ATTEMPTS} times, this session stays on ${session.cwd}`
         : 'MCP HTTP: roots/list failed, keeping the current cwd', { cwd: session.cwd },
         error instanceof Error ? error : new Error(String(error)));
     }
@@ -284,22 +299,31 @@ export async function startMcpHttpServer(options: StartMcpHttpOptions): Promise<
     if (typeof method !== 'string' || method === 'initialize' || method.startsWith('notifications/')) return;
     // Roots decide the directory only while no header ever did. They are asked again when the
     // client reports a change (notifications/roots/list_changed), before the next request runs.
-    if (session.cwdSource === 'header') return;
-    if (session.cwdSource !== 'default' && !session.rootsStale) return;
-    if (session.rootsAttempts >= MAX_ROOTS_ATTEMPTS) return;
-    session.rootsInFlight ??= refreshRoots(session).finally(() => {
-      session.rootsInFlight = undefined;
-    });
-    await session.rootsInFlight;
+    while (session.cwdSource !== 'header') {
+      if (session.cwdSource === 'roots' && !session.rootsStale) return;
+      if (session.rootsAttempts >= MAX_MCP_ROOTS_ATTEMPTS) return;
+      if (!session.rootsInFlight) {
+        const revision = session.rootsRevision;
+        session.rootsInFlightRevision = revision;
+        session.rootsInFlight = refreshRoots(session, revision).finally(() => {
+          session.rootsInFlight = undefined;
+          session.rootsInFlightRevision = undefined;
+        });
+      }
+      const revision = session.rootsInFlightRevision;
+      await session.rootsInFlight;
+      if (revision === session.rootsRevision) return;
+    }
   };
 
   const createSession = (req: IncomingMessage): Session => {
     const session = {
       cwd: defaultCwd,
-      cwdSource: 'default' as CwdSource,
+      cwdSource: (defaultCwdResolution.source === 'pwd' ? 'pwd' : 'default') as CwdSource,
       lastSeen: Date.now(),
       rootsAttempts: 0,
       rootsStale: false,
+      rootsRevision: 0,
     } as Session;
     applyHeaderCwd(session, req);
     session.transport = new StreamableHTTPServerTransport({
@@ -317,6 +341,7 @@ export async function startMcpHttpServer(options: StartMcpHttpOptions): Promise<
     // (last header, else roots) only serves requests that carry no header.
     session.server = options.createServer((extra) => headerCwd(extra?.requestInfo?.headers) ?? session.cwd);
     session.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+      session.rootsRevision++;
       session.rootsStale = true;
       session.rootsAttempts = 0;
     });
@@ -328,7 +353,7 @@ export async function startMcpHttpServer(options: StartMcpHttpOptions): Promise<
   };
 
   const refuse = (req: IncomingMessage, res: ServerResponse, status: number, message: string, context: Record<string, unknown>): void => {
-    logger.warn('SECURITY', `MCP HTTP: ${message}`, { ...context, method: req.method, path: req.url });
+    logger.warn('SECURITY', `MCP HTTP: ${message}`, { ...context, method: req.method, path: requestPathname(req) });
     sendJsonRpcError(res, status, -32000, message);
   };
 
@@ -361,6 +386,16 @@ export async function startMcpHttpServer(options: StartMcpHttpOptions): Promise<
     if (url.pathname !== MCP_HTTP_PATH) {
       res.writeHead(404).end();
       return;
+    }
+
+    // Before anything reads the request: the working-directory header below, a session id
+    // and the body are all attacker-controlled until the token has been checked.
+    if (options.localApiToken) {
+      const presented = extractLocalApiToken(req.headers);
+      if (!presented || !safeEqualSecret(presented, options.localApiToken)) {
+        refuse(req, res, 401, 'Unauthorized: missing or invalid local API token', {});
+        return;
+      }
     }
 
     const cwdHeader = firstHeader(req.headers[CWD_HEADER]);
@@ -417,7 +452,7 @@ export async function startMcpHttpServer(options: StartMcpHttpOptions): Promise<
   const httpServer = createHttpServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
       if (error instanceof RequestBodyError) {
-        logger.warn('SYSTEM', `MCP HTTP: ${error.message}`, { method: req.method, path: req.url });
+        logger.warn('SYSTEM', `MCP HTTP: ${error.message}`, { method: req.method, path: requestPathname(req) });
         sendJsonRpcError(res, error.httpStatus, error.jsonRpcCode, error.message);
         return;
       }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { INSTALL_RUN_BY_AUTO_UPDATE_ENV } from '../../src/shared/auto-update-install-run';
 import {
   buildTrialReadySettings,
+  lastOAuthStartErrorMessage,
   lastOAuthStartFailure,
   parseInstallerOAuthStartBody,
   parseTrialReadyBody,
@@ -78,52 +80,12 @@ const validStartBody = {
   poll_interval: 3,
 };
 
-function runDeferredLoginChild(
-  status: number,
-  extraEnv: Record<string, string> = {},
-  unsetEnv: string[] = [],
-): { output: string; exitCode: number } {
-  const dataDir = mkdtempSync(join(tmpdir(), 'claude-mem-installer-deferred-'));
-  try {
-    const script = `
-      globalThis.fetch = async () => {
-        console.log('__FETCH_CALLED__');
-        return new Response(${JSON.stringify(status === 200 ? JSON.stringify(validStartBody) : '')}, {
-          status: ${status},
-          headers: { 'content-type': 'application/json' },
-        });
-      };
-      const { offerDeferredLogin } = await import('./src/npx-cli/commands/install.ts');
-      await offerDeferredLogin({ provider: 'claude', providerSource: 'default' }, 'test-version');
-      console.log('__DEFERRED_DONE__');
-    `;
-    const env: Record<string, string | undefined> = {
-      ...process.env,
-      CLAUDE_MEM_DATA_DIR: dataDir,
-      CLAUDE_MEM_TELEMETRY: '0',
-      ...extraEnv,
-    };
-    for (const key of unsetEnv) delete env[key];
-    const result = Bun.spawnSync([process.execPath, '--eval', script], {
-      cwd: repoRoot,
-      env,
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const output = decoder.decode(result.stdout) + decoder.decode(result.stderr);
-    return { output, exitCode: result.exitCode };
-  } finally {
-    rmSync(dataDir, { recursive: true, force: true });
-  }
-}
-
 describe('installer OAuth start failure classification', () => {
   const realFetch = globalThis.fetch;
-  const withFetch = async (impl: (init?: RequestInit) => Promise<Response>, opts?: { timeoutMs?: number }) => {
+  const withFetch = async (impl: (init?: RequestInit) => Promise<Response>, opts: { timeoutMs?: number } = {}) => {
     globalThis.fetch = ((_url: unknown, init?: RequestInit) => impl(init)) as typeof fetch;
     try {
-      return await startInstallerOAuthPairing({ source: 'npx-installer-deferred', ...opts });
+      return await startInstallerOAuthPairing({ timeoutMs: opts.timeoutMs });
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -132,6 +94,22 @@ describe('installer OAuth start failure classification', () => {
   it('labels a non-2xx response http_error', async () => {
     expect(await withFetch(async () => new Response('', { status: 503 }))).toBeNull();
     expect(lastOAuthStartFailure()).toBe('http_error');
+  });
+
+  it('falls back to the HTTP status when a non-2xx body carries no message (#5493)', async () => {
+    expect(await withFetch(async () => new Response('Too Many Requests', { status: 429 }))).toBeNull();
+    expect(lastOAuthStartFailure()).toBe('http_error');
+    // #5493 — a refusal used to surface as "run again when cmem.ai is
+    // reachable", sending the user hunting for a network problem.
+    expect(lastOAuthStartErrorMessage()).toBe('cmem.ai answered HTTP 429');
+  });
+
+  it('retains the server error message for the caller to show', async () => {
+    expect(await withFetch(async () => Response.json({
+      error: 'sign_in_refused', message: 'This sign-in was not accepted.',
+    }, { status: 401 }))).toBeNull();
+    expect(lastOAuthStartFailure()).toBe('http_error');
+    expect(lastOAuthStartErrorMessage()).toBe('This sign-in was not accepted.');
   });
 
   it('labels a 2xx with malformed JSON bad_body, not network', async () => {
@@ -178,7 +156,7 @@ describe('installer OAuth start failure classification', () => {
     expect(lastOAuthStartFailure()).toBe('timeout');
   });
 
-  it('clears the failure and sends the deferred source on success', async () => {
+  it('clears the failure and sends the installer source on success', async () => {
     const seen: string[] = [];
     const pairing = await withFetch(async (init) => {
       seen.push(String(init?.body));
@@ -186,9 +164,67 @@ describe('installer OAuth start failure classification', () => {
     });
     expect(pairing?.pairingId).toBe(pairingId);
     expect(lastOAuthStartFailure()).toBeNull();
-    expect(seen[0]).toContain('"source":"npx-installer-deferred"');
+    expect(lastOAuthStartErrorMessage()).toBeNull();
+    expect(seen[0]).toContain('"source":"npx-installer"');
+  });});
+
+describe('installer OAuth start with a setup episode (#5493)', () => {
+  const flow = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  // The exact shape cmem.ai's buildInstallerOAuthUrls returns when the start
+  // request carried setup_flow_id: the episode is copied into both claim URLs.
+  function echoedStartBody(echoedFlow: string, extra: Record<string, string> = {}) {
+    const login = `/api/pro/trial/claim?${new URLSearchParams({ pairing: pairingId, setup_flow_id: echoedFlow, login_only: '1', ...extra })}`;
+    const checkout = `https://cmem.ai/api/pro/trial/claim?${new URLSearchParams({ pairing: pairingId, setup_flow_id: echoedFlow, trial: '30', ...extra })}`;
+    return { ...validStartBody, authorization_url: `https://cmem.ai/login?next=${encodeURIComponent(login)}`, checkout_url: checkout };
+  }
+
+  it('accepts the episode it sent echoed in both claim URLs and keeps it in the links', () => {
+    const body = echoedStartBody(flow);
+    const parsed = parseInstallerOAuthStartBody(body, flow);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.authorizationUrl).toBe(body.authorization_url);
+    expect(parsed?.checkoutUrl).toBe(body.checkout_url);
+  });
+
+  it('rejects an episode it did not send, a different episode, or any other extra parameter', () => {
+    expect(parseInstallerOAuthStartBody(echoedStartBody(flow))).toBeNull();
+    expect(parseInstallerOAuthStartBody(echoedStartBody(flow), 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).toBeNull();
+    expect(parseInstallerOAuthStartBody(echoedStartBody(flow, { redirect: 'https://evil.example' }), flow)).toBeNull();
+  });
+
+  it('still accepts a server that leaves the episode out', () => {
+    expect(parseInstallerOAuthStartBody(validStartBody, flow)).not.toBeNull();
+  });
+
+  it('completes a start that sent an episode instead of failing bad_body', async () => {
+    const previousFetch = globalThis.fetch;
+    const previousDnt = process.env.DO_NOT_TRACK;
+    const previousTelemetry = process.env.CLAUDE_MEM_TELEMETRY;
+    let sent: Record<string, unknown> = {};
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify(echoedStartBody(String(sent.setup_flow_id))), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      delete process.env.DO_NOT_TRACK;
+      process.env.CLAUDE_MEM_TELEMETRY = 'on';
+      const pairing = await startInstallerOAuthPairing({ setupFlowId: flow });
+      expect(sent.setup_flow_id).toBe(flow);
+      expect(lastOAuthStartFailure()).toBeNull();
+      expect(pairing?.pairingId).toBe(pairingId);
+    } finally {
+      globalThis.fetch = previousFetch;
+      if (previousDnt === undefined) delete process.env.DO_NOT_TRACK; else process.env.DO_NOT_TRACK = previousDnt;
+      if (previousTelemetry === undefined) delete process.env.CLAUDE_MEM_TELEMETRY; else process.env.CLAUDE_MEM_TELEMETRY = previousTelemetry;
+    }
   });
 });
+
+/** Project-local scratch (gitignored) for the auto-update cases below, never the system temp folder. */
+const scratchRoot = join(repoRoot, '.scratch', 'test-runs');
 
 describe('installer trial-ready contract', () => {
   it('parses an OAuth-only pairing without accepting an email or identity', () => {
@@ -222,34 +258,76 @@ describe('installer trial-ready contract', () => {
     expect(parseInstallerOAuthStartBody({ ...validStartBody, expires_in: -5 })).not.toHaveProperty('expiresAt');
   });
 
-  it('prints only the login-only link for a deferred non-interactive sign-in', () => {
-    const { output, exitCode } = runDeferredLoginChild(200, {}, ['CI']);
-    expect(exitCode, output).toBe(0);
-    expect(output).toContain('__FETCH_CALLED__');
-    expect(output).toContain('Sign-in link: https://cmem.ai/login?next=');
-    expect(output).toContain('AGENT: show this link to the user');
-    expect(output).not.toContain(checkoutUrl);
-    expect(output).not.toContain('trial=7');
-    expect(output).not.toContain('ABCD-2345');
-    expect(output).not.toContain('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
-    expect(output).toContain('__DEFERRED_DONE__');
+  it('sends install_completed for a person\'s install, and none for an installer run the auto-updater started', () => {
+    const runCaptureInstallCompleted = (extraEnv: Record<string, string>): string => {
+      mkdirSync(scratchRoot, { recursive: true });
+      const dataDir = mkdtempSync(join(scratchRoot, 'claude-mem-installer-completed-'));
+      try {
+        const script = `
+          globalThis.fetch = async () => { console.log('__FETCH_CALLED__'); return new Response('{}', { status: 200 }); };
+          const { captureInstallCompleted } = await import('./src/npx-cli/commands/install.ts');
+          await captureInstallCompleted({ ide: 'claude-code', is_update: true, outcome: 'ok' });
+          console.log('__CAPTURE_DONE__');
+        `;
+        const env: Record<string, string | undefined> = {
+          ...process.env,
+          CLAUDE_MEM_DATA_DIR: dataDir,
+          // Consent on, and debug mode prints the event instead of sending it (cli-telemetry.ts).
+          CLAUDE_MEM_TELEMETRY: '1',
+          CLAUDE_MEM_TELEMETRY_DEBUG: '1',
+          ...extraEnv,
+        };
+        delete env.DO_NOT_TRACK;
+        const result = Bun.spawnSync([process.execPath, '--eval', script], { cwd: repoRoot, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+        const output = decoder.decode(result.stdout) + decoder.decode(result.stderr);
+        expect(result.exitCode, output).toBe(0);
+        expect(output).toContain('__CAPTURE_DONE__');
+        expect(output).not.toContain('__FETCH_CALLED__');
+        return output;
+      } finally {
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    };
+
+    expect(runCaptureInstallCompleted({})).toContain('[telemetry] {"event":"install_completed"');
+    expect(runCaptureInstallCompleted({ [INSTALL_RUN_BY_AUTO_UPDATE_ENV]: '1' })).not.toContain('"event":"install_completed"');
   });
 
-  it('stays silent and exits 0 when the deferred start request fails', () => {
-    const { output, exitCode } = runDeferredLoginChild(503, {}, ['CI']);
-    expect(exitCode, output).toBe(0);
-    expect(output).toContain('__FETCH_CALLED__');
-    expect(output).not.toContain('Sign-in link:');
-    expect(output).not.toContain('AGENT:');
-    expect(output).toContain('__DEFERRED_DONE__');
-  });
+  it('sends install_failed for a person\'s aborted install, and none for an installer run the auto-updater started', () => {
+    const runCaptureInstallFailed = (extraEnv: Record<string, string>): string => {
+      mkdirSync(scratchRoot, { recursive: true });
+      const dataDir = mkdtempSync(join(scratchRoot, 'claude-mem-installer-failed-'));
+      try {
+        const script = `
+          globalThis.fetch = async () => { console.log('__FETCH_CALLED__'); return new Response('{}', { status: 200 }); };
+          const { captureInstallFailed } = await import('./src/npx-cli/commands/install.ts');
+          await captureInstallFailed({ error_category: 'marketplace-dir-not-writable', interactive: false });
+          console.log('__CAPTURE_DONE__');
+        `;
+        const env: Record<string, string | undefined> = {
+          ...process.env,
+          CLAUDE_MEM_DATA_DIR: dataDir,
+          // Consent on, and debug mode prints the event instead of sending it (cli-telemetry.ts).
+          CLAUDE_MEM_TELEMETRY: '1',
+          CLAUDE_MEM_TELEMETRY_DEBUG: '1',
+          ...extraEnv,
+        };
+        delete env.DO_NOT_TRACK;
+        const result = Bun.spawnSync([process.execPath, '--eval', script], { cwd: repoRoot, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+        const output = decoder.decode(result.stdout) + decoder.decode(result.stderr);
+        expect(result.exitCode, output).toBe(0);
+        expect(output).toContain('__CAPTURE_DONE__');
+        expect(output).not.toContain('__FETCH_CALLED__');
+        return output;
+      } finally {
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    };
 
-  it('never contacts cmem.ai for the deferred offer under CI', () => {
-    const { output, exitCode } = runDeferredLoginChild(200, { CI: '1' });
-    expect(exitCode, output).toBe(0);
-    expect(output).not.toContain('__FETCH_CALLED__');
-    expect(output).not.toContain('Sign-in link:');
-    expect(output).toContain('__DEFERRED_DONE__');
+    expect(runCaptureInstallFailed({})).toContain('[telemetry] {"event":"install_failed"');
+    // Any other value is a person's own install, which still reports its failure.
+    expect(runCaptureInstallFailed({ [INSTALL_RUN_BY_AUTO_UPDATE_ENV]: '0' })).toContain('[telemetry] {"event":"install_failed"');
+    expect(runCaptureInstallFailed({ [INSTALL_RUN_BY_AUTO_UPDATE_ENV]: '1' })).not.toContain('"event":"install_failed"');
   });
 
   it('rejects OAuth starts without both browser destinations', () => {
@@ -322,21 +400,38 @@ describe('installer trial-ready contract', () => {
     expect(source).not.toContain('CMEM_TRIAL_ACKNOWLEDGEMENT');
   });
 
-  it('requires OAuth before provider selection and contains no retired email path', () => {
+  it('sends the optional email to the signup endpoint', () => {
     const source = readFileSync(join(repoRoot, 'src/npx-cli/commands/install.ts'), 'utf-8');
-    const oauthIndex = source.indexOf('await requireInstallerOAuthLogin(version)');
-    const providerIndex = source.indexOf('await promptProvider(options, oauthPairing, version)');
-    expect(oauthIndex).toBeGreaterThan(-1);
-    expect(providerIndex).toBeGreaterThan(oauthIndex);
-    expect(source).not.toContain('promptBrowserLogin');
-    expect(source).not.toContain('CMEM_PRO_TRIAL_START_URL');
-    expect(source).not.toContain('CLAUDE_MEM_ONLINE_OPTIN');
-    expect(source).not.toContain('Your email:');
+    expect(source).toContain("const DEFAULT_SIGNUP_ENDPOINT = 'https://cmem.ai/api/waitlist';");
+  });
+
+  it('keeps every privacy statement true now that setup can ask for an email', () => {
+    // The opt-in sends an email to cmem.ai, so no copy may still say the CLI
+    // contacts cmem.ai only for the sign-in link or never asks for an email.
+    const installer = readFileSync(join(repoRoot, 'src/npx-cli/commands/install.ts'), 'utf-8');
+    const privacyLine = installer.split('\n').find(line => line.includes('on this machine. cmem.ai'));
+    expect(privacyLine).toBeDefined();
+    expect(privacyLine).toContain('your email and optional note');
+    expect(privacyLine).toContain('numbers-only usage summary');
+    const copies = [
+      'src/npx-cli/commands/install.ts',
+      'docs/public/installation.mdx',
+      'docs/public/cmem-pro-headless.mdx',
+      'docs/public/cursor/index.mdx',
+      'docs/public/hooks-architecture.mdx',
+      'src/services/worker/onboarding-explainer.md',
+      'plugin/skills/how-it-works/SKILL.md',
+    ];
+    for (const path of copies) {
+      const text = readFileSync(join(repoRoot, path), 'utf-8');
+      expect({ path, stale: /contacted? cmem\.ai once|cmem\.ai is contacted once|does \*\*not\*\* ask for an email|no email in the CLI|No email address or identity is accepted/.test(text) })
+        .toEqual({ path, stale: false });
+    }
   });
 
   it('stops any respawned worker after provider settings are persisted', () => {
     const source = readFileSync(join(repoRoot, 'src/npx-cli/commands/install.ts'), 'utf-8');
-    const providerIndex = source.indexOf('await promptProvider(options, oauthPairing, version)');
+    const providerIndex = source.indexOf('await promptProvider(options, oauthPairing, version, signInForCmem)');
     const cutoverIndex = source.indexOf("'provider-cutover'", providerIndex);
     const workerStartIndex = source.indexOf('workerStartResult = await ensureWorkerStarted', cutoverIndex);
     expect(providerIndex).toBeGreaterThan(-1);

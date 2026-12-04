@@ -15,6 +15,7 @@ const rootVersionManifests = [
   'plugin/.claude-plugin/plugin.json',
   'plugin/.codex-plugin/plugin.json',
   'plugin/.qoder-plugin/plugin.json',
+  'plugin/.devin-plugin/plugin.json',
 ];
 
 describe('sync-plugin-manifests', () => {

@@ -1,7 +1,9 @@
+import type { MediaManifest } from '../shared/media-contract.js';
 
 import type { Response } from 'express';
 import type { PaidSendBudget } from './worker/paid-send-budget.js';
 import type { ClaudeCredential } from '../shared/quota-cooldown.js';
+import type { MediaAttachmentRef, MediaFailureDescriptor } from '../shared/media-contract.js';
 
 export interface ConversationMessage {
   role: 'user' | 'assistant';
@@ -42,6 +44,12 @@ export interface ActiveSession {
    * like observerProfile. Unset for a gateway token, which is neither.
    */
   observerAuth?: ClaudeCredential;
+  /**
+   * Why the latest Claude generator was spawned with no login it could use
+   * (#6319), else null. Fixed at spawn like observerAuth; GeneratorRunner
+   * words a "Not logged in" reply with it.
+   */
+  unusableClaudeLoginReason?: string | null;
   /**
    * The credential admission runs this session on while the primary one's
    * quota breaker holds (CLAUDE_MEM_QUOTA_FALLBACK_AUTH_METHOD), else null.
@@ -97,6 +105,13 @@ export interface ActiveSession {
    */
   consecutiveResponseStalls?: number;
   /**
+   * Epoch ms at which the response-stall pacer spent its bounded resumes and
+   * scheduled none (#5405). Its buffered work is discarded at that moment, so
+   * nothing waits on it; cleared when any generator starts. Reported by
+   * /api/processing-status; nothing resumes on it.
+   */
+  stallResumesExhaustedAt?: number;
+  /**
    * Consecutive Claude generations whose SDK stream ended or broke without a
    * result ('transport:sdk_eof' / 'transport:sdk_stream'). Reported in
    * observer health once it reaches MAX_CONSECUTIVE_SDK_STREAM_EXITS; reset
@@ -134,7 +149,8 @@ export interface ActiveSession {
   paidSendBudget?: PaidSendBudget;
   /**
    * The delayed resume a response stall scheduled. Any generator start cancels
-   * it, so a stale timer never restarts a session a newer generation paused.
+   * it and session teardown clears it, so a stale timer never restarts a
+   * session a newer generation paused, or one that is gone.
    */
   stallResumeTimer?: ReturnType<typeof setTimeout>;
   /**
@@ -178,6 +194,19 @@ export interface ActiveSession {
   lastModelId?: string;
   /** Model the OBSERVED IDE session is running (from its transcript) — telemetry observed_model. Not the observer model. */
   observedModel?: string;
+  /**
+   * Endpoint-ready observer model id sent by the host on session-init. Live
+   * session state only: never persisted, and optional so a session can exist
+   * without a host-supplied id. Not modelOverride (Claude-only tier routing)
+   * and not observedModel (telemetry of the IDE's own model).
+   */
+  observerModel?: string;
+  /**
+   * Host provider id that selected `observerModel` (OpenCode's `providerID`).
+   * Live session state only: a map key, never an endpoint model name and never
+   * a credential. Ignored unless the session-model opt-in is on.
+   */
+  observerProvider?: string;
   /** Billing posture of the observed Claude Code session (closed enum, see observed-billing.ts) — telemetry observed_billing. */
   observedBilling?: string;
   /** Whether the OpenRouter provider targets openrouter.ai or a custom OpenAI-compatible gateway — telemetry endpoint_class. */
@@ -234,6 +263,9 @@ export interface ActiveSession {
 }
 
 export interface PendingMessage {
+  mediaRefs?: MediaAttachmentRef[];
+  mediaEventKey?: string;
+  mediaFailures?: MediaFailureDescriptor[];
   type: 'observation' | 'summarize';
   tool_name?: string;
   tool_input?: any;
@@ -252,6 +284,9 @@ export interface PendingMessageWithId extends PendingMessage {
 }
 
 export interface ObservationData {
+  mediaRefs?: MediaAttachmentRef[];
+  mediaEventKey?: string;
+  mediaFailures?: MediaFailureDescriptor[];
   tool_name: string;
   tool_input: any;
   tool_response: any;
@@ -302,6 +337,8 @@ export interface Observation {
   prompt_number: number;
   created_at: string;
   created_at_epoch: number;
+  /** Validated `metadata.cmem_media_v1` refs; absent for image-free rows (see media/feed.ts). */
+  media?: MediaManifest;
 }
 
 export interface Summary {
