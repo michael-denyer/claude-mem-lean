@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { composeViewerSyncStatus, type ViewerSyncStatus } from '../../../src/shared/viewer-sync-status';
+import { type ViewerSyncStatus } from '../../../src/shared/viewer-sync-status';
 import { FIND_WORK_PLACE, MEMORY_PLACE, MY_WORK_PLACES } from '../../../src/ui/app-places';
 import { THEME_LABELS } from '../../../src/ui/viewer/components/ThemeToggle';
 import { THEME_PREFERENCES, type ThemePreference } from '../../../src/ui/viewer/hooks/useTheme';
@@ -13,10 +13,9 @@ const FOLLOWS_SYSTEM: ThemePreference = 'system';
 failOnCiWithoutChrome('CI requires Chrome for Memory\'s bar, its menu and its touch sizes.');
 
 /**
- * Memory's bar (My Work design pass, Phase 11; Claude D01, Codex D21): the same bar as My Work's (the brain mark and
- * its name, My Work's places from src/ui/app-places.ts, Find work, Memory as the page shown, "…"), its "…" menu
- * (Settings, Memory logs, Show welcome card, the trial link, Documentation, the theme and the language), the phone's
- * bottom bar, and the server runtime's bar, which serves Memory alone at / and so shows no My Work place.
+ * Memory's bar: the brain mark and its name, Memory as the page shown, and "…". Its "…" menu holds Settings, Memory
+ * logs, Show welcome card, Documentation, the theme and the language. The lean fork draws no My Work place, at /viewer
+ * or in the server runtime's bar at /.
  */
 const bundle = () => compileBrowserFixture(`
   import React from 'react';
@@ -94,17 +93,16 @@ const BAR_FACTS = `(() => {
   };
 })()`;
 
-(chromeExecutablePath ? it : it.skip)('Memory at /viewer draws My Work\'s bar with Memory marked, and its "…" menu leads to settings, logs and the welcome card', async () => {
+(chromeExecutablePath ? it : it.skip)('Memory at /viewer draws its bar with Memory marked and no My Work place, and its "…" menu leads to settings, logs and the welcome card', async () => {
   let opened: Awaited<ReturnType<typeof openMemory>> | undefined;
   try {
     opened = await openMemory(MEMORY_PLACE.address, 1440, 900, 'claude-mem-viewer-shell-');
     const { page } = opened;
     const facts = await page.evaluate(BAR_FACTS);
     expect(facts.brand).toEqual({ href: '/', words: 'claude-mem' });
-    // The places, in the one list's order, each a real link to its My Work address; none is the page shown.
-    expect(facts.places).toEqual(MY_WORK_PLACES.map(place => ({ words: place.label, href: place.address, current: null })));
-    expect(facts.findWork).toBe(FIND_WORK_PLACE.address);
-    expect(facts.memory).toEqual([{ href: MEMORY_PLACE.address, current: 'page', name: MEMORY_PLACE.label }]);
+    expect(facts.places).toEqual([]);
+    expect(facts.findWork).toBeNull();
+    expect(facts.memory).toEqual([{ href: '/', current: 'page', name: MEMORY_PLACE.label }]);
     expect(facts.bottom).toEqual([]);
     expect(facts.barHeight).toBe(72);
     expect(facts.shortControls).toEqual([]);
@@ -113,7 +111,7 @@ const BAR_FACTS = `(() => {
     expect(await page.evaluate(`(() => { const bar = document.querySelector('.mem-bar').getBoundingClientRect();
       return [...document.querySelectorAll('.mem-bar a, .mem-bar button')].filter(e => e.getClientRects().length)
         .every(e => { const r = e.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (bar.top + bar.bottom) / 2) < 6; }); })()`)).toBe(true);
-    // The sync state and the queue count left the bar (design pass: they are on My Work's Machine and sync).
+    // No sync state or queue count in the bar.
     expect(await page.evaluate(`!!document.querySelector('.header-sync, .queue-bubble, .header-sync-phone-dot')`)).toBe(false);
 
     // The star count sits inside the closed menu, so GitHub is not asked for it while the page loads.
@@ -159,64 +157,8 @@ const BAR_FACTS = `(() => {
     await enter(page);
     expect(await page.evaluate(`({ hash: location.hash, flag: localStorage.getItem('claude-mem-welcome-dismissed-v3') })`)).toEqual({ hash: '#/', flag: null });
 
-    // Between 768 and 1279px every place still fits on one row, with Find work as its mark.
-    for (const width of [1023, 800]) {
-      await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
-      await page.settle();
-      const narrow = await page.evaluate(BAR_FACTS);
-      expect(narrow.places.map((place: { words: string }) => place.words)).toEqual(MY_WORK_PLACES.map(place => place.label));
-      expect(narrow.scrollsSideways).toBe(false);
-      expect(narrow.shortControls).toEqual([]);
-      expect(await page.evaluate(`document.querySelector('.mem-findwork kbd').getClientRects().length`)).toBe(0);
-    }
-    await page.send('Emulation.clearDeviceMetricsOverride');
-    await page.settle();
-
-    // Cmd K opens My Work's Find work, as the shortcut beside it says.
-    await key(page, 'k', 'KeyK', 75, 4);
-    await withTimeout(page.evaluate(`new Promise(resolve => { const check = () => location.search === '?view=find' ? resolve(true) : setTimeout(check, 30); check(); })`),
-      5_000, 'Cmd K did not open Find work');
-    expect(await page.evaluate(`location.pathname + location.search`)).toBe(FIND_WORK_PLACE.address);
   } finally { opened?.page.close(); await opened?.chrome.close(); opened?.server.stop(true); }
 }, 90_000);
-
-(chromeExecutablePath ? it : it.skip)('on a 390px phone the places are in a bottom bar, the top keeps the mark, Find work and "…", and every control is 44px', async () => {
-  let opened: Awaited<ReturnType<typeof openMemory>> | undefined;
-  try {
-    opened = await openMemory(MEMORY_PLACE.address, 390, 844, 'claude-mem-viewer-phone-', composeViewerSyncStatus(null, null, null));
-    const { page } = opened;
-    await withTimeout(page.evaluate(`new Promise(resolve => {
-      const check = () => document.querySelector('.mem-gift') ? resolve(true) : setTimeout(check, 30);
-      check();
-    })`), 5_000, 'Eligible timeline gift did not appear');
-    const facts = await page.evaluate(BAR_FACTS);
-    expect(facts.places).toEqual([]);
-    expect(facts.memory).toEqual([]);
-    expect(facts.findWork).toBe(FIND_WORK_PLACE.address);
-    expect(facts.bottom).toEqual(MY_WORK_PLACES.map(place => ({ words: place.shortLabel, href: place.address })));
-    expect(facts.barHeight).toBeLessThanOrEqual(58);
-    expect(facts.shortControls).toEqual([]);
-    expect(facts.scrollsSideways).toBe(false);
-    // The bottom bar sits at the foot of the window, under the page's own scroll box, and comes after the page in the
-    // document, so Tab reaches the page before the places at its foot (as My Work's own bottom bar).
-    expect(await page.evaluate(`Math.round(document.querySelector('.mem-bottom-bar').getBoundingClientRect().bottom) === window.innerHeight`)).toBe(true);
-    expect(await page.evaluate(`Boolean(document.querySelector('main').compareDocumentPosition(document.querySelector('.mem-bottom-bar')) & Node.DOCUMENT_POSITION_FOLLOWING)`)).toBe(true);
-    // The Cloud Sync offer opens in a new tab and comes before the timeline's find box.
-    expect(await page.evaluate(`(() => {
-      const gift = document.querySelector('.mem-gift');
-      return {
-        links: [...document.querySelectorAll('a[href="https://cmem.ai/sync?utm_source=timeline_gift&utm_campaign=holiday_cloud_sync"]')].map(link => ({ inGift: gift.contains(link), opensIn: link.target })),
-        giftBeforeFind: Boolean(gift.compareDocumentPosition(document.querySelector('.mem-toolbar')) & Node.DOCUMENT_POSITION_FOLLOWING),
-      };
-    })()`)).toEqual({ links: [{ inGift: true, opensIn: '_blank' }], giftBeforeFind: true });
-    // The timeline carries the offer, so the menu leaves its trial link out there.
-    await page.evaluate(`document.querySelector('.header-more').focus()`);
-    await key(page, 'ArrowDown', 'ArrowDown', 40);
-    expect(await page.evaluate(`({ first: document.activeElement.textContent,
-      trial: !!document.querySelector('.header-menu [role="menuitem"][href="https://cmem.ai/pro?from=viewer"]') })`))
-      .toEqual({ first: 'Settings', trial: false });
-  } finally { opened?.page.close(); await opened?.chrome.close(); opened?.server.stop(true); }
-}, 60_000);
 
 (chromeExecutablePath ? it : it.skip)('the server runtime serves Memory alone at /, so its bar is the mark and Memory, with no My Work place', async () => {
   let opened: Awaited<ReturnType<typeof openMemory>> | undefined;
