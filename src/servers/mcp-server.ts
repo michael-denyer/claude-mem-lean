@@ -34,8 +34,6 @@ import { parseFile, formatFoldedView, unfoldSymbol, formatAvailableSymbols } fro
 import { treeSitterCliUnavailableMessage } from '../services/smart-file-read/tree-sitter-bin-path.js';
 import { resolveWithinWorkspace } from '../services/smart-file-read/workspace-path.js';
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
-import { REVIEW_STACK_CARD_TOOL_SCHEMA, REVIEW_STACK_IMPORT_LIMIT } from '../shared/review-stack.js';
 import { existsSync } from 'node:fs';
 import { marketplaceDirectoryCandidates } from '../shared/known-marketplace-location.js';
 import { dirname, resolve } from 'node:path';
@@ -131,8 +129,6 @@ interface WorkerCallOptions {
 }
 
 function workerResultPurpose(endpoint: string, writes: boolean): McpTextPurpose {
-  if (endpoint === '/api/work-view/review-stack') return 'review-stack';
-  if (endpoint === '/api/work-view/review-stack/import') return 'review-import';
   if (endpoint === '/api/memory/save') return 'save';
   if (endpoint === '/api/observations/batch') return 'observations';
   if (endpoint === '/api/tool-uses/batch') return 'tool-uses';
@@ -852,29 +848,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
       if (selectRuntime() === 'server') return mcpTextResult('Raw tool I/O is unavailable in server runtime. Use selected server observations; no local worker request was made.', true);
       return await callWorker('/api/tool-uses/batch', { body: withCheckoutProjects(args ?? {}, currentCheckout()) });
     }
-  },
-  {
-    name: 'get_review_stack',
-    description: 'Get the link to Review Stack in My Work and the current card count.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    handler: () => selectRuntime() === 'server'
-      ? mcpTextResult('Use your hosted Claude-Mem MCP connection to open the account’s Review Stack.', true)
-      : callWorker('/api/work-view/review-stack', { query: { summary: '1' } }),
-  },
-  {
-    name: 'import_review_cards',
-    description: 'Add up to 12 source-backed cards to Review Stack in My Work. Use a stable key per asset or variant so retries preserve existing cards and their reviews.',
-    inputSchema: {
-      type: 'object',
-      required: ['cards'],
-      properties: { cards: { type: 'array', minItems: 1, maxItems: REVIEW_STACK_IMPORT_LIMIT, items: REVIEW_STACK_CARD_TOOL_SCHEMA } },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    handler: (args: { cards: unknown[] }) => selectRuntime() === 'server'
-      ? mcpTextResult('Use your hosted Claude-Mem MCP connection to add cards to the account’s Review Stack.', true)
-      : callWorker('/api/work-view/review-stack/import', { body: { cards: args.cards }, idempotencyKey: randomUUID() }),
   },
   WORK_STATE_WRITE_FORMS.false,
   {
