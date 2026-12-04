@@ -89,15 +89,6 @@ export function composeSessionStartSystemMessage(
 }
 
 /**
- * What the session-start card draws (src/shared/session-start-card-slot.ts):
- * the terminal preview. A notice shown only once is not in it: the hook
- * message carries that.
- */
-export function sessionStartCardText(preview: string): string {
-  return preview.replace(/^\n+/, '').trimEnd();
-}
-
-/**
  * Room left for the SessionStart body once the notices are counted: the field
  * limit minus the notices and the blank line joining them to the body. The
  * one definition both the cached read and the compose step use, so a body
@@ -629,7 +620,7 @@ export const contextHandler: EventHandler = {
       ? input.sessionStartCardFile ?? await awaitSessionStartCardSlotForRequest(input.sessionId, input.sessionSource)
       : undefined;
     const cardDrawsBanner = sessionStartCardFile !== undefined
-      && writeSessionStartCardSlot(sessionStartCardFile, input.sessionId, sessionStartCardText(displayContent));
+      && writeSessionStartCardSlot(sessionStartCardFile, input.sessionId, displayContent.replace(/^\n+/, '').trimEnd());
     const systemMessage = cardDrawsBanner
       ? notice ?? undefined
       : composeSessionStartSystemMessage(showsBanner ? displayContent : null, notice);

@@ -653,6 +653,16 @@ export interface DeliverablesIngestResult {
   unavailable: number;
 }
 
+/** A bucket copy this worker can open: a regular file inside the deliverables directory. */
+function bucketCopyOnThisDisk(path: string): boolean {
+  if (!isInsideDeliverablesDir(path)) return false;
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Records the bucket copies a Stop (or SubagentStop) hook made
  * (src/cli/deliverables-capture.ts). The files are already in the bucket; this
@@ -664,16 +674,6 @@ export interface DeliverablesIngestResult {
  * hook could not make is logged here too, so a missing deliverable is explained
  * in the worker log.
  */
-/** A bucket copy this worker can open: a regular file inside the deliverables directory. */
-function bucketCopyOnThisDisk(path: string): boolean {
-  if (!isInsideDeliverablesDir(path)) return false;
-  try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
 export function ingestDeliverables(
   payload: SpooledDeliverablesPayload & { enqueuedAtEpochMs?: number },
   dbManager: DatabaseManager = requireIngestContext().dbManager,
