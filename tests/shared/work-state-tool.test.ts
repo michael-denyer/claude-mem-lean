@@ -24,7 +24,7 @@ describe("shared claude-mem tool identity", () => {
   it("covers every MCP tool the server actually advertises", () => {
     const source = readFileSync("src/servers/mcp-server.ts", "utf8");
     const names = [...source.matchAll(/name: ['"]([a-z_0-9]+)['"]/g)].map(m => m[1]);
-    expect(names.length).toBeGreaterThanOrEqual(26);
+    expect(names.length).toBeGreaterThanOrEqual(24); // upstream 26, minus the two Review Stack tools the fork drops
     for (const known of ["dumb_search", "save_memory", "search", "timeline", "work_state_write", "work_state_read", "observation_add", "reprime_corpus"]) {
       expect(names).toContain(known);
     }
