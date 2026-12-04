@@ -16,7 +16,6 @@ import { localApiTokenHeadersFor, normalizeLocalApiToken } from "./local-api-tok
 import { WorkerRequestTimeoutError } from "./worker-request-timeout-error.js";
 import { readOwnedWorkerPidInfo } from "../supervisor/index.js";
 import { emitDiagnostic } from "./hook-io.js";
-import { captureCliEvent } from "../services/telemetry/cli-telemetry.js";
 import { checkVersionMatch, isPortInUse } from "../services/infrastructure/index.js";
 import { classifyPortOccupancy } from "../services/infrastructure/HealthMonitor.js";
 import { UNBINDABLE_PORT_REMEDIATION } from "./connection-errors.js";
@@ -33,11 +32,6 @@ import { sanitizeEnv } from "../supervisor/env-sanitizer.js";
 import { killProcessTree } from "./kill-process-tree.js";
 import { writeJsonFileAtomic } from "./atomic-json.js";
 import { findMissingPluginDependencies } from "./plugin-dependency-closure.js";
-import {
-  AUTO_UPDATE_STATE_FILENAME,
-  readAutoUpdateStateFile,
-  readInFlightAttempt,
-} from "../services/auto-update/auto-update-state-file.js";
 
 function readTimeoutEnv(
   envName: string,
@@ -2378,13 +2372,6 @@ export async function recordWorkerUnreachable(): Promise<number> {
     // hang the hook. Closed-enum/count props only — never error text.
     // Transport is the direct CLI POST, never the worker API (the defining
     // failure here IS "worker unreachable").
-    await captureCliEvent('hook_failed', {
-      ...(activeHookType !== null ? { hook_type: activeHookType } : {}),
-      error_mode: 'worker_unavailable',
-      consecutive_failures: next.consecutiveFailures,
-      threshold_tripped: true,
-      pre_latch_state: preLatchState,
-    });
     // DIAGNOSTIC only (stderr, bypassing the hook's stderr buffer). This used
     // to be emitBlockingError, whose exit 2 blocked the user's prompt on
     // UserPromptSubmit and denied Read on PreToolUse (#2966, #3481, #3523).

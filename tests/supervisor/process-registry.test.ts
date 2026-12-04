@@ -17,7 +17,6 @@ import {
   getParkedSlotWaiterCount,
   isSessionParkedForSlot,
   getReservedSlotCount,
-  setRegistryDegradedReporter,
   type SlotReservation,
 } from '../../src/supervisor/process-registry.js';
 import { guardSharedProcessRegistrySingleton } from './process-registry-singleton-guard.js';
@@ -149,36 +148,6 @@ describe('supervisor ProcessRegistry', () => {
       const records = registry.getAll();
       expect(records).toHaveLength(1);
       expect(records[0]?.id).toBe('worker:1');
-    });
-
-    it('reports a degraded episode once across repeated failed writes', () => {
-      const tempDir = makeTempDir();
-      tempDirs.push(tempDir);
-      mkdirSync(tempDir, { recursive: true });
-      const blocker = path.join(tempDir, 'blocker');
-      writeFileSync(blocker, 'not a directory');
-      const registryPath = path.join(blocker, 'supervisor.json');
-
-      const categories: string[] = [];
-      setRegistryDegradedReporter(({ errorCategory }) => categories.push(errorCategory));
-      try {
-        const registry = createProcessRegistry(registryPath);
-        registry.register('worker:1', {
-          pid: process.pid,
-          type: 'worker',
-          startedAt: '2026-03-15T00:00:00.000Z'
-        });
-        registry.register('worker:2', {
-          pid: process.pid,
-          type: 'worker',
-          startedAt: '2026-03-15T00:00:01.000Z'
-        });
-
-        expect(categories).toHaveLength(1);
-        expect(categories[0]).toBe('ENOTDIR');
-      } finally {
-        setRegistryDegradedReporter(null);
-      }
     });
 
     it('handles corrupted registry file gracefully', () => {

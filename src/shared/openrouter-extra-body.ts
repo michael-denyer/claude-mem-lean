@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isCmemGatewayUrl } from './cmem-gateway.js';
 /**
  * CLAUDE_MEM_OPENROUTER_EXTRA_BODY: provider-specific request fields merged
  * into every OpenRouter-provider request, such as `{"reasoning":{"enabled":false}}`
@@ -17,7 +18,6 @@
  *    on traffic it pays for.
  */
 
-import { isCmemGatewayUrl } from './cmem-gateway.js';
 
 /**
  * Fields the extra body can never set. `max_tokens` is the observer output cap

@@ -28,7 +28,6 @@ import {
   getActiveHookType,
   isWorkerUnavailableError,
 } from '../shared/worker-utils.js';
-import { captureCliEvent } from '../services/telemetry/cli-telemetry.js';
 import { settleHookSpoolNudges } from './spool-hook-event.js';
 import { canonicalIntegrationId } from '../shared/integration-id.js';
 import { logger } from '../utils/logger.js';
@@ -199,11 +198,6 @@ export async function hookCommand(rawPlatform: string, event: string, options: H
     // stays continuous, even though the hook no longer blocks.
     {
       const hookType = getActiveHookType();
-      await captureCliEvent('hook_failed', {
-        ...(hookType !== null ? { hook_type: hookType } : {}),
-        error_mode: 'blocking_error',
-        threshold_tripped: false,
-      });
     }
     emitDiagnostic(`claude-mem: hook error, continuing without memory: ${errorMessage}\n`);
     emitModelContext(adapter, buildNoOpResult(event));

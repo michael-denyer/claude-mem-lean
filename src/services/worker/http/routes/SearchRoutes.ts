@@ -50,8 +50,6 @@ import { currentUserSettingsSaveCount } from '../../../../shared/context-invalid
 import { getProjectContext } from '../../../../utils/project-name.js';
 import { isProjectExcluded } from '../../../../utils/project-filter.js';
 import type { ObservationSearchResult, SessionSummarySearchResult } from '../../../sqlite/types.js';
-import { captureEvent } from '../../../telemetry/telemetry.js';
-import { telemetryBuffer } from '../../../telemetry/buffer.js';
 import { CONTEXT_OUTPUT_LIMIT } from '../../../context/ContextBudget.js';
 import { ProgressiveMemorySearch } from '../../ProgressiveMemorySearch.js';
 import { progressiveSearchToolResult, progressiveSearchToolError, type ProgressiveSearchInput } from '../../../../shared/progressive-search.js';
@@ -211,12 +209,6 @@ export class SearchRoutes extends BaseRouteHandler {
         // (result_count, search_strategy, chroma_available, fallback_reason)
         // populated by SearchManager.search() and stashed by the handler —
         // counts/booleans/enums only, never response-body introspection.
-        captureEvent('search_performed', {
-          endpoint,
-          outcome: res.statusCode < 400 ? 'ok' : 'error',
-          duration_ms: Date.now() - searchStartedAt,
-          ...(res.locals.searchTelemetry ?? {}),
-        });
       });
       next();
     });
@@ -470,10 +462,6 @@ export class SearchRoutes extends BaseRouteHandler {
       const normalizedError = error instanceof Error ? error : new Error(String(error));
       // context_injected is HOOK-level (no sessionDbId in scope) → null key,
       // routed to the 5-minute time-window rollup, NOT the per-session path.
-      telemetryBuffer.record('context_injected', null, {
-        outcome: 'error',
-        duration_ms: Date.now() - injectStartedAt,
-      });
       if (this.answerContextReadTimeout(res, normalizedError, { projects, platformSource, full })) return;
       logger.error('HTTP', 'Context injection failed', { projects, platformSource, full }, normalizedError);
       throw error;
@@ -485,13 +473,6 @@ export class SearchRoutes extends BaseRouteHandler {
     if (rendered.stats) {
       const settingsSnapshot = this.getCachedSettings();
       // Hook-level → null key, time-window rollup (see error branch above).
-      telemetryBuffer.record('context_injected', null, {
-        outcome: 'ok',
-        duration_ms: Date.now() - injectStartedAt,
-        mode: settingsSnapshot.CLAUDE_MEM_MODE,
-        provider: settingsSnapshot.CLAUDE_MEM_PROVIDER,
-        ...rendered.stats,
-      });
     }
 
     // Precomputed SessionStart context (liveness plan, Phase 6): this render is

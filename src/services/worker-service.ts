@@ -46,41 +46,15 @@ import { ChromaSync } from './sync/ChromaSync.js';
 import { openConfiguredSqliteDatabase } from './sqlite/connection.js';
 import { configureSupervisorSignalHandlers, getSupervisor, startSupervisor } from '../supervisor/index.js';
 import { sanitizeEnv } from '../supervisor/env-sanitizer.js';
-import { isPidAlive, setRegistryDegradedReporter } from '../supervisor/process-registry.js';
+import { isPidAlive } from '../supervisor/process-registry.js';
 
 import { ensureWorkerStarted as ensureWorkerStartedShared, getLastWorkerBootFailure, type WorkerStartResult } from './worker-spawner.js';
 import { acquireSpawnLock, releaseSpawnLock } from '../shared/worker-spawn-gate.js';
 import { dependencyStatusLabels, snapshotDependencyHealth, type DependencyHealthSnapshot } from '../shared/dependency-health.js';
-import { captureEvent, captureException, shutdownTelemetry, enableExceptionAutocaptureForWorker } from './telemetry/telemetry.js';
-import { workerFeature } from './telemetry/usage.js';
-import { telemetryBuffer } from './telemetry/buffer.js';
-import { collectInstallStats } from './telemetry/install-stats.js';
-import { runHistoricalBackfill } from './telemetry/backfill.js';
 import { runWorkerDependencyPreflight } from './worker/dependency-preflight.js';
 import { provisionTreeSitterCliForPluginRoot } from './worker/tree-sitter-cli-provisioning.js';
 import { IdleExitMonitor, idleExitWindowMs, parseIdleExitMs } from './worker/idle-exit-monitor.js';
 import { isWorkerAutostartDisabled } from '../shared/worker-autostart.js';
-import {
-  AUTO_UPDATE_FIRST_TICK_DELAY_MS,
-  AUTO_UPDATE_TICK_INTERVAL_MS,
-  fetchJsonWithTimeout,
-  isWorkerQuietBySignals,
-  logFailedAutoUpdateTick,
-  runAutoUpdateCheck,
-  writeClaudeCodeKnownMarketplacesUnlessReadOnly,
-  type AutoUpdateCheckDeps,
-  type AutoUpdateOncePerBootLogKey,
-} from './auto-update/auto-update-check.js';
-import { readAutoUpdateState, resolveAutoUpdateFailuresOnWorkerReady, writeAutoUpdateState } from './auto-update/auto-update-state.js';
-import { productionAutoUpdateSwitchReaders } from './auto-update/auto-update-switch-readers.js';
-import {
-  AUTO_UPDATE_APPLY_COMMAND,
-  findNpxForTheInstaller,
-  launchAutoUpdateSupervisor,
-  productionAutoUpdateLaunchDeps,
-  runAutoUpdateApplyCli,
-  workerInterruptedAttemptReader,
-} from './auto-update/auto-update-launch.js';
 import { knownMarketplacesPath } from '../npx-cli/utils/paths.js';
 
 export { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
@@ -211,7 +185,6 @@ import { WorkStateRoutes } from './worker/http/routes/WorkStateRoutes.js';
 import { SearchRoutes } from './worker/http/routes/SearchRoutes.js';
 import { SettingsRoutes } from './worker/http/routes/SettingsRoutes.js';
 import { LogsRoutes } from './worker/http/routes/LogsRoutes.js';
-import { MessagesTelemetryRoutes } from './worker/http/routes/MessagesTelemetryRoutes.js';
 import { MemoryRoutes } from './worker/http/routes/MemoryRoutes.js';
 import { MemoryFileWatcher } from './memory/file-watcher.js';
 import { parseMemoryWatchRoots } from './memory/config.js';
@@ -868,11 +841,6 @@ export class WorkerService implements WorkerRef {
       }
       const startedAt = Date.now();
       res.once('finish', () => {
-        captureEvent('feature_used', {
-          feature,
-          outcome: res.statusCode >= 200 && res.statusCode < 400 ? 'ok' : 'error',
-          duration_ms: Date.now() - startedAt,
-        });
       });
       next();
     });
@@ -1012,14 +980,10 @@ export class WorkerService implements WorkerRef {
     // enableExceptionAutocaptureForWorker() must run BEFORE the first capture
     // constructs the client, since enableExceptionAutocapture is read at
     // construction — so it is set here at the very top of worker start.
-    enableExceptionAutocaptureForWorker();
     logger.setErrorSink((err) => captureException(err));
     // Bridge a degraded (unwritable) supervisor registry into a low-volume
     // operational event WITHOUT the supervisor layer importing telemetry. Fires
     // once per degraded episode, so it measures the recovery, not each failure.
-    setRegistryDegradedReporter(({ errorCategory }) =>
-      captureEvent('supervisor_registry_degraded', { error_category: errorCategory })
-    );
 
     // Boot watchdog (#3557): nothing in the boot path below holds a ref'd
     // handle until server.listen(), so a stall before the bind lets the event
@@ -1204,7 +1168,6 @@ export class WorkerService implements WorkerRef {
       }
       const contextReader = getContextReadWorker();
       contextReader.setTimeoutListener(({ method, queuedMs, runningMs }) => {
-        captureEvent('context_read_timed_out', { read_method: method, queue_wait_ms: queuedMs, duration_ms: runningMs });
       });
       const searchManager = new SearchManager(
         this.dbManager.getSessionSearch(),
@@ -1304,16 +1267,6 @@ export class WorkerService implements WorkerRef {
         props.heap_used_mb = Math.round(memory.heapUsed / 1024 / 1024);
         return props;
       };
-      captureEvent('worker_started', {
-        trigger: 'start',
-        duration_ms: Date.now() - this.startTime,
-        // Crash detection (detectPreviousShutdown): crash case carries no
-        // previous_uptime_seconds — the stop time is unknowable.
-        previous_shutdown: this.previousShutdown,
-        ...(this.previousUptimeSeconds !== null && { previous_uptime_seconds: this.previousUptimeSeconds }),
-        ...buildLifecycleProps(),
-      });
-      telemetryBuffer.start();
 
       // One-time historical telemetry backfill (anonymized daily rollups).
       // Fire-and-forget: gated internally by the backfill.json marker and the
@@ -1322,9 +1275,6 @@ export class WorkerService implements WorkerRef {
       // runHistoricalBackfill never rejects by contract (its body is fully
       // try/caught), so this .catch is an unhandled-rejection backstop that
       // keeps the worker alive if that contract ever regresses.
-      runHistoricalBackfill(this.dbManager.getConnection()).catch(error => {
-        logger.error('SYSTEM', 'Telemetry historical backfill failed (non-blocking)', {}, error as Error);
-      });
 
       await this.startTranscriptWatcher(settings);
       try {
@@ -1566,11 +1516,6 @@ export class WorkerService implements WorkerRef {
         // capture worker_stopped BEFORE shutdownTelemetry() — isShutdown drops
         // any event captured after the flush, by design.
         writeCleanShutdownSentinel();
-        captureEvent('worker_stopped', {
-          uptime_seconds: getUptimeSeconds(this.startTime),
-          shutdown_reason: reason,
-        });
-        await shutdownTelemetry();
       },
       performGracefulShutdown: () => performGracefulShutdown({
         server: this.server.getHttpServer(),
@@ -2483,8 +2428,6 @@ export async function main() {
           code: bind.bindErrorCode,
           fix: UNBINDABLE_PORT_REMEDIATION,
         });
-        captureEvent('worker_start_failed', { outcome: 'dead', error_category: 'port_unbindable' });
-        await shutdownTelemetry();
         process.exit(WORKER_BOOT_FAILED_EXIT_CODE);
       }
 

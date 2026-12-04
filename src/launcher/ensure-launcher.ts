@@ -70,16 +70,6 @@ import {
 import { findBunExecutablePath } from '../npx-cli/install/tool-path.js';
 import { installedPluginsPath, marketplaceDirectory } from '../shared/claude-code-plugin-paths.js';
 import { resolveDataDir } from '../shared/data-dir.js';
-import { readClaudeMemInstallShape } from '../services/auto-update/auto-update-install-shape.js';
-import {
-  AUTO_UPDATE_STATE_FILENAME,
-  autoUpdateBrokenInstall,
-  autoUpdateFixInstruction,
-  describeAutoUpdateBrokenInstall,
-  describeAutoUpdateStateFileProblem,
-  readAutoUpdateStateFile,
-  targetVersionOf,
-} from '../services/auto-update/auto-update-state-file.js';
 
 // Captured before the ensure step: PATH setup prepends the bin dir to this
 // process's PATH, but the other hooks run with the PATH Claude Code started with.

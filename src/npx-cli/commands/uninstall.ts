@@ -31,7 +31,6 @@ import {
   SERVER_RUNTIME_SETTINGS_KEYS,
   type InstallRuntimeId,
 } from './server-runtime-setup.js';
-import { captureCliEvent } from '../../services/telemetry/cli-telemetry.js';
 import {
   currentLauncherHostEnvironment,
   removeInstalledLauncher,
@@ -677,7 +676,6 @@ export async function runUninstallCommand(): Promise<void> {
 
   // Capture BEFORE the data dir note becomes stale advice: consent and the
   // install ID still live in ~/.claude-mem, which uninstall preserves.
-  await captureCliEvent('uninstall_completed', {}, { person: true });
 
   p.outro(deepSeekHarnessCleanupFailed
     ? styleText('yellow', 'claude-mem has been uninstalled, except for DeepSeek Harness.')

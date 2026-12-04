@@ -15,8 +15,6 @@ import {
 } from '../../../sdk/output-classifier.js';
 import { updateCursorContextForProject } from '../../integrations/CursorHooksInstaller.js';
 import { updateGrokContextForProject } from '../../integrations/GrokBuildRules.js';
-import { notifyTelegram } from '../../integrations/TelegramNotifier.js';
-import { notifyNotion } from '../../integrations/NotionExporter.js';
 import { notifyGrokBotAwareness } from '../../integrations/GrokBotAwarenessPusher.js';
 import { notifyGrokBotBrainbeat } from '../../integrations/GrokBotBrainbeat.js';
 import { notifyGrokBotIndex } from '../../integrations/GrokBotIndexWriter.js';
@@ -38,7 +36,6 @@ import type { DatabaseManager } from '../DatabaseManager.js';
 import type { SessionManager } from '../SessionManager.js';
 import type { WorkerRef, StorageResult } from './types.js';
 import { broadcastObservation, broadcastSummary } from './ObservationBroadcaster.js';
-import { telemetryBuffer } from '../../telemetry/buffer.js';
 import { logChromaWriteFailure } from '../search/errors.js';
 import { linkAttachmentRefs, type ResponseMediaContext } from '../../media/inference.js';
 import { observationMediaFromMetadata } from '../../media/feed.js';
@@ -1301,34 +1298,14 @@ export async function processAgentResponse(
     // still-stashed event here means the prior turn never produced a result
     // (abort/kill): ship it without token fields rather than lose it.
     if (session.pendingCompressionEvent) {
-      telemetryBuffer.record('session_compressed', session.sessionDbId, session.pendingCompressionEvent);
     }
     session.pendingCompressionEvent = compressionProps;
   } else {
-    telemetryBuffer.record('session_compressed', session.sessionDbId, {
-      ...compressionProps,
-      tokens_input: usage?.input,
-      tokens_output: usage?.output,
-      cost_usd: usage?.costUsd,
-      // input > 0 guard: a gateway that reports output without input must not
-      // produce a literal 0.0 ratio (it crushed per-model averages in PostHog).
-      compression_ratio:
-        usage && usage.input > 0 && usage.output > 0
-          ? Math.round((usage.input / usage.output) * 100) / 100
-          : undefined,
-    });
   }
 
   // Alerts fire for newly stored observations only; a Tier-0 merge (#3038)
   // re-confirms a row that already alerted.
   const fresh = freshlyStoredObservations(labeledObservations, result);
-
-  void notifyTelegram({
-    observations: fresh.observations,
-    observationIds: fresh.observationIds,
-    project: context.project,
-    memorySessionId: registeredMemorySessionId,
-  });
 
   void notifyGrokBotAwareness({
     observations: fresh.observations,
@@ -1344,16 +1321,6 @@ export async function processAgentResponse(
     observations: fresh.observations,
     observationIds: fresh.observationIds,
     project: context.project,
-  });
-
-  // Optional Notion export (off unless CLAUDE_MEM_NOTION_ENABLED). Queues and
-  // returns; the upserts run in the background and never fail capture.
-  notifyNotion({
-    observations: fresh.observations,
-    observationIds: fresh.observationIds,
-    project: context.project,
-    memorySessionId: registeredMemorySessionId,
-    createdAtEpoch: result.createdAtEpoch,
   });
 
   // Growing Grok Bot INDEX: any new observation (any project) can fill a
@@ -1385,9 +1352,6 @@ export async function processAgentResponse(
     registeredMemorySessionId
   );
 
-  if (result.summaryId) {
-    sessionManager.deliverRequestedSessionWrapup?.(session.sessionDbId);
-  }
   return result;
 }
 

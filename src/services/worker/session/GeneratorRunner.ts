@@ -24,7 +24,6 @@ import {
   planResponseStallResume,
   planUnattendedGatewayResume,
 } from './response-pacer.js';
-import { telemetryBuffer } from '../../telemetry/buffer.js';
 import { observerUsageLogFields } from '../observer-usage.js';
 import { AMBIGUOUS_QUOTA_MESSAGE, CLAUDE_LOGIN_UNREADABLE_CODE, recordObserverFailure, type ObserverQuotaReason } from '../../../shared/observer-health.js';
 import { explainQuotaAbort, globalRateLimitStore } from '../RateLimitStore.js';
@@ -396,18 +395,6 @@ export async function startGeneratorWithProvider(
       // The local error line (full fidelity) and this scrubbed rollup are
       // one logical event.
       if (!myController.signal.aborted) {
-        telemetryBuffer.record('session_compressed', session.sessionDbId, {
-          outcome: 'error',
-          provider,
-          // Providers seed lastModelId when they start; 'unknown' covers a
-          // generator that died before resolving its model.
-          model: session.lastModelId ?? 'unknown',
-          error_category: 'provider_error',
-          hook: session.lastGeneratorSource,
-          ide: session.platformSource,
-          observed_model: session.observedModel,
-          observed_billing: session.observedBilling,
-        });
       }
     })
     .finally(async () => {
@@ -531,16 +518,6 @@ export async function startGeneratorWithProvider(
         // ONLY point every abort flow (idle / shutdown / overflow / quota)
         // passes through. Emit the closed enum, never the raw
         // string ('quota:…' carries a window suffix).
-        telemetryBuffer.record('session_compressed', session.sessionDbId, {
-          outcome: 'aborted',
-          provider,
-          model: session.lastModelId ?? 'unknown',
-          abort_reason: normalizedReason,
-          hook: session.lastGeneratorSource,
-          ide: session.platformSource,
-          observed_model: session.observedModel,
-          observed_billing: session.observedBilling,
-        });
       }
       // Every generator exit releases any probe this run claimed. Success
       // already deleted the breaker and a fresh refusal already re-armed it;

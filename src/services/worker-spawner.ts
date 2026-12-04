@@ -3,7 +3,6 @@ import path from 'path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, unlinkSync, statSync } from 'fs';
 import { logger } from '../utils/logger.js';
 import { HOOK_TIMEOUTS } from '../shared/hook-constants.js';
-import { captureCliEvent } from './telemetry/cli-telemetry.js';
 import { SettingsDefaultsManager } from '../shared/SettingsDefaultsManager.js';
 import {
   cleanStalePidFile,
@@ -151,10 +150,6 @@ async function recordWorkerBootFailure(
   }
 
   try {
-    await captureCliEvent('worker_start_failed', {
-      outcome: 'dead',
-      error_category: category,
-    });
   } catch (error) {
     // Telemetry is best-effort and must never turn a diagnosed failure into a throw.
     logger.debug('SYSTEM', 'worker_start_failed telemetry not sent', {},

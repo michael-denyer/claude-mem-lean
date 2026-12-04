@@ -14,34 +14,6 @@ import { registerCodexUserHooks } from '../../services/integrations/codex-user-h
 import { styleText } from 'node:util';
 import { IS_WINDOWS, installedPluginsPath, marketplaceDirectory, readPluginVersion } from '../utils/paths.js';
 import { getWorkerBaseUrl, resolvePluginRoot, withWorkerAuth, type PluginRootResolution } from '../../shared/worker-utils.js';
-import {
-  AUTO_UPDATE_OFF_DECISIONS,
-  AUTO_UPDATE_SUPERVISOR_NEVER_STARTED_STAGE,
-  AutoUpdateCheckError,
-  claudeCodeBackgroundUpdateSetting,
-  describeAutoUpdateDecision,
-  readAutoUpdateSwitches,
-  type AutoUpdateSwitchesRead,
-  type ClaudeCodePluginState,
-  type ClaudeCodeSettingsEnvRead,
-} from '../../services/auto-update/auto-update-check.js';
-import { readClaudeMemInstallShape, type ClaudeMemInstallShape } from '../../services/auto-update/auto-update-install-shape.js';
-import {
-  autoUpdateBrokenInstall,
-  autoUpdateFixCommand,
-  autoUpdateFixInstruction,
-  autoUpdateStatePath,
-  describeAutoUpdateBrokenInstall,
-  describeAutoUpdateStateFileProblem,
-  readAutoUpdateStateFile,
-  readInFlightAttempt,
-  targetVersionOf,
-  type AutoUpdateAttemptOutcome,
-  type AutoUpdateInFlightAttempt,
-  type AutoUpdateState,
-  type AutoUpdateStateFileRead,
-} from '../../services/auto-update/auto-update-state.js';
-import { productionAutoUpdateSwitchReaders } from '../../services/auto-update/auto-update-switch-readers.js';
 import { InvalidWorkerUrlError } from '../../shared/worker-url.js';
 import { InvalidWorkerPortError } from '../../shared/install-port.js';
 import { DEPENDENCY_STATUS_LABELS, dependencyStatusLabels } from '../../shared/dependency-health.js';

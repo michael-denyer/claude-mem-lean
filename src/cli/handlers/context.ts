@@ -25,12 +25,6 @@ import { clipUtf16 } from '../../shared/relayed-text.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { withoutLoadedRulesPointer } from '../../shared/claude-code-rules-import.js';
 import { providersMappedBySource } from '../../shared/provider-by-source.js';
-import {
-  cmemGatewayRole,
-  hasShownProFallbackNotice,
-  markProFallbackNoticeShown,
-  proFallbackNotice,
-} from '../../shared/cmem-gateway.js';
 import { resolveRuntimeContext, type ServerRuntimeContext } from '../../services/hooks/runtime-selector.js';
 import type { ContextInput } from '../../services/context/types.js';
 import { serverSessionStartBudgetMs } from '../../shared/host-hook-limits.js';
@@ -44,7 +38,6 @@ import {
 import { clearTimelinePending } from '../../shared/codex-compaction-gate.js';
 import { projectsQueryString, type ProjectExclusionCatalog } from '../../shared/project-list.js';
 import { CONTEXT_OUTPUT_LIMIT } from '../../services/context/ContextBudget.js';
-import { consumeTelemetryNotice } from '../../services/telemetry/consent.js';
 import { awaitSessionStartCardSlotForRequest, writeSessionStartCardSlot } from '../session-start-card-slot-writer.js';
 
 /**

@@ -34,20 +34,6 @@ interface PersistedRegistry {
   processes: Record<string, ManagedProcessInfo>;
 }
 
-/**
- * Optional reporter for a supervisor-registry persist failure. process-registry
- * lives under src/supervisor/, which must not import src/services/ (telemetry) —
- * so, exactly like logger.setErrorSink, the worker injects a reporter at startup
- * that forwards to captureEvent. Absent (tests, CLI, telemetry off) it is a
- * no-op, so a persist failure still degrades cleanly without telemetry.
- */
-export type RegistryDegradedReporter = (info: { errorCategory: string }) => void;
-let degradedReporter: RegistryDegradedReporter | null = null;
-
-/** Installs (or clears, with null) the persist-failure reporter. Never throws. */
-export function setRegistryDegradedReporter(reporter: RegistryDegradedReporter | null): void {
-  degradedReporter = reporter;
-}
 
 export function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid < 0) return false;
@@ -573,12 +559,6 @@ export class ProcessRegistry {
     logger.warn('SYSTEM', 'Failed to persist supervisor registry; keeping it in memory', {
       path: this.registryPath,
     }, err);
-    try {
-      degradedReporter?.({ errorCategory: (err as NodeJS.ErrnoException).code ?? 'unknown' });
-    } catch {
-      // Reporting is best-effort: never let it turn a degraded-but-running
-      // supervisor back into a crash.
-    }
   }
 }
 

@@ -6,7 +6,6 @@ import { WINDOWS_RENAME_RETRY_CODES, writeJsonFileAtomic } from './atomic-json.j
 import { ensurePrivateDir, resolveDataDir } from './paths.js';
 import { normalizePlatformSource } from './platform-source.js';
 import { logger } from '../utils/logger.js';
-import type { AgentRole, InstructionState, WorkStateOutcome } from './work-state-telemetry.js';
 
 /**
  * Durable metadata hand-off from short-lived hooks to the worker.
@@ -32,7 +31,7 @@ import type { AgentRole, InstructionState, WorkStateOutcome } from './work-state
  * each file all-or-nothing.
  */
 
-export const HOOK_SPOOL_KINDS = ['observation', 'file_edit', 'summarize', 'session_end', 'advisor_calls', 'deliverables', 'remote_deliverables', 'work_state_telemetry'] as const;
+export const HOOK_SPOOL_KINDS = ['observation', 'file_edit', 'summarize', 'session_end', 'advisor_calls', 'deliverables', 'remote_deliverables'] as const;
 export type HookSpoolKind = typeof HOOK_SPOOL_KINDS[number];
 /** Inference kinds are legacy read/wire shapes, not writable spool kinds. */
 export type DurableHookSpoolKind = Exclude<HookSpoolKind, 'observation' | 'file_edit' | 'summarize'>;
@@ -40,8 +39,6 @@ export type DurableHookSpoolKind = Exclude<HookSpoolKind, 'observation' | 'file_
 export interface SpooledObservationPayload {
   contentSessionId: string;
   platformSource: string;
-  /** Preserve missing host attribution separately from the legacy DB default. */
-  telemetryPlatformSource?: string;
   toolName: string;
   /** Exact host tool name before normalization, retained for configured exclusions. */
   nativeToolName?: string;
@@ -140,17 +137,6 @@ export interface HookSpoolPayloadByKind {
   advisor_calls: SpooledAdvisorCallsPayload;
   deliverables: SpooledDeliverablesPayload;
   remote_deliverables: RemoteDeliverablesPayload;
-  work_state_telemetry: {
-    contentSessionId: string;
-    platformSource: string;
-    eventId: string;
-    agentId?: string;
-    agentRole?: AgentRole;
-    kind: 'instruction' | 'mcp';
-    state?: InstructionState;
-    tool?: 'read' | 'write';
-    outcome?: WorkStateOutcome;
-  };
 }
 
 export type HookSpoolEntry = {
@@ -318,14 +304,6 @@ function parseHookSpoolEntry(raw: string): HookSpoolEntry | { corruptReason: str
   if (kind === 'deliverables' && (!Array.isArray(payload.files) || payload.files.length === 0 || !isNonEmptyString(payload.project))) {
     return { corruptReason: 'deliverables payload has no files or no project' };
   }
-  if (kind === 'work_state_telemetry' && (
-    !isNonEmptyString(payload.eventId)
-    || !['main', 'subagent', 'unknown', undefined].includes(payload.agentRole as any)
-    || (payload.kind === 'instruction'
-      ? !['returned', 'disabled', 'excluded', 'missing', 'unknown'].includes(String(payload.state))
-      : payload.kind !== 'mcp' || !['read', 'write'].includes(String(payload.tool))
-        || !['ok', 'error', 'excluded', 'disabled', 'unknown'].includes(String(payload.outcome)))
-  )) return { corruptReason: 'invalid work-state telemetry shape' };
   return {
     kind,
     payload: { ...payload, platformSource: normalizePlatformSource(payload.platformSource as string | undefined) },

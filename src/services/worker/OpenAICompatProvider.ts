@@ -188,7 +188,7 @@ export interface OpenAICompatConfig {
    * selected; `query()` stops before the socket with a classified error.
    */
   defaultDisabled?: boolean;
-  /** Set for a Telegram wrap-up request (OpenAICompatibleProvider.formatTelegramWrapup). */
+  /** Ask for plain text rather than the observer's XML. */
   plainText?: boolean;
   /**
    * Provider id whose CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS entry chose

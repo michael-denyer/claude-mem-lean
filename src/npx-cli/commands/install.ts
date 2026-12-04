@@ -1,8 +1,7 @@
+import { clearProFallback, isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 import * as p from '@clack/prompts';
 import { styleText } from 'node:util';
 import { spawnSync } from 'child_process';
-import { loadTelemetryConfig, recordTelemetryDecision, resolveTelemetryConsent } from '../../services/telemetry/consent.js';
-import { captureCliEvent } from '../../services/telemetry/cli-telemetry.js';
 import { spawnHidden } from '../../shared/spawn.js';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { applyConfiguredSkillSelection, skillSelectionFailureMessage } from '../../shared/skill-selection.js';
@@ -38,24 +37,6 @@ import {
   type InstallSummary,
 } from '../install/error-reporter.js';
 import { extractEresolveBlock, isEresolve, npmErrorCode, runNpmStrict } from '../install/npm-install-helper.js';
-import {
-  buildProviderLabels,
-  CMEM_INSTALLER_OAUTH_POLL_URL,
-  CMEM_INSTALLER_OAUTH_START_URL,
-  CMEM_PRO_BASE_URL,
-  CMEM_PRO_MODEL,
-  PROVIDER_PROMPT_MESSAGE,
-} from '../cmem-pro-costs.js';
-import { clearProFallback, isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
-import {
-  buildAnthropicMaxLocalSettings,
-  buildCmemActivationSettings,
-  buildHostObserverSettings,
-  buildNonInteractiveOpenRouterSettings,
-  buildPersonalOpenRouterSettings,
-  resolveCmemMemoryCredentials,
-} from '../cmem-memory-credentials.js';
-import { SETUP_DEVICE_CODE_PATTERN, isSetupId } from '../../shared/setup-funnel.js';
 
 function getSetting<K extends keyof SettingsDefaults>(key: K): SettingsDefaults[K] {
   return SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH)[key];
@@ -2132,11 +2113,6 @@ async function waitForInstallerPairing(
       await sleepUnlessCancelled(pairing.pollIntervalMs, () => cancelled);
     }
 
-    await captureCliEvent('installer_oauth_timeout', {
-      version,
-      phase,
-      duration_ms: Date.now() - startedAt,
-    });
     log.error('Browser authorization timed out. Run the installer again.');
     return null;
   } finally {
@@ -2161,7 +2137,6 @@ export async function completeInstallerOAuthLogin(
     pairing.delivered = result;
   }
   log.success('OAuth login complete.');
-  await captureCliEvent('installer_oauth_completed', { version });
   return result.kind === 'authenticated' || result.kind === 'ready';
 }
 
@@ -2204,12 +2179,6 @@ async function requireInstallerOAuthLogin(version: string): Promise<InstallerOAu
   spinner?.start('Starting secure OAuth login…');
   const pairing = await startInstallerOAuthPairing();
   if (!pairing) {
-    await captureCliEvent('installer_oauth_start_failed', {
-      version,
-      outcome: lastOAuthStartFailure() ?? 'network',
-      interactive: isInteractive,
-      phase: 'login',
-    });
     spinner?.stop(styleText('red', 'Could not start OAuth login.'));
     log.error(lastOAuthStartErrorMessage()
       ? `OAuth login is required. Could not start it: ${lastOAuthStartErrorMessage()}`
@@ -2224,7 +2193,6 @@ async function requireInstallerOAuthLogin(version: string): Promise<InstallerOAu
   log.info(`Open this URL: ${pairing.authorizationUrl}`);
   await waitForReturnToOpenBrowser('Continue setup in browser... (hit return to open automatically)');
   openBrowser(pairing.authorizationUrl);
-  await captureCliEvent('installer_oauth_started', { version });
 
   const completed = await completeInstallerOAuthLogin(pairing, version);
   return completed ? pairing : null;
@@ -2276,7 +2244,6 @@ export async function completeCmemTrialPairing(
   pairing.delivered = result;
   clearProFallback();
   log.success('CMEM Pro active.');
-  await captureCliEvent('trial_activated', { version });
   return result;
 }
 
@@ -3565,7 +3532,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
  */
 export async function captureInstallCompleted(properties: Record<string, unknown>): Promise<void> {
   if (isInstallRunByAutoUpdate()) return;
-  await captureCliEvent('install_completed', properties, { person: true });
 }
 
 /**
@@ -3576,7 +3542,6 @@ export async function captureInstallCompleted(properties: Record<string, unknown
  */
 export async function captureInstallFailed(properties: Record<string, unknown>): Promise<void> {
   if (isInstallRunByAutoUpdate()) return;
-  await captureCliEvent('install_failed', properties, { person: true });
 }
 
 async function runRepairCommandInner(summary: InstallSummary): Promise<void> {

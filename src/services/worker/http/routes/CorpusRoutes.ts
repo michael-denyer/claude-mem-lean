@@ -12,8 +12,6 @@ import { AppError } from '../../../server/ErrorHandler.js';
 import { isForeignLoopbackBrowserWrite } from './SettingsRoutes.js';
 import { resolveDateBound } from '../../../../shared/date-bounds.js';
 import { CORPUS_STREAM_ABSOLUTE_CAP_MS } from '../../../../servers/corpus-worker-stream.js';
-import { captureEvent } from '../../../telemetry/telemetry.js';
-import { corpusUsageProperties, type CorpusUsageInput } from '../../../telemetry/usage.js';
 
 const stringArrayLike = z.preprocess((value) => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -153,7 +151,6 @@ export class CorpusRoutes extends BaseRouteHandler {
 
   /** One corpus operation, as counts and closed enums. Never the name, filter text, or answer. */
   private recordCorpus(input: CorpusUsageInput): void {
-    captureEvent('corpus_used', corpusUsageProperties(input));
   }
 
   private async countCorpusBuild<T>(build: () => Promise<T>): Promise<T> {

@@ -57,9 +57,6 @@ import {
   resolveFieldCondenseMaxThinkingTokens,
   resolveFieldOptimizeTimeoutMs,
 } from './retry.js';
-import { buildTelegramWrapupPrompt, type TelegramWrapupFormatterInput } from '../integrations/TelegramWrapupNotifier.js';
-import { telemetryBuffer } from '../telemetry/buffer.js';
-import { captureEvent } from '../telemetry/telemetry.js';
 import { clearDependencyStatus, recordClaudeCliSetupRequired, OBSERVER_DIR_UNUSABLE_CODE } from '../../shared/dependency-health.js';
 import { clearClaudeCliSelfHealAttempts } from './stale-spawn-recovery.js';
 import { paidSendBudgetForClaimedBatch } from './paid-send-budget.js';
@@ -619,13 +616,6 @@ export class ClaudeProvider {
               window: info.rateLimitType,
               overageStatus: info.overageStatus,
             });
-            captureEvent('usage_limit_hit', {
-              ...buildUsageLimitHitProps(info),
-              ide: session.platformSource,
-              provider: 'claude',
-              observed_model: session.observedModel,
-              observed_billing: session.observedBilling,
-            });
           }
           // A rejection on an overage bucket that arrives with a served
           // response is not a refusal of this request (#5182).
@@ -875,16 +865,6 @@ export class ClaudeProvider {
             session.pendingCompressionEvent = null;
             const finalInput = resultUsage ? computeFullContextTokens(resultUsage) : undefined;
             const finalOutput = resultUsage ? resultUsage.output_tokens || 0 : undefined;
-            telemetryBuffer.record('session_compressed', session.sessionDbId, {
-              ...pending,
-              tokens_input: finalInput,
-              tokens_output: finalOutput,
-              cost_usd: turnCostUsd,
-              compression_ratio:
-                finalInput && finalOutput
-                  ? Math.round((finalInput / finalOutput) * 100) / 100
-                  : undefined,
-            });
           }
 
           const resultSubtype = (message as any).subtype as string | undefined;
@@ -1077,7 +1057,6 @@ export class ClaudeProvider {
       // (abort/kill) still ships — without token fields, per the no-estimates
       // rule — instead of being silently dropped.
       if (session.pendingCompressionEvent) {
-        telemetryBuffer.record('session_compressed', session.sessionDbId, session.pendingCompressionEvent);
         session.pendingCompressionEvent = null;
       }
       const tracked = getSdkProcessForSession(session.sessionDbId);

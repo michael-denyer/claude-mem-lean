@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 /**
  * The health endpoint's authMethod. It used to describe the Claude credential
  * for every provider except Codex, so an OpenRouter or Gemini install was
  * reported as "Claude Code OAuth token".
  */
 
-import { isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 import { getAuthMethodDescription } from '../../shared/EnvManager.js';
 import { resolveOpenAICompatPreset } from '../../shared/openai-compat-presets.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';

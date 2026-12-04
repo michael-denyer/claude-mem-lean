@@ -10,8 +10,6 @@ import { parseArgs, styleText } from 'node:util';
 import { readPluginVersion } from './utils/paths.js';
 import type { InstallOptions } from './commands/install.js';
 import { resolveInstallerProviderChoice } from './installer-provider-choice.js';
-import { captureCliEvent } from '../services/telemetry/cli-telemetry.js';
-import { cliCommandFeature } from '../services/telemetry/usage.js';
 
 const args = process.argv.slice(2);
 const firstArg = args[0]?.toLowerCase() ?? '';

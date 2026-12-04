@@ -15,10 +15,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { DATA_DIR } from '../../shared/paths.js';
-import type { PhotonModule } from '../../integrations/imessage-observer/photon-source.js';
 import { emitter, workerStatus } from './imessage-output.js';
-import { recordMessageWindow, recordMessages, recordMessagesChecked } from './imessage-telemetry.js';
-import { PHOTON_CLI, signInWithPhoton } from '../../integrations/imessage-observer/photon-signup.js';
 
 const USAGE = `Usage:
   claude-mem imessage setup [--login] [--project-id <id> --project-secret <secret>]
@@ -326,7 +323,6 @@ async function observe(args: string[], app?: { sdk?: PhotonModule }): Promise<nu
     include_direct: Boolean(app ? false : values['include-direct'] ?? config.includeDirect),
     ...(fixedChats.length > 0 ? { chat_count: fixedChats.length } : {}),
   };
-  recordMessages('messages_observer_started', { ...sessionShape, outcome: 'ok' });
   const shutdown = () => { void observer.stop(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
@@ -341,12 +337,6 @@ async function observe(args: string[], app?: { sdk?: PhotonModule }): Promise<nu
     throw error;
   } finally {
     clearInterval(timer);
-    recordMessages('messages_observer_stopped', {
-      ...sessionShape,
-      outcome,
-      windows_sent: observer.deliveredWindows.length,
-      windows_skipped: observer.skippedWindows,
-    });
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
     if (out.json && !values.replay) process.stdin.destroy();
@@ -391,7 +381,6 @@ export async function runPhotonAppCommand(action: string | undefined, args: stri
       ...previous, ...credentials, address: undefined, token: undefined, tls: undefined,
       lineNumbers: lines.map(line => line.phone),
     });
-    recordMessages('messages_settings', { source: 'photon', setting: 'connect', outcome: 'ok', line_count: lines.length });
   } else if (action !== 'check') {
     throw new Error('Expected photon check, connect or observe.');
   }
@@ -405,7 +394,6 @@ export async function runPhotonAppCommand(action: string | undefined, args: stri
   }
   const worker = await workerStatus();
   const configured = Boolean(config.projectId && config.projectSecret || config.address && config.token);
-  recordMessagesChecked('photon', configured, configured ? undefined : 'missing', worker.reachable);
   out.event({
     type: 'photon',
     configured,
@@ -429,7 +417,6 @@ async function excludedProjects(): Promise<string> {
 function listChats(): number {
   const state = readJson<{ chats?: Record<string, { project: string; name: string }> }>(statePath(), {});
   const rows = Object.entries(state.chats ?? {});
-  recordMessages('messages_chats_listed', { source: 'photon', outcome: 'ok' });
   if (rows.length === 0) {
     console.log('No chats observed yet.');
     return 0;
@@ -442,7 +429,6 @@ export async function runImessageCommand(action: string | undefined, args: strin
   try {
     if (action === 'setup') {
       const code = await setup(args);
-      recordMessages('messages_settings', { source: 'photon', setting: 'connect', outcome: code === 0 ? 'ok' : 'error' });
       return code;
     }
     if (action === 'observe') return await observe(args);
