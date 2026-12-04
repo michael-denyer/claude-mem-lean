@@ -7,16 +7,7 @@ import type {
 import { colors } from '../types.js';
 import { ModeManager } from '../../domain/ModeManager.js';
 import { formatObservationTokenDisplay } from '../TokenCalculator.js';
-import { formatHeaderDateTime } from '../../../shared/timeline-formatting.js';
 import { formatContextReferenceId } from './id-display.js';
-
-export function renderHumanHeader(project: string, headerTime: string = formatHeaderDateTime()): string[] {
-  return [
-    '',
-    `${colors.bright}${colors.cyan}[${project}] recent context, ${headerTime}${colors.reset}`,
-    ''
-  ];
-}
 
 export function renderHumanDayHeader(day: string): string[] {
   return [
@@ -93,13 +84,11 @@ export function renderHumanSummaryField(label: string, value: string | null, col
   return [`${color}${label}:${colors.reset} ${value}`, ''];
 }
 
+/** The prior session's last reply; it goes above the timeline, which ends the preview. */
 export function renderHumanPreviouslySection(priorMessages: PriorMessages): string[] {
   if (!priorMessages.assistantMessage) return [];
 
   return [
-    '',
-    '---',
-    '',
     `${colors.bright}${colors.magenta}Previously${colors.reset}`,
     '',
     `${colors.dim}A: ${priorMessages.assistantMessage}${colors.reset}`,
@@ -107,6 +96,6 @@ export function renderHumanPreviouslySection(priorMessages: PriorMessages): stri
   ];
 }
 
-export function renderHumanEmptyState(project: string, headerTime: string = formatHeaderDateTime()): string {
-  return `\n${colors.bright}${colors.cyan}[${project}] recent context, ${headerTime}${colors.reset}\n\n${colors.dim}No previous sessions found for this project yet.${colors.reset}\n`;
+export function renderHumanEmptyState(header: string[]): string {
+  return `${header.join('\n')}\n${colors.dim}No previous sessions found for this project yet.${colors.reset}\n`;
 }

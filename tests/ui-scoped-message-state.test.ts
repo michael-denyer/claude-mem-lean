@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { interpolate } from '../src/ui/i18n/locale.ts';
+import { viewerZh } from '../src/ui/i18n/viewer-zh.ts';
+
+const require = createRequire(import.meta.url);
+const catalog = { ...viewerZh };
+
+// Exercise real handlers and state across rerenders without a DOM or global module mocks.
+async function fixture(path: string, exportName: string) {
+  let cursor = 0;
+  let locale = 'en';
+  let state: any[] = [];
+  const componentStates = new Map<Function, any[]>();
+  const runtime = {
+    useState(initial: any) {
+      const slot = cursor++;
+      const slots = state;
+      if (!(slot in slots)) slots[slot] = typeof initial === 'function' ? initial() : initial;
+      return [slots[slot], (value: any) => { slots[slot] = typeof value === 'function' ? value(slots[slot]) : value; }];
+    },
+    useRef: (value: any) => runtime.useState(() => ({ current: value }))[0],
+    useEffect() {},
+    useMemo: (compute: () => unknown) => compute(),
+    useCallback: (callback: unknown) => callback,
+    useI18n: () => ({ t: runtimeT, locale }),
+    // The viewer's shared formatters (utils/formatters.ts) import t and getLocale from the same module.
+    t: (s: string) => runtimeT(s),
+    getLocale: () => locale,
+    interpolate,
+  };
+  function runtimeT(s: string) { return locale === 'en' ? s : catalog[s] ?? s; }
+  const compiled = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    tsconfig: fileURLToPath(new URL('../src/ui/viewer/tsconfig.json', import.meta.url)),
+    bundle: true, write: false, platform: 'node', format: 'cjs',
+    loader: { '.webp': 'dataurl' }, external: ['__runtime', '__react'],
+    plugins: [{ name: 'isolated-hooks', setup(build) {
+      build.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'fixture' }));
+      build.onResolve({ filter: /\/i18n$/ }, () => ({ path: 'i18n', namespace: 'fixture' }));
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'react'
+        ? `export * from '__react'; export {default} from '__react'; export const {useState,useRef,useEffect,useMemo,useCallback}=require('__runtime');`
+        : `export const {useI18n,getLocale,interpolate,t}=require('__runtime');` }));
+    } }],
+  });
+  const module = { exports: {} as any };
+  new Function('module', 'exports', 'require', 'window', 'requestAnimationFrame', compiled.outputFiles[0].text)(module, module.exports,
+    (id: string) => id === '__runtime' ? runtime : require(id === '__react' ? 'react' : id), { innerHeight: 900 }, () => 0);
+  return {
+    language(value: string) { locale = value; },
+    render(props: any, component = module.exports[exportName]) {
+      cursor = 0;
+      if (!componentStates.has(component)) componentStates.set(component, []);
+      state = componentStates.get(component)!;
+      return component(props);
+    },
+  };
+}
+
+function find(tree: any, predicate: (element: any) => boolean): any {
+  if (!tree || typeof tree !== 'object') return;
+  if (predicate(tree)) return tree;
+  for (const child of [tree.props?.children].flat(Infinity)) {
+    const found = find(child, predicate);
+    if (found) return found;
+  }
+}
+const byClass = (tree: any, name: string) => find(tree, e => e.props?.className === name);
+/** The logs page's "Log actions" draws its items from a function (MenuButton's children); this calls it to reach them. */
+const logAction = (tree: any, predicate: (element: any) => boolean) =>
+  find(find(tree, e => typeof e.props?.children === 'function').props.children(() => {}), predicate);
+
+test('logs fetch and clear errors translate at render time without refetching', async () => {
+  const ui = await fixture('../src/ui/viewer/components/LogsPage.tsx', 'LogsPage');
+  const originalFetch = globalThis.fetch;
+  const originalConfirm = globalThis.confirm;
+  let requests = 0;
+  // One read that works, then refusals. A file read once keeps "Clear logs…" offered after a later read is refused (a
+  // file never read is not offered for clearing).
+  const answers: unknown[] = [{ ok: true, json: async () => ({ logs: '', path: '/x/claude-mem.log', totalLines: 0 }) }];
+  globalThis.fetch = (async () => { requests++; return answers.shift() ?? { ok: false, statusText: '$& {reason}' }; }) as any;
+  // The page asks in place before clearing (16.0); the browser's confirm box must never be called.
+  globalThis.confirm = () => { throw new Error('the logs page must not use the browser confirm box'); };
+  const props = {};
+  const errorText = () => byClass(ui.render(props), 'mem-logs-error').props.children.join('');
+  try {
+    await logAction(ui.render(props), e => e.props?.children === 'Refresh').props.onSelect();
+    await logAction(ui.render(props), e => e.props?.children === 'Refresh').props.onSelect();
+    assert.match(errorText(), /Failed to fetch logs: \$& \{reason\}/);
+    ui.language('zh-CN');
+    assert.match(errorText(), /获取日志失败：\$& \{reason\}/);
+    assert.equal(requests, 2);
+    // "Clear logs…" (in Log actions) opens the in-page question; its red button sends the clear.
+    logAction(ui.render(props), e => String(e.props?.className ?? '').split(' ').includes('mem-logs-clear')).props.onClick();
+    await find(ui.render(props), e => typeof e.props?.onConfirm === 'function').props.onConfirm();
+    assert.match(errorText(), /清除日志失败：\$& \{reason\}/);
+    ui.language('en');
+    assert.match(errorText(), /Failed to clear logs: \$& \{reason\}/);
+    assert.equal(requests, 3);
+  } finally { globalThis.fetch = originalFetch; globalThis.confirm = originalConfirm; }
+});
+
+test('a stale log failure cannot overwrite a newer response after switching languages', async () => {
+  const ui = await fixture('../src/ui/viewer/components/LogsPage.tsx', 'LogsPage');
+  const originalFetch = globalThis.fetch;
+  const pending: ((value: any) => void)[] = [];
+  globalThis.fetch = (() => new Promise(resolve => pending.push(resolve))) as any;
+  const props = {};
+  const refresh = () => logAction(ui.render(props), e => e.props?.children === (uiLocale === 'en' ? 'Refresh' : viewerZh['Refresh'])).props.onSelect();
+  let uiLocale = 'en';
+  try {
+    const older = refresh();
+    uiLocale = 'zh-CN';
+    ui.language(uiLocale);
+    const newer = refresh();
+    pending[1]({ ok: false, statusText: 'NEW {reason} $&' });
+    await newer;
+    pending[0]({ ok: false, statusText: 'OLD' });
+    await older;
+    assert.equal(pending.length, 2);
+    assert.match(byClass(ui.render(props), 'mem-logs-error').props.children.join(''), /获取日志失败：NEW \{reason\} \$&/);
+    ui.language('en');
+    assert.match(byClass(ui.render(props), 'mem-logs-error').props.children.join(''), /Failed to fetch logs: NEW \{reason\} \$&/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+

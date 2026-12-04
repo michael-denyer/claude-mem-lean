@@ -7,7 +7,7 @@
  * - The hook serves a cached block without calling the worker, falls back to
  *   the live path on a miss or a stale (>24h) file, and never leaks placeholders.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -18,14 +18,16 @@ import * as realWorkerUtils from '../../src/shared/worker-utils.js';
 
 import {
   CONTEXT_CACHE_MAX_AGE_MS,
-  CONTEXT_HEADER_TIME_PLACEHOLDER,
-  HEADER_TIME_MAX_FILLED_CHARS,
+  CONTEXT_PLACEHOLDER_NONCE,
   contextCacheDir,
   contextCacheFilePath,
   contextCacheKeys,
   fillContextPlaceholders,
   readContextCache,
+  readContextProjectCatalog,
+  refreshContextProjectCatalog,
   relativeTimePlaceholder,
+  saveContextProjectCatalog,
   writeContextCache,
 } from '../../src/shared/context-cache.js';
 import { emitContextInvalidation } from '../../src/shared/context-invalidation.js';
@@ -42,13 +44,15 @@ const realProjectNameSnapshot = { ...realProjectName };
 const realWorkerUtilsSnapshot = { ...realWorkerUtils };
 
 const PLACEHOLDER_MARKER = '⟦CMEM_';
+// Blocks cached before the header became the one Rules + Tools line carry this.
+const LEGACY_HEADER_TIME_PLACEHOLDER = `⟦CMEM_NOW_HEADER:${CONTEXT_PLACEHOLDER_NONCE}⟧`;
 
 describe('fillContextPlaceholders', () => {
   const nowEpochMs = 1_790_000_000_000;
 
-  it('fills the header time and every relative duration', () => {
+  it('fills a legacy cached header time and every relative duration', () => {
     const body = [
-      `# [proj] recent context, ${CONTEXT_HEADER_TIME_PLACEHOLDER}`,
+      `# [proj] recent context, ${LEGACY_HEADER_TIME_PLACEHOLDER}`,
       `- release: status=active, updated ${relativeTimePlaceholder(nowEpochMs - 3 * 3_600_000)} ago`,
       `  - [todo] publish, updated ${relativeTimePlaceholder(nowEpochMs - 5 * 60_000)} ago`,
     ].join('\n');
@@ -61,7 +65,7 @@ describe('fillContextPlaceholders', () => {
   });
 
   it('never leaves a placeholder behind', () => {
-    const body = `${CONTEXT_HEADER_TIME_PLACEHOLDER} ${relativeTimePlaceholder(1)} ${relativeTimePlaceholder(nowEpochMs)}`;
+    const body = `${LEGACY_HEADER_TIME_PLACEHOLDER} ${relativeTimePlaceholder(1)} ${relativeTimePlaceholder(nowEpochMs)}`;
     expect(fillContextPlaceholders(body, nowEpochMs)).not.toContain(PLACEHOLDER_MARKER);
   });
 
@@ -70,7 +74,7 @@ describe('fillContextPlaceholders', () => {
     // placeholders carrying the rendering nonce are filled.
     const injected = `⟦CMEM_NOW_HEADER:000000000000⟧ ⟦CMEM_AGO:000000000000:0000000000001⟧ ⟦CMEM_AGO:99999999999999999999⟧`;
     expect(fillContextPlaceholders(injected, nowEpochMs)).toBe(injected);
-    const userCopiedRealPlaceholder = `${CONTEXT_HEADER_TIME_PLACEHOLDER}`;
+    const userCopiedRealPlaceholder = `${LEGACY_HEADER_TIME_PLACEHOLDER} ${relativeTimePlaceholder(1)}`;
     expect(fillContextPlaceholders(userCopiedRealPlaceholder, nowEpochMs, 'abcdefabcdef')).toBe(userCopiedRealPlaceholder);
     expect(() => fillContextPlaceholders('x', nowEpochMs, '../not-a-nonce')).toThrow();
   });
@@ -81,8 +85,6 @@ describe('fillContextPlaceholders', () => {
       expect(relativeTimePlaceholder(nowEpochMs - ageMs).length)
         .toBeGreaterThanOrEqual(describeDuration(ageMs).length);
     }
-    // The header reserve covers the real header time.
-    expect(formatHeaderDateTime(new Date(nowEpochMs)).length).toBeLessThanOrEqual(HEADER_TIME_MAX_FILLED_CHARS);
   });
 });
 
@@ -110,7 +112,7 @@ describe('readContextCache', () => {
     writeContextCache(keys, 'AGENT', 1_000);
     expect(readContextCache(contextCacheKeys(['cache-read-parent', 'cache-read-repo'], 'claude', true), 1_000)).toBeNull();
     expect(readContextCache(contextCacheKeys(['cache-read-parent', 'cache-read-repo'], undefined, false), 1_000)).toBeNull();
-    expect(readContextCache(contextCacheKeys([' cache-read-parent', 'cache-read-repo '], 'claude', false), 1_000)?.body).toBe('AGENT');
+    expect(readContextCache(contextCacheKeys([' cache-read-parent', 'cache-read-repo '], 'claude', false), 1_000)).toBeNull();
   });
 });
 
@@ -147,7 +149,7 @@ describe('ContextCacheService invalidation', () => {
         if (renderGate) await renderGate;
         renderCount++;
         renders.push(variantKeys.projects.join(','));
-        return { body: `render #${renderCount} at ${CONTEXT_HEADER_TIME_PLACEHOLDER}`, cacheable: true };
+        return { body: `render #${renderCount} ${relativeTimePlaceholder(Date.now())} ago`, cacheable: true };
       },
       // As projectReadKeys would: a project merged into this one, stored in other casing.
       expandProjectReadKeys: projects => projects.includes(project) ? [...projects, 'Merged-Into-Invalidate-Proj'] : projects,
@@ -206,6 +208,36 @@ describe('ContextCacheService invalidation', () => {
       });
     });
     store.close();
+  });
+
+  it('a local summary replacement stops serving the old next steps immediately', async () => {
+    const store = memoryStore();
+    const summary = {
+      request: 'Publish release', investigated: 'release status', learned: 'ready',
+      completed: 'prepared', next_steps: 'publish the release', notes: null,
+    };
+    try {
+      const initialBody = readContextCache(keys, Date.now())?.body;
+      const first = store.storeObservations('memory-1', project, [], { ...summary }, 1);
+      expect(first.summaryUpdated).toBe(false);
+      // A new summary is still additive; the previous block remains usable.
+      expect(readContextCache(keys, Date.now())?.body).toBe(initialBody);
+      await waitPastDebounce();
+      service.recordLiveRender(keys, { body: summary.next_steps, cacheable: true }, Date.now());
+      const unrelatedBody = readContextCache(otherKeys, Date.now())?.body;
+
+      const revised = store.storeObservations('memory-1', project, [], {
+        ...summary, completed: 'published', next_steps: '',
+      }, 1);
+      expect(revised.summaryUpdated).toBe(true);
+      expect(revised.summaryId).toBe(first.summaryId);
+      expect(store.db.prepare('SELECT completed, next_steps FROM session_summaries WHERE id = ?')
+        .get(first.summaryId)).toEqual({ completed: 'published', next_steps: '' });
+      expect(readContextCache(keys, Date.now())).toBeNull();
+      expect(readContextCache(otherKeys, Date.now())?.body).toBe(unrelatedBody);
+      await waitPastDebounce();
+      expect(readContextCache(keys, Date.now())?.body).toStartWith('render #');
+    } finally { store.close(); }
   });
 
   it('SessionStore.appendWorkStateEntry', async () => {
@@ -461,7 +493,7 @@ afterAll(() => {
 describe('context hook reads the precomputed block', () => {
   const agentKeys = contextCacheKeys(HOOK_PROJECTS, 'claude', false, '/tmp/cache-hook-repo');
   const colorKeys = contextCacheKeys(HOOK_PROJECTS, 'claude', true, '/tmp/cache-hook-repo');
-  const cachedBody = `# [cache-hook-repo] recent context, ${CONTEXT_HEADER_TIME_PLACEHOLDER}\n`
+  const cachedBody = 'Access Claude-Mem Rules + Tools: ~/.claude-mem/RULES-AND-TOOLS.md\n\n'
     + `- release: updated ${relativeTimePlaceholder(Date.now() - 2 * 3_600_000)} ago\n`;
 
   beforeEach(() => {
@@ -479,12 +511,21 @@ describe('context hook reads the precomputed block', () => {
     return contextHandler.execute({ sessionId: 'cache-session', cwd, platform: 'claude-code' });
   }
 
+  it('re-renders an old cached body that no longer fits the delivery limit, instead of cutting it', async () => {
+    writeContextCache(agentKeys, 'old record\n'.repeat(1_000), Date.now());
+    const result = await runHook();
+    expect(workerCalls).toHaveLength(1);
+    expect(result.hookSpecificOutput?.additionalContext).toContain('LIVE CONTEXT');
+    expect(result.hookSpecificOutput?.additionalContext).not.toContain('old record');
+    expect(result.hookSpecificOutput!.additionalContext!.length).toBeLessThanOrEqual(10_000);
+  });
+
   it('serves a cached block without calling the worker', async () => {
     writeContextCache(agentKeys, cachedBody, Date.now());
     const result = await runHook();
     expect(workerCalls).toEqual([]);
     const additionalContext = result.hookSpecificOutput?.additionalContext ?? '';
-    expect(additionalContext).toStartWith('# [cache-hook-repo] recent context, ');
+    expect(additionalContext).toStartWith('Access Claude-Mem Rules + Tools: ');
     expect(additionalContext).toContain('- release: updated about 2 hours ago');
     expect(additionalContext).not.toContain(PLACEHOLDER_MARKER);
   });
@@ -494,29 +535,31 @@ describe('context hook reads the precomputed block', () => {
     writeContextCache(agentKeys, 'A block without the prior reply', Date.now());
     const result = await runHook();
     expect(workerCalls).toEqual(['/api/context/inject?projects=cache-hook-parent%2Ccache-hook-repo&platformSource=claude&cwd=%2Ftmp%2Fcache-hook-repo&sessionId=cache-session']);
-    expect(result.hookSpecificOutput?.additionalContext).toBe(`LIVE CONTEXT\n\n${MEMORY_PLUGIN_INSTRUCTIONS}`);
+    expect(result.hookSpecificOutput?.additionalContext).toBe('LIVE CONTEXT');
   });
 
   it('takes the live path on a miss, including the observed checkout cwd', async () => {
     const result = await runHook();
     expect(workerCalls).toEqual(['/api/context/inject?projects=cache-hook-parent%2Ccache-hook-repo&platformSource=claude&cwd=%2Ftmp%2Fcache-hook-repo']);
-    expect(result.hookSpecificOutput?.additionalContext).toBe(`LIVE CONTEXT\n\n${MEMORY_PLUGIN_INSTRUCTIONS}`);
+    // Instructions on, and still nothing after the timeline: the MCP server sends them.
+    expect(result.hookSpecificOutput?.additionalContext).toBe('LIVE CONTEXT');
   });
 
   it('takes the live path when the cached block is older than 24h', async () => {
     writeContextCache(agentKeys, cachedBody, Date.now() - CONTEXT_CACHE_MAX_AGE_MS - 60_000);
     const result = await runHook();
     expect(workerCalls).toHaveLength(1);
-    expect(result.hookSpecificOutput?.additionalContext).toBe(`LIVE CONTEXT\n\n${MEMORY_PLUGIN_INSTRUCTIONS}`);
+    expect(result.hookSpecificOutput?.additionalContext).toBe('LIVE CONTEXT');
   });
 
   it('skips the colored fetch too when that variant is cached', async () => {
     showTerminalOutput = true;
     writeContextCache(agentKeys, cachedBody, Date.now());
-    writeContextCache(colorKeys, `COLORED ${CONTEXT_HEADER_TIME_PLACEHOLDER}`, Date.now());
+    writeContextCache(colorKeys, `COLORED ${relativeTimePlaceholder(Date.now() - 60_000)} ago`, Date.now());
     const result = await runHook();
     expect(workerCalls).toEqual([]);
-    expect(result.systemMessage).toStartWith('COLORED ');
+    // The timeline ends the message: no closing viewer line follows it.
+    expect(result.systemMessage).toMatch(/COLORED [^\n]+$/);
     expect(result.systemMessage).not.toContain('View Observations Live @');
     expect(result.systemMessage).not.toContain(PLACEHOLDER_MARKER);
   });
@@ -543,13 +586,13 @@ describe('context hook reads the precomputed block', () => {
   it('serves the cached model block wherever in the checkout the session starts', async () => {
     showTerminalOutput = true;
     writeContextCache(agentKeys, cachedBody, Date.now());
-    writeContextCache(colorKeys, `COLORED ${CONTEXT_HEADER_TIME_PLACEHOLDER}`, Date.now());
+    writeContextCache(colorKeys, `COLORED ${relativeTimePlaceholder(Date.now() - 60_000)} ago`, Date.now());
     const result = await runHook('/tmp/cache-hook-repo/packages/app');
     // The model's block does not depend on the directory. The colored one shows
     // file headings relative to it, so that one is fetched for the new directory.
     expect(workerCalls).toEqual(['/api/context/inject?projects=cache-hook-parent%2Ccache-hook-repo&platformSource=claude&cwd=%2Ftmp%2Fcache-hook-repo%2Fpackages%2Fapp&colors=true']);
     expect(result.hookSpecificOutput?.additionalContext).toContain('- release: updated about 2 hours ago');
-    expect(result.systemMessage).toStartWith('LIVE COLORED');
+    expect(result.systemMessage).toMatch(/LIVE COLORED$/);
   });
 
   it('fetches only the colored render when only the model block is cached', async () => {
@@ -557,7 +600,7 @@ describe('context hook reads the precomputed block', () => {
     writeContextCache(agentKeys, cachedBody, Date.now());
     const result = await runHook();
     expect(workerCalls).toEqual(['/api/context/inject?projects=cache-hook-parent%2Ccache-hook-repo&platformSource=claude&cwd=%2Ftmp%2Fcache-hook-repo&colors=true']);
-    expect(result.systemMessage).toStartWith('LIVE COLORED');
+    expect(result.systemMessage).toMatch(/LIVE COLORED$/);
   });
 });
 
@@ -618,6 +661,30 @@ const childScript = `
   const { contextHandler } = await import('./src/cli/handlers/context.ts');
   const hook = await contextHandler.execute({ sessionId: 'e2e', cwd, platform: 'claude-code' });
 
+  let budgetResult = null;
+  if (process.env.BUDGET_CASE === '1') {
+    for (let i = 0; i < 80; i++) {
+      store.storeObservations('memory-e2e', primary, [{
+        type: 'discovery', title: 'RECORD_' + i + '_' + 'x'.repeat(350),
+        subtitle: '', facts: [], narrative: '', concepts: ['how-it-works'], files_read: [], files_modified: [],
+      }], null, i + 3, 0, FIXED_NOW - (80 - i) * 60_000);
+    }
+    await service.flushPendingRenders();
+    const normal = await live({ projects: projectsParam, platformSource: 'claude', cwd });
+    const keys = cache.contextCacheKeys(projects, 'claude', false, cwd);
+    const cachedBefore = cache.readContextCache(keys, FIXED_NOW)?.body;
+    const reserved = await live({ projects: projectsParam, platformSource: 'claude', cwd, reserveChars: '3000' });
+    const cachedAfter = cache.readContextCache(keys, FIXED_NOW)?.body;
+    // A different, never-requested source scope starts with no cache file.
+    const coldKeys = cache.contextCacheKeys(projects, undefined, false, cwd);
+    const coldBefore = cache.readContextCache(coldKeys, FIXED_NOW);
+    const coldReserved = await live({ projects: projectsParam, cwd, reserveChars: '3000' });
+    await service.flushPendingRenders();
+    const coldFile = cache.readContextCache(coldKeys, FIXED_NOW);
+    const coldWarmed = coldFile ? cache.fillContextPlaceholders(coldFile.body, FIXED_NOW, coldFile.placeholderNonce) : null;
+    budgetResult = { normal, reserved, cachedBefore, cachedAfter, coldBefore, coldReserved, coldWarmed };
+  }
+
   // A write re-renders the block within the debounce.
   store.storeObservations('memory-e2e', primary, [{
     type: 'discovery', title: 'SECOND_OBSERVATION', subtitle: 'sub', facts: [], narrative: 'n',
@@ -626,11 +693,15 @@ const childScript = `
   await new Promise((resolve) => setTimeout(resolve, 200));
   await service.flushPendingRenders();
   const agentAfterWrite = cache.readContextCache(cache.contextCacheKeys(projects, 'claude', false, cwd), FIXED_NOW);
+  if (budgetResult) {
+    const coldAfterWrite = cache.readContextCache(cache.contextCacheKeys(projects, undefined, false, cwd), FIXED_NOW);
+    budgetResult.coldAfterWrite = coldAfterWrite?.body ?? null;
+  }
   service.stop();
   store.close();
 
   console.log(JSON.stringify({
-    liveAgent, liveColors,
+    liveAgent, liveColors, budgetResult,
     agentBody: agentFile?.body ?? null, agentRenderedAt: agentFile?.renderedAtEpochMs ?? null,
     colorBody: colorFile?.body ?? null,
     filledAgent: agentFile ? cache.fillContextPlaceholders(agentFile.body, FIXED_NOW, agentFile.placeholderNonce) : null,
@@ -644,9 +715,10 @@ const childScript = `
 `;
 
 describe('precomputed context end to end', () => {
-  it('serves exactly what the live route sends, and keeps it fresh', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'claude-mem-context-cache-e2e-'));
-    const hookCwd = mkdtempSync(join(tmpdir(), 'cmem-cache-e2e-project-'));
+  let result: any;
+  beforeAll(async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'cmem-notice-budget-'));
+    const hookCwd = mkdtempSync(join(tmpdir(), 'cmem-notice-project-'));
     try {
       writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
         CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT: 'true',
@@ -654,47 +726,132 @@ describe('precomputed context end to end', () => {
         CLAUDE_MEM_PROVIDER: 'codex',
         CLAUDE_MEM_CHROMA_ENABLED: 'false',
         CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'true',
+        CLAUDE_MEM_CONTEXT_OBSERVATIONS: '80',
       }));
       const child = Bun.spawn([process.execPath, '-e', childScript], {
         cwd: process.cwd(),
-        env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, HOOK_CWD: hookCwd, DO_NOT_TRACK: '1' },
-        stdout: 'pipe',
-        stderr: 'pipe',
+        env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, HOOK_CWD: hookCwd, BUDGET_CASE: '1', DO_NOT_TRACK: '1' },
+        stdout: 'pipe', stderr: 'pipe',
       });
       const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
-      await child.exited;
+      expect(await child.exited).toBe(0);
       const line = stdout.trim().split('\n').pop() ?? '';
-      if (!line.startsWith('{')) throw new Error(`child failed:\n${stdout}\n${stderr}`);
-      const result = JSON.parse(line);
-
-      // The live answer contains real content, and no placeholder ever leaves the worker.
-      expect(result.liveAgent).toContain('FIRST_OBSERVATION');
-      expect(result.liveAgent).toContain('updated about 2 hours ago');
-      for (const text of [result.liveAgent, result.liveColors, result.hookContext, result.hookSystemMessage]) {
-        expect(text).not.toContain(PLACEHOLDER_MARKER);
-      }
-      // The cached bodies carry placeholders where (and only where) time is formatted.
-      // (The child has its own placeholder nonce, so match the shape.)
-      expect(result.agentBody).toMatch(/⟦CMEM_NOW_HEADER:[0-9a-f]{12}⟧/);
-      expect(result.agentBody).toMatch(/⟦CMEM_AGO:[0-9a-f]{12}:\d{13}⟧/);
-      expect(result.colorBody).toMatch(/⟦CMEM_NOW_HEADER:[0-9a-f]{12}⟧/);
-      expect(result.agentRenderedAt).toBe(1_790_000_000_000);
-
-      // Byte-identical: cached body + fill == live render, agent and colors variants.
-      expect(result.filledAgent).toBe(result.liveAgent);
-      expect(result.filledColors).toBe(result.liveColors);
-
-      // The hook answered from the cache without any request to the worker.
-      expect(result.fetchCalls).toBe(0);
-      expect(result.hookContext).toBe(`${result.liveAgent.trim()}\n\n${MEMORY_PLUGIN_INSTRUCTIONS}`);
-      expect(result.liveAgent).not.toContain(MEMORY_PLUGIN_INSTRUCTIONS);
-      expect(result.hookSystemMessage).toStartWith(result.liveColors.trim());
-
-      // A store write re-rendered the cached block.
-      expect(result.agentAfterWrite).toContain('SECOND_OBSERVATION');
+      if (!line.startsWith('{')) throw new Error(stdout + stderr);
+      result = JSON.parse(line);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
       rmSync(hookCwd, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('fits a dynamic notice reserve with whole newest records and leaves the regular cache untouched', () => {
+    const { budgetResult } = result;
+    expect(budgetResult.normal).toContain('RECORD_79_' + 'x'.repeat(350));
+    expect(budgetResult.reserved).toContain('RECORD_79_' + 'x'.repeat(350));
+    expect(budgetResult.reserved.length + 3000).toBeLessThanOrEqual(10_000);
+    expect(budgetResult.reserved.length).toBeLessThan(budgetResult.normal.length);
+    expect(budgetResult.cachedAfter).toBe(budgetResult.cachedBefore);
+    expect(budgetResult.coldBefore).toBeNull();
+    expect(budgetResult.coldWarmed).toContain('RECORD_79_' + 'x'.repeat(350));
+    expect(budgetResult.coldWarmed.length).toBeGreaterThan(budgetResult.coldReserved.length);
+    expect(budgetResult.coldAfterWrite).toContain('SECOND_OBSERVATION');
+    expect(budgetResult.reserved).not.toContain('Recent context omitted');
+  });
+
+  it('serves exactly what the live route sends, and keeps it fresh', () => {
+    // The live answer contains real content, and no placeholder ever leaves the worker.
+    expect(result.liveAgent).toContain('FIRST_OBSERVATION');
+    expect(result.liveAgent).toContain('updated about 2 hours ago');
+    for (const text of [result.liveAgent, result.liveColors, result.hookContext, result.hookSystemMessage]) {
+      expect(text).not.toContain(PLACEHOLDER_MARKER);
+    }
+    // The cached bodies carry placeholders where (and only where) time is formatted.
+    // (The child has its own placeholder nonce, so match the shape.)
+    // The header has no time any more, so none carries its placeholder.
+    expect(result.agentBody).not.toContain('⟦CMEM_NOW_HEADER:');
+    expect(result.agentBody).toMatch(/⟦CMEM_AGO:[0-9a-f]{12}:\d{13}⟧/);
+    expect(result.colorBody).not.toContain('⟦CMEM_NOW_HEADER:');
+    expect(result.agentRenderedAt).toBe(1_790_000_000_000);
+
+    // Byte-identical: cached body + fill == live render, agent and colors variants.
+    expect(result.filledAgent).toBe(result.liveAgent);
+    expect(result.filledColors).toBe(result.liveColors);
+
+    // The hook answered from the cache without any request to the worker.
+    expect(result.fetchCalls).toBe(0);
+    expect(result.hookContext).toBe(result.liveAgent.trim());
+    expect(result.hookContext).not.toContain(MEMORY_PLUGIN_INSTRUCTIONS);
+    expect(result.hookContext).not.toContain('# Work state: your to-do lists');
+    // The banner ends on the newest timeline row: no closing viewer line follows it.
+    expect(result.hookSystemMessage).toEndWith(result.liveColors.trim());
+    expect(result.hookSystemMessage.split('\n').at(-1)).toContain('FIRST_OBSERVATION');
+    expect(result.hookSystemMessage).not.toContain('View Observations Live');
+    expect(result.hookSystemMessage).not.toContain('tokens of past research');
+
+    // A store write re-rendered the cached block.
+    expect(result.agentAfterWrite).toContain('SECOND_OBSERVATION');
+  });
+});
+
+describe('stored SessionStart project catalog (#6403)', () => {
+  const catalogPath = () => join(contextCacheDir(), 'project-catalog.json');
+  afterEach(() => rmSync(catalogPath(), { force: true }));
+
+  it('is refreshed only once stored, and only for a write naming a project it lacks', () => {
+    let listed = 0;
+    const listProjects = () => { listed++; return ['zeta', 'alpha', 'new-project']; };
+
+    refreshContextProjectCatalog(['new-project'], listProjects);
+    expect(listed).toBe(0);
+    expect(readContextProjectCatalog()).toBeNull();
+
+    saveContextProjectCatalog(['zeta', 'alpha']);
+    expect(readContextProjectCatalog()).toEqual(['alpha', 'zeta']);
+    refreshContextProjectCatalog(['alpha'], listProjects);
+    expect(listed).toBe(0);
+
+    refreshContextProjectCatalog(['new-project'], listProjects);
+    expect(listed).toBe(1);
+    expect(readContextProjectCatalog()).toEqual(['alpha', 'new-project', 'zeta']);
+
+    refreshContextProjectCatalog('all', listProjects);
+    expect(listed).toBe(2);
+  });
+
+  it('treats a malformed stored list as none, so the hook asks the worker', () => {
+    writeFileSync(catalogPath(), '{"projects":"not a list"}');
+    expect(readContextProjectCatalog()).toBeNull();
+  });
+
+  it('reaches the stored list on the worker write that adds a new project, and never breaks that write', async () => {
+    const store = new SessionStore(':memory:');
+    let listerThrows = false;
+    const service = new ContextCacheService({
+      debounceMs: 20,
+      renderVariant: async () => ({ body: 'render', cacheable: true }),
+      expandProjectReadKeys: projects => projects,
+      listCatalogProjects: () => {
+        if (listerThrows) throw new Error('catalog query failed');
+        return store.getProjectCatalog().projects;
+      },
+    });
+    service.start();
+    try {
+      saveContextProjectCatalog(['known-project']);
+      const sessionDbId = store.createSDKSession('content-new', 'brand-new-project', 'prompt');
+      store.ensureMemorySessionIdRegistered(sessionDbId, 'memory-new');
+      store.storeObservations('memory-new', 'brand-new-project', [{
+        type: 'discovery', title: 'A title', subtitle: null, facts: [], narrative: 'n',
+        concepts: [], files_read: [], files_modified: [],
+      }], null);
+      expect(readContextProjectCatalog()).toContain('brand-new-project');
+
+      listerThrows = true;
+      expect(() => emitContextInvalidation({ projects: ['another-new-project'] }, 'test')).not.toThrow();
+    } finally {
+      await service.flushPendingRenders();
+      service.stop();
+      store.close();
+    }
+  });
 });

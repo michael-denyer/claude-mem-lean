@@ -1,17 +1,19 @@
 import { createHash, randomBytes } from 'crypto';
-import { existsSync, linkSync, mkdirSync, opendirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'fs';
-import { join } from 'path';
-import { writeJsonFileAtomic } from './atomic-json.js';
-import { resolveDataDir } from './paths.js';
+import { link, mkdir, readdir, readFile, rename, unlink } from 'fs/promises';
+import { existsSync, mkdirSync, opendirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'fs';
+import { dirname, join, resolve } from 'path';
+import { WINDOWS_RENAME_RETRY_CODES, writeJsonFileAtomic } from './atomic-json.js';
+import { ensurePrivateDir, resolveDataDir } from './paths.js';
 import { normalizePlatformSource } from './platform-source.js';
 import { logger } from '../utils/logger.js';
 import type { AgentRole, InstructionState, WorkStateOutcome } from './work-state-telemetry.js';
 
 /**
- * Durable hand-off from short-lived write hooks to the worker.
+ * Durable metadata hand-off from short-lived hooks to the worker.
  *
- * A write hook (PostToolUse observation, file edit, Stop summarize + advisor
- * calls, SessionEnd) writes ONE file per event here and exits; it never waits
+ * Only metadata (advisor records, SessionEnd, deliverables, usage) is written
+ * here. Observation/edit/summary shapes remain readable for upgrade cleanup.
+ * Live observer inputs use the non-durable handoff instead. Metadata never waits
  * for the worker. The worker drains the directory in order (boot, a nudge from
  * the hook, an fs.watch of the directory, and a slow safety sweep).
  *
@@ -30,8 +32,10 @@ import type { AgentRole, InstructionState, WorkStateOutcome } from './work-state
  * each file all-or-nothing.
  */
 
-export const HOOK_SPOOL_KINDS = ['observation', 'file_edit', 'summarize', 'session_end', 'advisor_calls', 'work_state_telemetry'] as const;
+export const HOOK_SPOOL_KINDS = ['observation', 'file_edit', 'summarize', 'session_end', 'advisor_calls', 'deliverables', 'remote_deliverables', 'work_state_telemetry'] as const;
 export type HookSpoolKind = typeof HOOK_SPOOL_KINDS[number];
+/** Inference kinds are legacy read/wire shapes, not writable spool kinds. */
+export type DurableHookSpoolKind = Exclude<HookSpoolKind, 'observation' | 'file_edit' | 'summarize'>;
 
 export interface SpooledObservationPayload {
   contentSessionId: string;
@@ -39,12 +43,16 @@ export interface SpooledObservationPayload {
   /** Preserve missing host attribution separately from the legacy DB default. */
   telemetryPlatformSource?: string;
   toolName: string;
+  /** Exact host tool name before normalization, retained for configured exclusions. */
+  nativeToolName?: string;
   toolInput?: unknown;
   toolResponse?: unknown;
   cwd?: string;
   agentId?: string;
   agentType?: string;
   toolUseId?: string;
+  /** When the tool use happened at its source; see ObservationPayload.eventOccurredAtEpochMs. */
+  eventOccurredAtEpochMs?: number | null;
 }
 
 export interface SpooledSummarizePayload {
@@ -78,12 +86,60 @@ export interface SpooledAdvisorCallsPayload {
   calls: SpooledAdvisorCall[];
 }
 
+/** One file the Stop hook copied into the project's deliverables bucket (src/shared/deliverables.ts). */
+export interface SpooledDeliverable {
+  /** Where the agent made it; may be gone by the time anyone looks. */
+  sourcePath: string;
+  /** The bucket copy: ~/.claude-mem/deliverables/<project>/<stem>-<hash><ext>. */
+  bucketPath: string;
+  title: string;
+  /** work-product.mjs kind: deck, document, page, image, video, spreadsheet, or file. */
+  kind: string;
+  bytes: number;
+  sha256: string;
+  /** True when an agent attached it through a work-state field; false when the hook inferred it from a write. */
+  declared: boolean;
+  list?: string | null;
+  field?: string | null;
+  toolUseId?: string | null;
+  occurredAtEpoch: number;
+}
+
+/**
+ * Bound on `errors` in one deliverables event: the remote spool schema
+ * (hook-spool-remote.ts) admits this many, and the hook keeps to it
+ * (deliverables-capture.ts boundedErrors) so a turn with more failures than
+ * this never costs the records of the files that did copy.
+ */
+export const DELIVERABLE_ERRORS_PER_EVENT = 128;
+
+/** The Stop (or SubagentStop) hook's deliverables for one turn, already copied into the bucket. */
+export interface SpooledDeliverablesPayload {
+  contentSessionId: string;
+  platformSource: string;
+  cwd: string;
+  /** The checkout's primary project key, which names the bucket folder. */
+  project: string;
+  agentId?: string;
+  files: SpooledDeliverable[];
+  /** Files that could not be copied (missing, unreadable, over the limit): recorded in the worker log, never dropped silently. */
+  errors?: Array<{ sourcePath: string; error: string }>;
+}
+
+/** Name and opaque revision of an output on a direct remote worker client's disk. */
+export interface RemoteDeliverablesPayload {
+  contentSessionId: string;
+  platformSource: string;
+  files: { name: string; version: string; occurredAtEpoch: number }[];
+}
 export interface HookSpoolPayloadByKind {
   observation: SpooledObservationPayload;
   file_edit: SpooledObservationPayload;
   summarize: SpooledSummarizePayload;
   session_end: SpooledSessionEndPayload;
   advisor_calls: SpooledAdvisorCallsPayload;
+  deliverables: SpooledDeliverablesPayload;
+  remote_deliverables: RemoteDeliverablesPayload;
   work_state_telemetry: {
     contentSessionId: string;
     platformSource: string;
@@ -139,7 +195,22 @@ export function remoteHookSpoolReceivedKey(receipt: string): string {
 const ENTRY_FILENAME = /^[a-z_]+-[A-Za-z0-9_-]+\.json$/;
 const FILENAME_SAFE_TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CORRUPT_DIRNAME = 'corrupt';
+/**
+ * Spool entries carry captured prompts, tool inputs and file paths, so a new entry is written
+ * readable by its owner only; the directory that holds them gets the same treatment.
+ */
+const SPOOL_ENTRY_MODE = 0o600;
+
 const EXPIRED_DIRNAME = 'expired';
+/**
+ * Files read per parallel batch while draining. Bounded well under common file
+ * descriptor limits so a large backlog cannot exhaust them; the batch also caps
+ * how many raw payloads are held in memory at once.
+ */
+const DRAIN_READ_BATCH_SIZE = 64;
+
+/** Corrupt entries whose transient quarantine failure was already logged by this process. */
+const reportedTransientQuarantineFailures = new Set<string>();
 
 /**
  * A retained entry (session never became known, ingest keeps failing) older
@@ -241,6 +312,12 @@ function parseHookSpoolEntry(raw: string): HookSpoolEntry | { corruptReason: str
   if (kind === 'advisor_calls' && (!Array.isArray(payload.calls) || payload.calls.length === 0)) {
     return { corruptReason: 'advisor_calls payload has no calls' };
   }
+  if (kind === 'remote_deliverables' && (!Array.isArray(payload.files) || !payload.files.length || payload.files.length > 50)) {
+    return { corruptReason: 'remote deliverable metadata has no valid file list' };
+  }
+  if (kind === 'deliverables' && (!Array.isArray(payload.files) || payload.files.length === 0 || !isNonEmptyString(payload.project))) {
+    return { corruptReason: 'deliverables payload has no files or no project' };
+  }
   if (kind === 'work_state_telemetry' && (
     !isNonEmptyString(payload.eventId)
     || !['main', 'subagent', 'unknown', undefined].includes(payload.agentRole as any)
@@ -260,6 +337,25 @@ interface HookSpoolFile {
   entry: HookSpoolEntry;
   path: string;
   filename: string;
+}
+
+/** Oldest first; the filename breaks ties between same-millisecond enqueues. */
+function compareSpoolFiles(a: HookSpoolFile, b: HookSpoolFile): number {
+  return a.entry.enqueuedAtEpochMs - b.entry.enqueuedAtEpochMs || a.filename.localeCompare(b.filename);
+}
+
+/**
+ * Sort the collected entries and keep only the oldest `maxEntries`, returning
+ * how many were dropped. The reader calls it as each entry is collected, so a
+ * bounded drain never holds more than `maxEntries` parsed payloads even when the
+ * spool holds thousands of files.
+ */
+export function retainOldestEntries(files: HookSpoolFile[], maxEntries: number): number {
+  files.sort(compareSpoolFiles);
+  if (files.length <= maxEntries) return 0;
+  const omitted = files.length - maxEntries;
+  files.length = maxEntries;
+  return omitted;
 }
 
 // Monotonic per process: two enqueues in the same millisecond (advisor-call
@@ -287,7 +383,7 @@ export class HookSpool {
    * `requestedAtEpochMs` is for carrying an existing timestamp over (legacy
    * migration, tests); hooks omit it and get a per-process monotonic now.
    */
-  enqueue<K extends HookSpoolKind>(
+  enqueue<K extends DurableHookSpoolKind>(
     kind: K,
     payload: HookSpoolPayloadByKind[K],
     requestedAtEpochMs?: number,
@@ -312,13 +408,14 @@ export class HookSpool {
       }
     }
     const enqueuedAtEpochMs = this.existingEnqueuedAt(entryPath) ?? requestedAtEpochMs ?? monotonicNowEpochMs();
-    writeJsonFileAtomic(entryPath, { kind, payload: normalizedPayload, enqueuedAtEpochMs });
+    ensurePrivateDir(this.directory);
+    writeJsonFileAtomic(entryPath, { kind, payload: normalizedPayload, enqueuedAtEpochMs }, { mode: SPOOL_ENTRY_MODE });
     return entryPath;
   }
 
   /** Readable entries in drain order. Corrupt files are quarantined as a side effect. */
-  entries(): HookSpoolEntry[] {
-    return this.readEntries().files.map(file => file.entry);
+  async entries(): Promise<HookSpoolEntry[]> {
+    return (await this.readEntries()).files.map(file => file.entry);
   }
 
   hasEntries(): boolean {
@@ -342,7 +439,8 @@ export class HookSpool {
     const receipt = remoteHookSpoolReceipt(entry);
     const receivedKey = remoteHookSpoolReceivedKey(receipt);
     if (!consumedMarkers.isConsumed(receipt) && !consumedMarkers.isConsumed(receivedKey)) {
-      writeJsonFileAtomic(join(this.directory, `${receipt}.json`), entry);
+      ensurePrivateDir(this.directory);
+      writeJsonFileAtomic(join(this.directory, `${receipt}.json`), entry, { mode: SPOOL_ENTRY_MODE });
       consumedMarkers.markConsumed(receivedKey, Date.now());
     }
     return receipt;
@@ -372,7 +470,7 @@ export class HookSpool {
     consumedMarkers?: HookSpoolConsumedMarkers,
     options: HookSpoolDrainOptions = {},
   ): Promise<HookSpoolDrainResult> {
-    const { files, quarantined: initiallyQuarantined, omitted } = this.readEntries(options.maxEntries);
+    const { files, quarantined: initiallyQuarantined, omitted } = await this.readEntries(options.maxEntries);
     let quarantined = initiallyQuarantined;
     let drained = 0;
     let retained = omitted;
@@ -399,7 +497,7 @@ export class HookSpool {
           contentSessionId: file.entry.payload.contentSessionId,
           file: file.filename,
         });
-        if (this.unlinkEntry(file)) {
+        if (await this.unlinkEntry(file)) {
           if (!isRemoteReceipt(entryKey)) consumedMarkers.clearConsumed(entryKey);
           drained++;
         } else {
@@ -447,7 +545,7 @@ export class HookSpool {
       if (handedOff) accepted = true;
 
       if (accepted === 'rejected') {
-        if (this.unlinkTransferredEntry(file, 'Remote worker permanently rejected this capture event')) quarantined++;
+        if (await this.unlinkTransferredEntry(file, 'Remote worker permanently rejected this capture event')) quarantined++;
         else retained++;
         continue;
       }
@@ -456,7 +554,7 @@ export class HookSpool {
         // Ingest's verdict: this entry can never succeed (it was not handed
         // off — no marker was written). Retire it the way the retry window
         // does, to expired/, never silently deleted.
-        if (this.expireIfPastWindow(file, HOOK_SPOOL_SESSION_END_UNKNOWN_GRACE_MS, 'unknown-session grace window')) {
+        if (await this.expireIfPastWindow(file, HOOK_SPOOL_SESSION_END_UNKNOWN_GRACE_MS, 'unknown-session grace window')) {
           expired++;
         } else {
           retained++;
@@ -466,7 +564,7 @@ export class HookSpool {
 
       if (!accepted) {
         // Never handed off (no marker was written): the next drain retries it.
-        if (this.expireIfPastWindow(file, HOOK_SPOOL_RETRY_WINDOW_MS, 'retry window')) {
+        if (await this.expireIfPastWindow(file, HOOK_SPOOL_RETRY_WINDOW_MS, 'retry window')) {
           expired++;
         } else {
           if (file.entry.kind === 'observation' || file.entry.kind === 'file_edit') sessionsWithRetainedObservations.add(sessionKey);
@@ -475,7 +573,7 @@ export class HookSpool {
         continue;
       }
 
-      if (this.unlinkEntry(file, options.verifyUnchanged)) {
+      if (await this.unlinkEntry(file, options.verifyUnchanged)) {
         // A remote sender can retry after its acknowledgement was lost.
         if (!isRemoteReceipt(entryKey)) consumedMarkers?.clearConsumed(entryKey);
         drained++;
@@ -489,10 +587,10 @@ export class HookSpool {
   }
 
   /** True when the file is gone (removed here, or by a concurrent drain). */
-  private unlinkEntry(file: HookSpoolFile, verifyUnchanged: boolean = false): boolean {
+  private async unlinkEntry(file: HookSpoolFile, verifyUnchanged: boolean = false): Promise<boolean> {
     if (verifyUnchanged) return this.unlinkTransferredEntry(file);
     try {
-      unlinkSync(file.path);
+      await unlink(file.path);
       return true;
     } catch (error) {
       // ENOENT: a concurrent drain (another worker process) already removed it.
@@ -505,11 +603,11 @@ export class HookSpool {
     }
   }
 
-  private unlinkTransferredEntry(file: HookSpoolFile, rejectionReason?: string): boolean {
+  private async unlinkTransferredEntry(file: HookSpoolFile, rejectionReason?: string): Promise<boolean> {
     const claimedPath = join(this.directory, `${file.entry.kind}-ack-${randomBytes(16).toString('hex')}.json`);
     try {
       // Claim atomically so a concurrent hook's replacement is never unlinked.
-      renameSync(file.path, claimedPath);
+      await rename(file.path, claimedPath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
       logger.warn('HOOK', 'Could not claim an acknowledged spool file; retaining it', {},
@@ -517,18 +615,18 @@ export class HookSpool {
       return false;
     }
     try {
-      const current = parseHookSpoolEntry(readFileSync(claimedPath, 'utf8'));
+      const current = parseHookSpoolEntry(await readFile(claimedPath, 'utf8'));
       if (!('corruptReason' in current) && canonicalJson(current) === canonicalJson(file.entry)) {
         if (rejectionReason) {
-          mkdirSync(this.corruptDirectory, { recursive: true });
-          renameSync(claimedPath, join(this.corruptDirectory, file.filename));
+          await mkdir(this.corruptDirectory, { recursive: true });
+          await rename(claimedPath, join(this.corruptDirectory, file.filename));
           logger.error('HOOK', rejectionReason, { file: file.filename, corruptDirectory: this.corruptDirectory });
-        } else unlinkSync(claimedPath);
+        } else await unlink(claimedPath);
         return true;
       }
       try {
-        linkSync(claimedPath, file.path);
-        unlinkSync(claimedPath);
+        await link(claimedPath, file.path);
+        await unlink(claimedPath);
       } catch (error) {
         // A newer writer may own the original path; keep this unacknowledged version too.
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
@@ -547,7 +645,7 @@ export class HookSpool {
    * Moves an entry older than `windowMs` to `expired/`, with an error log.
    * True when the file is gone (moved here, or by a concurrent drain).
    */
-  private expireIfPastWindow(file: HookSpoolFile, windowMs: number, windowDescription: string): boolean {
+  private async expireIfPastWindow(file: HookSpoolFile, windowMs: number, windowDescription: string): Promise<boolean> {
     const ageMs = Date.now() - file.entry.enqueuedAtEpochMs;
     if (ageMs <= windowMs) return false;
 
@@ -560,8 +658,8 @@ export class HookSpool {
       expiredDirectory: this.expiredDirectory,
     };
     try {
-      mkdirSync(this.expiredDirectory, { recursive: true });
-      renameSync(file.path, join(this.expiredDirectory, file.filename));
+      await mkdir(this.expiredDirectory, { recursive: true });
+      await rename(file.path, join(this.expiredDirectory, file.filename));
     } catch (error) {
       // ENOENT: a concurrent drain (another worker process) already moved it.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
@@ -587,11 +685,12 @@ export class HookSpool {
     }
   }
 
-  private quarantine(filename: string, reason: string): boolean {
+  private async quarantine(filename: string, reason: string): Promise<boolean> {
     const source = join(this.directory, filename);
     try {
-      mkdirSync(this.corruptDirectory, { recursive: true });
-      renameSync(source, join(this.corruptDirectory, filename));
+      await mkdir(this.corruptDirectory, { recursive: true });
+      await rename(source, join(this.corruptDirectory, filename));
+      reportedTransientQuarantineFailures.delete(source);
       logger.error('HOOK', 'Quarantined corrupt hook spool entry', {
         file: filename,
         reason,
@@ -600,7 +699,22 @@ export class HookSpool {
       return true;
     } catch (error) {
       // ENOENT: a concurrent drain (another worker process) already moved it.
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (code === 'ENOENT') {
+        reportedTransientQuarantineFailures.delete(source);
+        return false;
+      }
+      // Another process (antivirus, an indexer) holds the file open; a later drain retries it.
+      if (WINDOWS_RENAME_RETRY_CODES.has(code)) {
+        if (!reportedTransientQuarantineFailures.has(source)) {
+          reportedTransientQuarantineFailures.add(source);
+          logger.warn('HOOK', 'Corrupt hook spool entry is locked; leaving it in place and retrying on a later drain', {
+            file: filename,
+            reason,
+          }, error instanceof Error ? error : new Error(String(error)));
+        }
+        return false;
+      }
       logger.error('HOOK', 'Corrupt hook spool entry could not be quarantined; leaving it in place', {
         file: filename,
         reason,
@@ -609,49 +723,79 @@ export class HookSpool {
     }
   }
 
-  private readEntries(maxEntries: number = Number.POSITIVE_INFINITY): { files: HookSpoolFile[]; quarantined: number; omitted: number } {
+  /** A reported locked file that has left the spool no longer needs suppressing. */
+  private forgetReportedQuarantineFailuresNotIn(filenames: readonly string[]): void {
+    if (reportedTransientQuarantineFailures.size === 0) return;
+    const spoolDirectory = resolve(this.directory);
+    const listedPaths = new Set(filenames.map(filename => join(this.directory, filename)));
+    for (const reportedPath of reportedTransientQuarantineFailures) {
+      if (resolve(dirname(reportedPath)) === spoolDirectory && !listedPaths.has(reportedPath)) {
+        reportedTransientQuarantineFailures.delete(reportedPath);
+      }
+    }
+  }
+
+  /**
+   * Reads the spool without holding the event loop. Files are read in bounded
+   * parallel batches, so a backlog left by a worker outage is read quickly
+   * without opening more than `DRAIN_READ_BATCH_SIZE` files at once.
+   */
+  private async readEntries(maxEntries: number = Number.POSITIVE_INFINITY): Promise<{ files: HookSpoolFile[]; quarantined: number; omitted: number }> {
     if (!existsSync(this.directory)) return { files: [], quarantined: 0, omitted: 0 };
 
     let filenames: string[];
     try {
-      filenames = readdirSync(this.directory).filter(filename => ENTRY_FILENAME.test(filename));
+      filenames = (await readdir(this.directory)).filter(filename => ENTRY_FILENAME.test(filename));
     } catch (error) {
       logger.warn('HOOK', 'Could not list hook spool entries', { directory: this.directory },
         error instanceof Error ? error : new Error(String(error)));
       return { files: [], quarantined: 0, omitted: 0 };
     }
+    this.forgetReportedQuarantineFailuresNotIn(filenames);
 
     const files: HookSpoolFile[] = [];
     let quarantined = 0;
     let omitted = 0;
-    for (const filename of filenames) {
-      const entryPath = join(this.directory, filename);
-      let raw: string;
-      try {
-        raw = readFileSync(entryPath, 'utf-8');
-      } catch (error) {
-        // ENOENT: drained by a concurrent pass after the listing. Anything
-        // else is retried on the next pass.
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          logger.warn('HOOK', 'Could not read hook spool entry; will retry', { file: filename },
-            error instanceof Error ? error : new Error(String(error)));
+    // Parse inside each read so a batch never holds more than one batch of raw
+    // payloads at once; a bounded drain keeps at most `maxEntries` parsed
+    // entries, so the batch shrinks with the caller's limit instead of
+    // dominating it.
+    const batchSize = Math.max(1, Math.min(DRAIN_READ_BATCH_SIZE, maxEntries));
+    for (let start = 0; start < filenames.length; start += batchSize) {
+      const batch = filenames.slice(start, start + batchSize);
+      const reads = await Promise.all(batch.map(async (filename): Promise<{ file: HookSpoolFile } | { corrupt: string; filename: string } | null> => {
+        const entryPath = join(this.directory, filename);
+        let raw: string;
+        try {
+          raw = await readFile(entryPath, 'utf-8');
+        } catch (error) {
+          // ENOENT: drained by a concurrent pass after the listing. Anything
+          // else is retried on the next pass.
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn('HOOK', 'Could not read hook spool entry; will retry', { file: filename },
+              error instanceof Error ? error : new Error(String(error)));
+          }
+          return null;
         }
-        continue;
-      }
-      const parsed = parseHookSpoolEntry(raw);
-      if ('corruptReason' in parsed) {
-        if (this.quarantine(filename, parsed.corruptReason)) quarantined++;
-        continue;
-      }
-      files.push({ entry: parsed, path: entryPath, filename });
-      if (files.length > maxEntries) {
-        files.sort((a, b) => a.entry.enqueuedAtEpochMs - b.entry.enqueuedAtEpochMs || a.filename.localeCompare(b.filename));
-        files.pop();
-        omitted++;
+        const parsed = parseHookSpoolEntry(raw);
+        if ('corruptReason' in parsed) return { corrupt: parsed.corruptReason, filename };
+        return { file: { entry: parsed, path: entryPath, filename } };
+      }));
+
+      for (const read of reads) {
+        if (read === null) continue;
+        if ('corrupt' in read) {
+          if (await this.quarantine(read.filename, read.corrupt)) quarantined++;
+          continue;
+        }
+        // Rewritten with a valid entry: a later corrupt write here is a new failure to report.
+        reportedTransientQuarantineFailures.delete(read.file.path);
+        files.push(read.file);
+        if (files.length > maxEntries) omitted += retainOldestEntries(files, maxEntries);
       }
     }
 
-    files.sort((a, b) => a.entry.enqueuedAtEpochMs - b.entry.enqueuedAtEpochMs || a.filename.localeCompare(b.filename));
+    files.sort(compareSpoolFiles);
     return { files, quarantined, omitted };
   }
 }

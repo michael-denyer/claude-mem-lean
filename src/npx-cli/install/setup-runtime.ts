@@ -10,12 +10,23 @@ import { IS_WINDOWS } from '../utils/paths.js';
 import { readJsonFileWithBom } from '../../shared/atomic-json.js';
 import { settingsTarget } from '../../shared/settings-document.js';
 import { getUvxBinDirs } from '../../shared/uvx-bin-dirs.js';
-import { ensureTreeSitterCliBinary } from '../../services/smart-file-read/tree-sitter-cli-provision.js';
+import { MINIMUM_BUN_VERSION_FOR_BUN_BE_BUN, bunVersionHonoursBunBeBun } from '../../launcher/bun-be-bun-support.js';
+import {
+  ensureTreeSitterCliBinary,
+  type TreeSitterReleaseAssetDownload,
+} from '../../services/smart-file-read/tree-sitter-cli-provision.js';
 
-const INSTALL_TIMEOUT_MS = (() => {
+/** Each slow install step's budget when CLAUDE_MEM_INSTALL_TIMEOUT_MS is not set. */
+export const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
+ * Each slow install step's budget. Exported for the auto-updater, whose
+ * deadlines are built from it (src/services/auto-update/auto-update-deadlines.ts).
+ */
+export const INSTALL_TIMEOUT_MS = (() => {
   const override = process.env.CLAUDE_MEM_INSTALL_TIMEOUT_MS;
   if (override && Number.isFinite(Number(override))) return Number(override);
-  return 5 * 60 * 1000;
+  return DEFAULT_INSTALL_TIMEOUT_MS;
 })();
 
 /**
@@ -24,7 +35,7 @@ const INSTALL_TIMEOUT_MS = (() => {
  */
 export function platformBunRemediation(): string {
   return IS_WINDOWS
-    ? 'Install Bun manually: `winget install Oven-sh.Bun` (or `powershell -c "irm bun.sh/install.ps1 | iex"`), then re-run `npx claude-mem install`.'
+    ? 'Install Bun manually: `winget install Oven-sh.Bun` (or `powershell -c "irm https://bun.sh/install.ps1 | iex"`), then re-run `npx claude-mem install`.'
     : 'Install Bun manually: `curl -fsSL https://bun.sh/install | bash` (or `brew install oven-sh/bun/bun`), then re-run `npx claude-mem install`.';
 }
 
@@ -135,7 +146,7 @@ function describeExecError(error: unknown, includeStdoutWithStderr = false): str
 /** Run the platform-specific Bun installer, then confirm the binary is resolvable. */
 function runBunInstaller(): void {
   if (IS_WINDOWS) {
-    execSync('powershell -c "irm bun.sh/install.ps1 | iex"', {
+    execSync('powershell -c "irm https://bun.sh/install.ps1 | iex"', {
       stdio: 'pipe',
       timeout: INSTALL_TIMEOUT_MS,
       shell: process.env.ComSpec ?? 'cmd.exe',
@@ -161,7 +172,7 @@ function installBun(): void {
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     const manualInstructions = IS_WINDOWS
-      ? '  - winget install Oven-sh.Bun\n  - Or: powershell -c "irm bun.sh/install.ps1 | iex"'
+      ? '  - winget install Oven-sh.Bun\n  - Or: powershell -c "irm https://bun.sh/install.ps1 | iex"'
       : '  - curl -fsSL https://bun.sh/install | bash\n  - Or: brew install oven-sh/bun/bun';
     throw new Error(
       `Failed to install Bun. Please install manually:\n${manualInstructions}\nThen restart your terminal and try again.\n` +
@@ -268,6 +279,17 @@ export function verifyCriticalModules(targetDir: string): void {
     }
   }
 
+  // Resolving sharp's JavaScript entry does not load its platform-specific
+  // optional package. A missing native decoder must fail install/repair here,
+  // rather than silently disabling image capture in an otherwise healthy worker.
+  if (dependencies.includes('sharp')) {
+    try {
+      requireFromTarget('sharp');
+    } catch {
+      unresolvable.push('sharp (native decoder)');
+    }
+  }
+
   if (unresolvable.length > 0) {
     throw new Error(
       `Post-install check failed: unresolvable modules: ${unresolvable.join(', ')}`,
@@ -327,6 +349,16 @@ export async function ensureBun(summary?: InstallSummary): Promise<{ bunPath: st
       cause: new Error(`Bun at ${bunPath} did not respond to --version after retry`),
     }, sum);
     return { bunPath, version: 'unknown' };
+  }
+  // The launcher's existing minimum also supports filtered workspace installs
+  // and the shipped text lockfile. Reject older runtimes before installing.
+  if (!bunVersionHonoursBunBeBun(version)) {
+    installerError(ErrorSeverity.ABORT, {
+      component: 'bun-version-probe',
+      phase: 'setup-runtime',
+      cause: new Error(`Bun ${version} at ${bunPath} is older than ${MINIMUM_BUN_VERSION_FOR_BUN_BE_BUN}, which the claude-mem installer and launcher need`),
+      remediation: 'Run `bun upgrade` (or update Bun with your version manager), then re-run `npx claude-mem install`.',
+    }, sum);
   }
   return { bunPath, version };
 }
@@ -401,9 +433,9 @@ export async function ensureUv(
 }
 
 /**
- * `optional` also installs plugin/package.json's optional dependencies: the
- * server's embedder, about 300 MB, which only a server runs
- * (scripts/build-hooks.js), so a plugin install leaves it out.
+ * `optional` also installs the server-runtime workspace's embedder, about
+ * 300 MB. Plugin installs select only the root workspace, preserving native
+ * optional dependencies such as sharp's platform packages.
  */
 export async function installPluginDependencies(
   targetDir: string,
@@ -424,7 +456,7 @@ export async function installPluginDependencies(
   // resolved path with spaces or shell metacharacters is never parsed.
   const runBunInstall = (): Promise<void> =>
     new Promise<void>((resolve, reject) => {
-      execFile(bunPath, ['install', '--frozen-lockfile', '--ignore-scripts', ...(options.optional ? [] : ['--omit=optional'])], {
+      execFile(bunPath, ['install', '--frozen-lockfile', '--ignore-scripts', ...(options.optional ? [] : ['--filter', 'claude-mem-plugin'])], {
         cwd: targetDir,
         timeout: INSTALL_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
@@ -458,16 +490,18 @@ export async function ensureServerEmbedder(pluginRoot: string, bunPath: string):
  * Provision the tree-sitter CLI in `targetDir` and report a failure at
  * `severity`. `install` passes WARN_CONTINUE: it runs before the sign-in/trial
  * step, and smart_search is not worth an aborted install. `repair` passes
- * ABORT. Returns whether the CLI is usable.
+ * ABORT. Returns whether the CLI is usable. `downloadReleaseAsset` exists for
+ * tests; callers pass none.
  */
 export async function provisionTreeSitterCli(
   targetDir: string,
   severity: ErrorSeverity.ABORT | ErrorSeverity.WARN_CONTINUE,
   summary: InstallSummary,
   installTimeoutMs: number = INSTALL_TIMEOUT_MS,
+  downloadReleaseAsset?: TreeSitterReleaseAssetDownload,
 ): Promise<boolean> {
   try {
-    await ensureTreeSitterCliBinary(targetDir, installTimeoutMs);
+    await ensureTreeSitterCliBinary(targetDir, installTimeoutMs, undefined, undefined, downloadReleaseAsset, true);
     return true;
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));

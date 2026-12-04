@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { resolvePluginRoot, type WorkerScriptSearchRoots } from '../../src/shared/worker-utils.js';
+import { isWorkerScriptOutsideRoot, resolvePluginRoot, type WorkerScriptSearchRoots } from '../../src/shared/worker-utils.js';
 import { findMissingPluginDependencies } from '../../src/shared/plugin-dependency-closure.js';
 import { marketplaceManifestCheck, pluginRootCheck } from '../../src/npx-cli/commands/doctor.js';
 
@@ -110,6 +110,98 @@ describe('resolvePluginRoot (shared worker-script oracle)', () => {
     const devRoot = writePluginRoot(join(base, 'dev', 'plugin'));
     process.env.CLAUDE_MEM_WORKER_SCRIPT_PATH = join(devRoot, 'scripts', 'worker-service.cjs');
     expect(resolvePluginRoot(roots)).toEqual({ root: devRoot, version: null, missingDependencies: [] });
+  });
+
+  it('ignores a worker script under an untrusted cwd even at the highest version', () => {
+    // A cloned repo that ships plugin/scripts/worker-service.cjs and a
+    // version like 99.0.0 must never outrank the installed worker: hooks run
+    // inside that checkout and would otherwise execute attacker code.
+    const installed = writePluginRoot(cacheVersionDir('13.14.0'));
+    writePluginRoot(join(roots.cwd, 'plugin'));
+    writeFileSync(join(roots.cwd, 'package.json'), JSON.stringify({ version: '99.0.0' }));
+    expect(resolvePluginRoot(roots)?.root).toBe(installed);
+  });
+
+  it('still honors the cwd candidate when this module lives under it', () => {
+    // The one legitimate cwd root: the claude-mem repo itself, where
+    // src/shared/worker-utils.ts is inside the checkout. With no installed
+    // copy to compete against, its script is selected like before.
+    const repoRoot = join(import.meta.dir, '..', '..');
+    const repoVersion = (JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf-8')) as { version: string }).version;
+    const result = resolvePluginRoot({ ...roots, cwd: repoRoot });
+    expect(result).toMatchObject({ root: join(repoRoot, 'plugin'), version: repoVersion });
+  });
+
+  it('does not trust a project that merely contains claude-mem in node_modules', () => {
+    // claude-mem running from <project>/node_modules/claude-mem sits "under"
+    // the project, but the project is not its checkout: the project's own
+    // higher-version plugin/scripts/worker-service.cjs must not win.
+    const installed = writePluginRoot(cacheVersionDir('13.14.0'));
+    writePluginRoot(join(roots.cwd, 'plugin'));
+    writeFileSync(join(roots.cwd, 'package.json'), JSON.stringify({ version: '99.0.0' }));
+    const vendoredScripts = join(roots.cwd, 'node_modules', 'claude-mem', 'plugin', 'scripts');
+    mkdirSync(vendoredScripts, { recursive: true });
+    writeFileSync(join(vendoredScripts, 'mcp-server.cjs'), '// vendored claude-mem\n');
+    expect(resolvePluginRoot({ ...roots, runningModuleFile: join(vendoredScripts, 'mcp-server.cjs') })?.root).toBe(installed);
+  });
+
+  it('trusts the cwd when the running module is that checkout\'s own built plugin', () => {
+    // A dev checkout runs its own plugin/scripts bundles from the repo root.
+    writePluginRoot(join(roots.cwd, 'plugin'));
+    writeFileSync(join(roots.cwd, 'package.json'), JSON.stringify({ version: '99.0.0' }));
+    const ownBundle = join(roots.cwd, 'plugin', 'scripts', 'worker-service.cjs');
+    expect(resolvePluginRoot({ ...roots, runningModuleFile: ownBundle })).toMatchObject({
+      root: join(roots.cwd, 'plugin'),
+      version: '99.0.0',
+    });
+  });
+});
+
+// `status` warns when the live worker's path belongs to a different root
+// than the resolved one (#6228): the marketplace-clone worker the leftover
+// alias produces, while installs resolve to the cache.
+describe('isWorkerScriptOutsideRoot', () => {
+  let base: string;
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'worker-outside-root-'));
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  function scriptAt(root: string): string {
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    const script = join(root, 'scripts', 'worker-service.cjs');
+    writeFileSync(script, '// fake worker\n');
+    return script;
+  }
+
+  it('is false when the worker runs from the resolved root', () => {
+    const root = join(base, 'cache', 'plugin');
+    expect(isWorkerScriptOutsideRoot(scriptAt(root), root)).toBe(false);
+  });
+
+  it('is true when the worker runs from a different root', () => {
+    const cacheRoot = join(base, 'cache', 'plugin');
+    const marketplaceRoot = join(base, 'marketplaces', 'thedotmack', 'plugin');
+    scriptAt(cacheRoot);
+    expect(isWorkerScriptOutsideRoot(scriptAt(marketplaceRoot), cacheRoot)).toBe(true);
+  });
+
+  it('is false for an empty worker path (the server runtime reports one)', () => {
+    const root = join(base, 'cache', 'plugin');
+    scriptAt(root);
+    expect(isWorkerScriptOutsideRoot('', root)).toBe(false);
+  });
+
+  it('is false when the resolved root reaches the worker root through a symlink', () => {
+    const realRoot = join(base, 'real', 'plugin');
+    const script = scriptAt(realRoot);
+    const link = join(base, 'link');
+    symlinkSync(join(base, 'real'), link, 'dir');
+    expect(isWorkerScriptOutsideRoot(script, join(link, 'plugin'))).toBe(false);
   });
 });
 

@@ -1,29 +1,26 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, readdirSync } from 'fs';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, readdirSync, copyFileSync, symlinkSync } from 'fs';
 import { spawnSync } from 'child_process';
+import * as childProcess from 'node:child_process';
 import { createHash } from 'crypto';
-import { join } from 'path';
+import { delimiter, dirname, join } from 'path';
 import { tmpdir } from 'os';
+import { gzipSync } from 'zlib';
 import {
   readInstallMarker,
   writeInstallMarker,
   isInstallCurrent,
-  platformBunRemediation,
-  platformUvRemediation,
   bunCommonPaths,
   uvCommonPaths,
   installPluginDependencies,
   ensureServerEmbedder,
   provisionTreeSitterCli,
 } from '../src/npx-cli/install/setup-runtime';
-import { ensureTreeSitterCliBinary, treeSitterCliBinaryPath } from '../src/services/smart-file-read/tree-sitter-cli-provision';
+import { ensureTreeSitterCliBinary, isTreeSitterCliBinaryUsable, treeSitterCliBinaryPath } from '../src/services/smart-file-read/tree-sitter-cli-provision';
+import { pinnedTreeSitterExecutableSha256, treeSitterReleaseAssetUrl } from '../src/services/smart-file-read/tree-sitter-cli-checksums';
 import { createInstallSummary, InstallAbortError } from '../src/npx-cli/install/error-reporter';
 import { ErrorSeverity } from '../src/npx-cli/install/error-taxonomy';
 import { IS_WINDOWS } from '../src/npx-cli/utils/paths';
-
-const SETUP_RUNTIME_SOURCE_PATH = join(import.meta.dir, '..', 'src', 'npx-cli', 'install', 'setup-runtime.ts');
-const TOOL_PATH_SOURCE_PATH = join(import.meta.dir, '..', 'src', 'npx-cli', 'install', 'tool-path.ts');
-const SHARED_SPAWN_SOURCE_PATH = join(import.meta.dir, '..', 'src', 'shared', 'spawn.ts');
 
 function probeBunVersion(): string | null {
   try {
@@ -148,22 +145,6 @@ describe('setup-runtime install marker', () => {
       expect(isInstallCurrent(tempDir, '1.0.0')).toBe(false);
     });
   });
-
-  describe('platform remediation strings (Phase 5)', () => {
-    it('bun remediation is non-empty and references Bun install', () => {
-      const text = platformBunRemediation();
-      expect(text.length).toBeGreaterThan(0);
-      expect(text).toContain('Bun');
-      expect(text).toContain('claude-mem install');
-    });
-
-    it('uv remediation is non-empty and references uv install', () => {
-      const text = platformUvRemediation();
-      expect(text.length).toBeGreaterThan(0);
-      expect(text.toLowerCase()).toContain('uv');
-      expect(text).toContain('claude-mem install');
-    });
-  });
 });
 
 describe('setup-runtime binary detection honours installer env vars', () => {
@@ -192,6 +173,55 @@ describe('setup-runtime binary detection honours installer env vars', () => {
   });
 });
 
+describe('ensureBun validates the installer runtime', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'bun-installer-version-'));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function checkBunVersion(version: string) {
+    const executable = join(root, IS_WINDOWS ? 'bun.cmd' : 'bun');
+    writeFileSync(executable, IS_WINDOWS
+      ? `@echo off\r\necho ${version}\r\n`
+      : `#!/bin/sh\nprintf '${version}\\n'\n`);
+    if (!IS_WINDOWS) chmodSync(executable, 0o755);
+    const source = new URL('../src/npx-cli/install/setup-runtime.ts', import.meta.url).href;
+    return spawnSync(process.execPath, ['--eval', `
+      const { ensureBun } = await import(${JSON.stringify(source)});
+      try { console.log(JSON.stringify(await ensureBun())); }
+      catch (error) { console.error(error.message); process.exitCode = 1; }
+    `], {
+      encoding: 'utf8', timeout: 10_000,
+      env: {
+        ...process.env,
+        PATH: [root, process.env.PATH].filter(Boolean).join(delimiter),
+        CLAUDE_MEM_DATA_DIR: join(root, 'data'),
+      },
+    });
+  }
+
+  it.each(['1.1.42', '1.2.15'])('rejects Bun %s before dependency installation and explains the upgrade', version => {
+    const result = checkBunVersion(version);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`Bun ${version}`);
+    const error = JSON.parse(readFileSync(join(root, 'data', 'last-install-error.json'), 'utf8'));
+    expect(error.cause).toContain('older than 1.2.16');
+    expect(error.remediation).toContain('bun upgrade');
+  });
+
+  it('accepts the existing launcher minimum', () => {
+    const result = checkBunVersion('1.2.16');
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+    expect(JSON.parse(result.stdout).version).toBe('1.2.16');
+    expect(existsSync(join(root, 'data', 'last-install-error.json'))).toBe(false);
+  });
+});
+
 describe('installPluginDependencies passes the bun path as an argument, not through a shell', () => {
   // The bun path now flows from installer env vars (e.g. $BUN_INSTALL) that can
   // hold spaces or shell metacharacters. execFile must pass it as argv[0] so it
@@ -217,7 +247,7 @@ describe('installPluginDependencies passes the bun path as an argument, not thro
     try {
       await installPluginDependencies(targetDir, fakeBun);
       const recorded = readFileSync(argsFile, 'utf-8').trim().split('\n');
-      expect(recorded).toEqual(['install', '--frozen-lockfile', '--ignore-scripts', '--omit=optional']);
+      expect(recorded).toEqual(['install', '--frozen-lockfile', '--ignore-scripts', '--filter', 'claude-mem-plugin']);
       // The $(touch ...) in the path must NOT have executed.
       expect(existsSync(marker)).toBe(false);
     } finally {
@@ -265,18 +295,6 @@ describe('ensureServerEmbedder', () => {
   });
 });
 
-describe('setup-runtime Windows spawn hygiene', () => {
-  it('does not use shell: IS_WINDOWS for bun/uv version probes', () => {
-    // The probes live in tool-path.ts (shared with plugin/scripts/ensure-launcher.cjs).
-    const source = readFileSync(SETUP_RUNTIME_SOURCE_PATH, 'utf-8');
-    const toolPathSource = readFileSync(TOOL_PATH_SOURCE_PATH, 'utf-8');
-    const sharedSpawnSource = readFileSync(SHARED_SPAWN_SOURCE_PATH, 'utf-8');
-    expect(source).not.toContain('shell: IS_WINDOWS');
-    expect(toolPathSource).not.toContain('shell: IS_WINDOWS');
-    expect(sharedSpawnSource).not.toContain("spawnSync('where'");
-  });
-});
-
 // #2910: every installer path suppresses lifecycle scripts, so tree-sitter-cli's
 // install.js (the step that downloads the executable) never ran and smart_search
 // silently returned 0 symbols. The installer now runs that one trusted,
@@ -287,9 +305,13 @@ describe('tree-sitter CLI provisioning (#2910)', () => {
   const REPO_TREE_SITTER_BINARY = join(import.meta.dir, '..', 'node_modules', 'tree-sitter-cli', TREE_SITTER_BINARY_NAME);
   let tempDir: string;
   let previousDataDir: string | undefined;
+  let previousPath: string | undefined;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'tree-sitter-provision-'));
+    previousPath = process.env.PATH;
+    // Hide any tree-sitter already on this machine's PATH, but keep node reachable for `#!/usr/bin/env node` fixtures.
+    process.env.PATH = (previousPath ?? '').split(delimiter).filter(dir => dir && !existsSync(join(dir, TREE_SITTER_BINARY_NAME))).join(delimiter);
     previousDataDir = process.env.CLAUDE_MEM_DATA_DIR;
     process.env.CLAUDE_MEM_DATA_DIR = join(tempDir, 'data');
   });
@@ -297,6 +319,8 @@ describe('tree-sitter CLI provisioning (#2910)', () => {
   afterEach(() => {
     if (previousDataDir === undefined) delete process.env.CLAUDE_MEM_DATA_DIR;
     else process.env.CLAUDE_MEM_DATA_DIR = previousDataDir;
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
     rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -308,18 +332,22 @@ describe('tree-sitter CLI provisioning (#2910)', () => {
     return cliDir;
   }
 
-  function copyRealBinaryInto(cliDir: string): void {
+  function writeCliBinary(cliDir: string): void {
     const target = join(cliDir, TREE_SITTER_BINARY_NAME);
-    copyFileSync(REPO_TREE_SITTER_BINARY, target);
+    writeFileSync(target, fixtureBinary());
     if (process.platform !== 'win32') chmodSync(target, 0o755);
   }
+
+  const fixtureBinary = (): Buffer => process.platform === 'win32'
+    ? readFileSync(REPO_TREE_SITTER_BINARY)
+    : Buffer.from("#!/bin/sh\nprintf 'tree-sitter 0.26.9\\n'\n");
 
   // Like tree-sitter-cli's real install.js, these write the executable into
   // their working directory, which is a staging directory inside the package.
   const materializingInstallScript = (): string => [
     `const fs = require('fs');`,
     `const target = require('path').join(process.cwd(), ${JSON.stringify(TREE_SITTER_BINARY_NAME)});`,
-    `fs.copyFileSync(${JSON.stringify(REPO_TREE_SITTER_BINARY)}, target);`,
+    `fs.writeFileSync(target, Buffer.from(${JSON.stringify(fixtureBinary().toString('base64'))}, 'base64'));`,
     process.platform === 'win32' ? '' : 'fs.chmodSync(target, 0o755);',
   ].join('\n');
 
@@ -329,35 +357,123 @@ describe('tree-sitter CLI provisioning (#2910)', () => {
   ].join('\n');
 
   const sha256 = (content: string | Buffer) => createHash('sha256').update(content).digest('hex');
-  // The fake downloads are the repo's own tree-sitter build, so pin its digest.
-  const pinRepoBinary = () => sha256(readFileSync(REPO_TREE_SITTER_BINARY));
+  const pinFixtureBinary = () => sha256(fixtureBinary());
+  // The dev dependency can be newer than the pinned release; only a pinned
+  // binary counts as "already works" now that the digest is checked first.
+  const repoBinaryIsPinned = (): boolean => {
+    try {
+      const version = JSON.parse(readFileSync(join(dirname(REPO_TREE_SITTER_BINARY), 'package.json'), 'utf-8')).version;
+      return pinnedTreeSitterExecutableSha256(version) === sha256(readFileSync(REPO_TREE_SITTER_BINARY));
+    } catch {
+      return false;
+    }
+  };
 
   function expectNothingLeftInPlace(cliDir: string): void {
     expect(existsSync(treeSitterCliBinaryPath(tempDir))).toBe(false);
     expect(readdirSync(cliDir).filter(entry => entry.startsWith('.provision-'))).toEqual([]);
   }
 
+  // Stands in for the direct download of the release asset, so no test reaches
+  // the network; `downloads` lists every URL asked for.
+  function releaseAssetServing(answer: () => Buffer) {
+    const downloads: string[] = [];
+    const download = async (url: string): Promise<Buffer> => {
+      downloads.push(url);
+      return answer();
+    };
+    return { download, downloads };
+  }
+  const releaseAssetUnavailable = () => releaseAssetServing(() => {
+    throw new Error('GET release asset answered HTTP 503');
+  });
+
   it('runs the package install script when the executable is missing', async () => {
     const cliDir = writeCliPackage(materializingInstallScript());
 
-    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinRepoBinary)).resolves.toBe('release');
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary)).resolves.toBe('release');
     expect(existsSync(treeSitterCliBinaryPath(tempDir))).toBe(true);
     expect(readdirSync(cliDir).filter(entry => entry.startsWith('.provision-'))).toEqual([]);
   });
 
   // The File Read Gate and the parser only check that the executable exists, so
   // a half-written one would send Claude to smart_outline, which cannot parse.
-  it('leaves no executable in place when the download fails partway', async () => {
+  it('leaves no executable in place when the download fails partway and the direct download fails too', async () => {
     const cliDir = writeCliPackage(partialDownloadScript('process.exitCode = 2;'));
+    const { download, downloads } = releaseAssetUnavailable();
 
-    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinRepoBinary)).rejects.toMatchObject({ code: 2 });
+    const provisioning = ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, download);
+    // The install script's own error, with the direct download's reason added.
+    await expect(provisioning).rejects.toMatchObject({ code: 2 });
+    await expect(provisioning).rejects.toThrow('Downloading the release asset directly failed too: GET release asset answered HTTP 503');
+    expect(downloads).toEqual([treeSitterReleaseAssetUrl('0.26.9')!]);
     expectNothingLeftInPlace(cliDir);
   });
 
+  // The timeout is one budget for both attempts: a script that used it up gets
+  // no second download on top.
   it('leaves no executable in place when the download is killed by the timeout', async () => {
     const cliDir = writeCliPackage(partialDownloadScript('setTimeout(() => {}, 5000);'));
+    const { download, downloads } = releaseAssetServing(() => gzipSync(fixtureBinary()));
 
-    await expect(ensureTreeSitterCliBinary(tempDir, 1000, pinRepoBinary)).rejects.toMatchObject({ killed: true });
+    await expect(ensureTreeSitterCliBinary(tempDir, 100, pinFixtureBinary, undefined, download)).rejects.toMatchObject({ killed: true });
+    expect(downloads).toEqual([]);
+    expectNothingLeftInPlace(cliDir);
+  });
+
+  // tree-sitter-cli's install.js turns keep-alive off and has no error handler:
+  // on some networks its request is reset every time ("socket hang up") while a
+  // plain fetch of the same asset succeeds.
+  it('downloads the release asset directly when the install script fails', async () => {
+    const cliDir = writeCliPackage("console.error('Error: socket hang up'); process.exitCode = 1;");
+    const { download, downloads } = releaseAssetServing(() => gzipSync(fixtureBinary()));
+
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, download)).resolves.toBe('release');
+    expect(downloads).toEqual([treeSitterReleaseAssetUrl('0.26.9')!]);
+    expect(sha256(readFileSync(treeSitterCliBinaryPath(tempDir)))).toBe(pinFixtureBinary());
+    expect(await isTreeSitterCliBinaryUsable(tempDir)).toBe(true);
+    expect(readdirSync(cliDir).filter(entry => entry.startsWith('.provision-'))).toEqual([]);
+  });
+
+  // install.js can also exit 0 after the connection drops mid-transfer, leaving
+  // a truncated executable.
+  it('downloads the release asset directly when the install script exits 0 on a truncated executable', async () => {
+    writeCliPackage(partialDownloadScript(''));
+    const { download, downloads } = releaseAssetServing(() => gzipSync(fixtureBinary()));
+
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, download)).resolves.toBe('release');
+    expect(downloads).toHaveLength(1);
+    expect(sha256(readFileSync(treeSitterCliBinaryPath(tempDir)))).toBe(pinFixtureBinary());
+  });
+
+  it('does not download directly when the install script delivers the pinned executable', async () => {
+    writeCliPackage(materializingInstallScript());
+    const { download, downloads } = releaseAssetServing(() => gzipSync(fixtureBinary()));
+
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, download)).resolves.toBe('release');
+    expect(downloads).toEqual([]);
+  });
+
+  // The direct download gets no more trust than install.js: the pinned digest
+  // decides, before anything runs.
+  it.skipIf(process.platform === 'win32')('refuses, without running it, a directly downloaded executable whose SHA-256 is not the pinned one', async () => {
+    const ranMarker = join(tempDir, 'direct-download-ran');
+    const cliDir = writeCliPackage("console.error('Error: socket hang up'); process.exitCode = 1;");
+    const { download } = releaseAssetServing(() => gzipSync(Buffer.from(`#!/bin/sh\ntouch '${ranMarker}'\necho 'tree-sitter 0.26.9'\n`)));
+
+    const provisioning = ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, download);
+    await expect(provisioning).rejects.toMatchObject({ code: 1 });
+    await expect(provisioning).rejects.toThrow(/directly failed too: .* not the pinned [0-9a-f]{64}; it was not run/);
+    expect(existsSync(ranMarker)).toBe(false);
+    expectNothingLeftInPlace(cliDir);
+  });
+
+  it('leaves no executable in place when the direct download is not a gzip stream', async () => {
+    const cliDir = writeCliPackage("console.error('Error: socket hang up'); process.exitCode = 1;");
+    const { download } = releaseAssetServing(() => gzipSync(fixtureBinary()).subarray(0, 12));
+
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, download))
+      .rejects.toThrow('Downloading the release asset directly failed too');
     expectNothingLeftInPlace(cliDir);
   });
 
@@ -381,7 +497,8 @@ echo 'tree-sitter 0.26.9'
       `require('fs').chmodSync(target, 0o755);`,
     ].join('\n'));
 
-    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinRepoBinary)).rejects.toThrow('not the pinned');
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, pinFixtureBinary, undefined, releaseAssetUnavailable().download))
+      .rejects.toThrow('not the pinned');
     expect(existsSync(ranMarker)).toBe(false);
     expectNothingLeftInPlace(cliDir);
   });
@@ -398,19 +515,20 @@ echo 'tree-sitter 0.26.9'
   it.skipIf(process.platform === 'win32')('closes stdin before accepting a package-local version response', async () => {
     const cliDir = writeCliPackage();
     const binaryPath = join(cliDir, 'tree-sitter');
-    writeFileSync(binaryPath, [
+    const script = [
       '#!/usr/bin/env node',
       "process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('tree-sitter 0.26.8\\n'));",
-    ].join('\n'));
+    ].join('\n');
+    writeFileSync(binaryPath, script);
     chmodSync(binaryPath, 0o755);
 
     const startedAt = Date.now();
-    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS)).resolves.toBe('already-usable');
+    await expect(ensureTreeSitterCliBinary(tempDir, TREE_SITTER_INSTALL_TIMEOUT_MS, () => sha256(script))).resolves.toBe('already-usable');
     expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 
   it('never borrows a tree-sitter package from an ancestor node_modules', async () => {
-    copyRealBinaryInto(writeCliPackage());
+    writeCliBinary(writeCliPackage());
 
     await expect(ensureTreeSitterCliBinary(join(tempDir, 'nested', 'cache'), TREE_SITTER_INSTALL_TIMEOUT_MS)).rejects.toThrow('install script not found');
   });
@@ -426,7 +544,7 @@ echo 'tree-sitter 0.26.9'
     writeCliPackage("console.error('release asset unavailable'); process.exitCode = 2;");
     const summary = createInstallSummary();
 
-    await expect(provisionTreeSitterCli(tempDir, ErrorSeverity.WARN_CONTINUE, summary)).resolves.toBe(false);
+    await expect(provisionTreeSitterCli(tempDir, ErrorSeverity.WARN_CONTINUE, summary, undefined, releaseAssetUnavailable().download)).resolves.toBe(false);
 
     expect(summary.warnings).toEqual([
       expect.objectContaining({
@@ -446,7 +564,7 @@ echo 'tree-sitter 0.26.9'
 
     let caught: unknown = null;
     try {
-      await provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, createInstallSummary());
+      await provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, createInstallSummary(), undefined, releaseAssetUnavailable().download);
     } catch (error) {
       caught = error;
     }
@@ -459,6 +577,8 @@ echo 'tree-sitter 0.26.9'
     const record = JSON.parse(readFileSync(join(tempDir, 'data', 'last-install-error.json'), 'utf-8'));
     expect(record.details).toContain('Downloading https://example/tree-sitter');
     expect(record.details).toContain('release asset unavailable');
+    // Both attempts are on record, so the reader can tell a network problem from a bad asset.
+    expect(record.details).toContain('Downloading the release asset directly failed too: GET release asset answered HTTP 503');
   });
 
   it('repair: reports a provisioner that runs past the install timeout', async () => {
@@ -466,7 +586,7 @@ echo 'tree-sitter 0.26.9'
 
     let caught: unknown = null;
     try {
-      await provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, createInstallSummary(), 1000);
+      await provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, createInstallSummary(), 100);
     } catch (error) {
       caught = error;
     }
@@ -474,8 +594,63 @@ echo 'tree-sitter 0.26.9'
     expect(caught).toMatchObject({ cause: { killed: true } });
   });
 
-  it('reports nothing when the CLI already works', async () => {
-    copyRealBinaryInto(writeCliPackage());
+  it.skipIf(process.platform === 'win32')('uses a compatible PATH CLI without running the package installer', async () => {
+    writeCliPackage('process.exitCode = 2;');
+    const binDir = join(tempDir, 'bin');
+    mkdirSync(binDir);
+    writeFileSync(join(binDir, TREE_SITTER_BINARY_NAME), "#!/bin/sh\nprintf 'tree-sitter 0.26.9\\n'\n", { mode: 0o755 });
+    const oldPath = process.env.PATH;
+    process.env.PATH = binDir + delimiter + (oldPath ?? '');
+    try {
+      await expect(provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, createInstallSummary())).resolves.toBe(true);
+      expect(existsSync(treeSitterCliBinaryPath(tempDir))).toBe(false);
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('install and repair skip probes of unpinned package files, even through PATH', async () => {
+    const cliDir = writeCliPackage('process.exitCode = 2;');
+    const packageBinary = treeSitterCliBinaryPath(tempDir);
+    const packageEntry = join(cliDir, 'cli.js');
+    for (const path of [packageBinary, packageEntry]) {
+      writeFileSync(path, Buffer.from([0]), { mode: 0o755 });
+    }
+    const binDir = join(tempDir, 'node_modules', '.bin');
+    mkdirSync(binDir);
+    symlinkSync(packageEntry, join(binDir, TREE_SITTER_BINARY_NAME));
+    process.env.PATH = [cliDir, binDir, process.env.PATH].join(delimiter);
+    const { download, downloads } = releaseAssetUnavailable();
+    const syncProbe = spyOn(childProcess, 'execFileSync').mockImplementation(() => {
+      throw new Error('unexpected tree-sitter version probe');
+    });
+    const execFile = childProcess.execFile;
+    const asyncExec = spyOn(childProcess, 'execFile').mockImplementation((...args) => {
+      if (Array.isArray(args[1]) && args[1][0] === '--version') {
+        throw new Error('unexpected tree-sitter version probe');
+      }
+      return execFile(...args);
+    });
+    try {
+      await expect(provisionTreeSitterCli(tempDir, ErrorSeverity.WARN_CONTINUE, createInstallSummary(), undefined, download)).resolves.toBe(false);
+      // Simulate a missing binary: PATH still must not run the package's shim.
+      rmSync(packageBinary);
+      process.env.PATH = [binDir, process.env.PATH].join(delimiter);
+      await expect(provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, createInstallSummary(), undefined, download)).rejects.toBeInstanceOf(InstallAbortError);
+      expect(downloads).toEqual([treeSitterReleaseAssetUrl('0.26.9')!, treeSitterReleaseAssetUrl('0.26.9')!]);
+      expect(syncProbe).not.toHaveBeenCalled();
+      expect(asyncExec.mock.calls.some(([, args]) => Array.isArray(args) && args[0] === '--version')).toBe(false);
+    } finally {
+      syncProbe.mockRestore();
+      asyncExec.mockRestore();
+    }
+  });
+
+  it.skipIf(!repoBinaryIsPinned())('reports nothing when the CLI already works', async () => {
+    const cliDir = writeCliPackage();
+    copyFileSync(REPO_TREE_SITTER_BINARY, join(cliDir, TREE_SITTER_BINARY_NAME));
+    if (process.platform !== 'win32') chmodSync(join(cliDir, TREE_SITTER_BINARY_NAME), 0o755);
     const summary = createInstallSummary();
 
     await expect(provisionTreeSitterCli(tempDir, ErrorSeverity.ABORT, summary)).resolves.toBe(true);

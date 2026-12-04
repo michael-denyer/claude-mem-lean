@@ -2,27 +2,12 @@
 import type {
   ContextConfig,
   Observation,
-  SessionSummary,
   PriorMessages,
 } from '../types.js';
 import { ModeManager } from '../../domain/ModeManager.js';
 import { formatObservationTokenDisplay } from '../TokenCalculator.js';
-import { formatHeaderDateTime } from '../../../shared/timeline-formatting.js';
+import { compactTime } from '../../../shared/timeline-formatting.js';
 import { formatContextReferenceId } from './id-display.js';
-
-function formatActiveMode(): string {
-  const manager = ModeManager.getInstance();
-  const mode = manager.getActiveMode();
-  return `${mode.name} (${manager.getActiveModeId()})`;
-}
-
-export function renderAgentHeader(project: string, headerTime: string = formatHeaderDateTime()): string[] {
-  return [
-    `# [${project}] recent context, ${headerTime}`,
-    `Mode: ${formatActiveMode()}`,
-    ''
-  ];
-}
 
 export function renderAgentDayHeader(day: string): string[] {
   return [
@@ -30,9 +15,6 @@ export function renderAgentDayHeader(day: string): string[] {
   ];
 }
 
-function compactTime(time: string): string {
-  return time.toLowerCase().replace(' am', 'a').replace(' pm', 'p');
-}
 
 export function renderAgentTableRow(
   obs: Observation,
@@ -95,13 +77,11 @@ export function renderAgentSummaryField(label: string, value: string | null): st
   return [`**${label}**: ${value}`, ''];
 }
 
+/** The prior session's last reply; it goes above the timeline, which ends the agent block. */
 export function renderAgentPreviouslySection(priorMessages: PriorMessages): string[] {
   if (!priorMessages.assistantMessage) return [];
 
   return [
-    '',
-    '---',
-    '',
     `**Previously**`,
     '',
     `A: ${priorMessages.assistantMessage}`,
@@ -109,6 +89,11 @@ export function renderAgentPreviouslySection(priorMessages: PriorMessages): stri
   ];
 }
 
-export function renderAgentEmptyState(project: string, headerTime: string = formatHeaderDateTime()): string {
-  return `# [${project}] recent context, ${headerTime}\nMode: ${formatActiveMode()}\n\nNo previous sessions found.`;
+/** The Rules + Tools line, then each lead section (health warning, open work state), then the empty timeline. */
+export function renderAgentEmptyState(header: string[], leadSections: string[] = []): string {
+  return [
+    ...header,
+    ...leadSections.filter(Boolean).flatMap(section => [section, '']),
+    'No previous sessions found.',
+  ].join('\n');
 }
