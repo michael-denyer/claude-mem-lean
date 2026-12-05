@@ -852,7 +852,7 @@ LIMIT 20
 
 **Privacy guarantees:**
 - All data stored locally in `~/.claude-mem/claude-mem.db`
-- No cloud uploads (API calls only for AI compression). Local installs send cmem.ai only your email and optional note (with the claude-mem version and OS) if you share them when an interactive terminal install asks, and a numbers-only usage summary (observation counts and token totals, no prompts, paths, or project names) when setup creates a sign-in link; nothing else is sent to cmem.ai unless you choose to upload your prompts during browser setup.
+- No cloud uploads. Observer requests go to the provider you configure, and the memory viewer fetches the GitHub star count.
 - SQLite file permissions: user-only read/write
 
 ### API Key Protection

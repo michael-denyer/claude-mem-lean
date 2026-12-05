@@ -40,4 +40,4 @@ An older full-screen visual treatment was subsequently rejected; it is a histori
 
 The exact ChatGPT mockup conversation and the specific AJ/Miles discussions were not recovered from the available connected sources. These requirements combine the current request with recovered design records; no inferred decision is attributed to those discussions. Private source locations and research artifacts remain outside this public design note.
 
-Onboarding screen identity and successful completion semantics follow [the setup funnel contract](../setup-funnel-analytics.md). Changing the reveal content must preserve the existing branch, telemetry-consent and completion rules.
+Changing the reveal content must preserve the existing branch and completion rules.
