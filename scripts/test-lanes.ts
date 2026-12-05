@@ -25,7 +25,6 @@ const INTEGRATION_TIMER_HEAVY_FILES = new Set<string>([
   'tests/infrastructure/plugin-distribution.test.ts',
   'tests/launcher/claude-mem-launcher.test.ts',
   'tests/launcher/install-launcher.test.ts',
-  'tests/services/auto-update/auto-update-installer-npx.test.ts',
   'tests/services/vector/local-embedder-encode.test.ts',
 ]);
 

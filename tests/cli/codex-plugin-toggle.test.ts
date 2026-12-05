@@ -5,7 +5,6 @@ import { join } from 'path';
 import { hookCommand } from '../../src/cli/hook-command.js';
 import { HOOK_EXIT_CODES } from '../../src/shared/hook-constants.js';
 import { isPluginDisabledInCodexConfig } from '../../src/shared/plugin-state.js';
-import { setActiveHookType } from '../../src/shared/worker-utils.js';
 import { restoreStdin } from '../fake-stdin.js';
 
 /**
@@ -35,7 +34,6 @@ describe('Codex plugin toggle', () => {
   afterEach(() => {
     process.stdout.write = realStdoutWrite;
     restoreStdin();
-    setActiveHookType('');
     if (originalCodexHome === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = originalCodexHome;
     rmSync(codexHome, { recursive: true, force: true });
