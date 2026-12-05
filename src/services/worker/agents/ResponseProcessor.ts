@@ -713,7 +713,6 @@ export async function processAgentResponse(
   /** Why an empty turn was empty (block kinds only, never content), for the idle WARN line. */
   emptyOutputReason?: string
 ): Promise<StorageResult | null> {
-  const processingStartedAt = Date.now();
   session.lastGeneratorActivity = Date.now();
   const context = responseContext ?? snapshotResponseContext(session);
   // Scoped to the reply that produced `text`: consumed here, before any branch,
@@ -1249,59 +1248,8 @@ export async function processAgentResponse(
     releaseQuotaBreaker(session);
   }
 
-  // Telemetry: counts, enums, and REAL usage only (lastUsage is never an
-  // estimate — providers leave it null when the API gave no usage split).
-  const typeCounts: Record<string, number> = { bugfix: 0, discovery: 0, decision: 0, refactor: 0, other: 0 };
-  for (const obs of labeledObservations) {
-    const bucket = obs.type in typeCounts && obs.type !== 'other' ? obs.type : 'other';
-    typeCounts[bucket]++;
-  }
-  const dominantType = (Object.entries(typeCounts) as Array<[string, number]>)
-    .reduce((best, entry) => (entry[1] > best[1] ? entry : best), ['other', -1])[0];
-  const usage = session.lastUsage;
-  const compressionMs = session.lastPromptSentAt ? Date.now() - session.lastPromptSentAt : undefined;
   session.lastUsage = null;
   session.lastPromptSentAt = null;
-
-  const compressionProps: Record<string, unknown> = {
-    outcome: 'ok',
-    duration_ms: Date.now() - processingStartedAt,
-    count: result.observationIds.length,
-    has_summary: session.lastSummaryStored,
-    provider: providerName,
-    // Settings are raw JSON passthrough, so a misconfigured model can arrive
-    // as an array/null; the scrubber drops non-strings silently, which read
-    // as "no model" in PostHog — stamp 'unknown' instead.
-    model: typeof modelId === 'string' && modelId ? modelId : 'unknown',
-    ide: session.platformSource,
-    // Observed-session identity (NOT the observer): the model the user's IDE
-    // session ran and its billing posture, stamped by the Stop hook. Omitted
-    // when unknown — the rollup fills 'unknown' at flush time.
-    observed_model: session.observedModel,
-    observed_billing: session.observedBilling,
-    hook: session.lastGeneratorSource,
-    endpoint_class: session.endpointClass,
-    compression_ms: compressionMs,
-    observation_type: labeledObservations.length > 0 ? dominantType : undefined,
-    obs_type_bugfix: typeCounts.bugfix,
-    obs_type_discovery: typeCounts.discovery,
-    obs_type_decision: typeCounts.decision,
-    obs_type_refactor: typeCounts.refactor,
-    obs_type_other: typeCounts.other,
-  };
-
-  if (agentName === 'SDK') {
-    // Claude path: the streamed assistant message's usage.output_tokens is an
-    // early-streaming placeholder (single digits), not the real count. The
-    // finalized per-turn usage and cumulative cost arrive on the SDK `result`
-    // message — stash the event and let ClaudeProvider fire it from there. A
-    // still-stashed event here means the prior turn never produced a result
-    // (abort/kill): ship it without token fields rather than lose it.
-    if (session.pendingCompressionEvent) {
-    }
-    session.pendingCompressionEvent = compressionProps;
-  } else {
-  }
 
   // Alerts fire for newly stored observations only; a Tier-0 merge (#3038)
   // re-confirms a row that already alerted.

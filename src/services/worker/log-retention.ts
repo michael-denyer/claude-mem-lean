@@ -4,13 +4,13 @@ import { logger } from '../../utils/logger.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Only the logger's own daily files and the auto-updater's attempt logs. `runner-errors.log`, legacy `worker-*.log`, `.bak` copies and anything else in the directory are never touched. */
+/** Only the logger's own daily files and attempt logs left by upstream's auto-updater. `runner-errors.log`, legacy `worker-*.log`, `.bak` copies and anything else in the directory are never touched. */
 const DAILY_LOG_NAME = /^claude-mem-(\d{4})-(\d{2})-(\d{2})\.log$/;
 
 /**
- * One auto-update attempt's log: `auto-update-<epoch ms the attempt started>.log`
- * (auto-update-launch.ts autoUpdateAttemptLogPath; tests/worker/log-retention.test.ts
- * builds its names with that function). Named by an instant, not a day, so its
+ * One attempt log from upstream's auto-updater, which this build doesn't have:
+ * `auto-update-<epoch ms the attempt started>.log`. Kept so an install that ran
+ * upstream still has those logs pruned. Named by an instant, not a day, so its
  * day is the UTC day it started.
  */
 const AUTO_UPDATE_ATTEMPT_LOG_NAME = /^auto-update-(\d+)\.log$/;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatWindowBatcher, type BatcherAction } from '../../src/integrations/imessage-observer/batcher';
@@ -8,11 +8,7 @@ import { GroupChatObserver, projectNameFor, slugify } from '../../src/integratio
 import type { WindowUsage } from '../../src/integrations/imessage-observer/worker-sink';
 import { ReplaySource } from '../../src/integrations/imessage-observer/replay-source';
 import { cleanMessageText, formatTranscript, normalizeNames, personLabel } from '../../src/integrations/imessage-observer/transcript';
-import { fromPhotonGroupEvent, fromPhotonMessageEvent, PhotonSource } from '../../src/integrations/imessage-observer/photon-source';
-import { PhotonCloudError, PhotonCloudLines, SHARED_LINE_MESSAGE } from '../../src/integrations/imessage-observer/photon-cloud';
-import { PhotonSignupError, signInWithPhoton, type CliResult } from '../../src/integrations/imessage-observer/photon-signup';
 import type { ObserverEvent } from '../../src/integrations/imessage-observer/types';
-import { envCredentials, pickSetupMode } from '../../src/npx-cli/commands/imessage';
 
 const FEED = join(import.meta.dir, '..', 'fixtures', 'imessage', 'group-chats.jsonl');
 const MIN = 60_000;
@@ -148,29 +144,6 @@ describe('transcript', () => {
     const chat = { guid: 'any;+;abc', displayName: 'Weekend Crew', isGroup: true, participants: [] };
     expect(projectNameFor(chat)).toMatch(/^imessage-weekend-crew-[0-9a-f]{8}$/);
     expect(projectNameFor({ ...chat, displayName: 'Renamed' }).slice(-8)).toBe(projectNameFor(chat).slice(-8));
-  });
-});
-
-describe('Photon event mapping', () => {
-  const at = new Date('2026-11-21T18:00:00Z');
-  it('keeps text, sender and attachment kinds, and drops tapback rows and system rows', () => {
-    const mapped = fromPhotonMessageEvent({
-      type: 'message.received', chatGuid: 'any;+;g', isFromMe: false, occurredAt: at,
-      actor: { address: '+15551230001' },
-      message: { guid: 'm1', content: { text: 'menu attached', attachments: [{ mimeType: 'application/pdf', fileName: 'menu.pdf' }, { mimeType: 'image/heic' }] } },
-    });
-    expect(mapped).toMatchObject({ type: 'message', sender: '+15551230001', text: 'menu attached', attachments: ['file: menu.pdf', 'photo'] });
-    expect(fromPhotonMessageEvent({ type: 'message.received', chatGuid: 'g', isFromMe: false, occurredAt: at, message: { guid: 'm2', content: {}, reaction: { kind: 'love' } } })).toBeNull();
-    expect(fromPhotonMessageEvent({ type: 'message.read', chatGuid: 'g', isFromMe: false, occurredAt: at, messageGuid: 'm1' })).toBeNull();
-    expect(fromPhotonMessageEvent({ type: 'message.reactionAdded', chatGuid: 'g', isFromMe: true, occurredAt: at, messageGuid: 'm1', reaction: { kind: 'emoji', emoji: '🔥' } }))
-      .toMatchObject({ type: 'reaction', reaction: '🔥', isFromMe: true });
-  });
-
-  it('maps group renames and member changes', () => {
-    expect(fromPhotonGroupEvent({ type: 'group.changed', chatGuid: 'g', isFromMe: false, occurredAt: at, change: { type: 'displayNameChanged', displayName: 'New' } }))
-      .toMatchObject({ type: 'renamed', displayName: 'New' });
-    expect(fromPhotonGroupEvent({ type: 'group.changed', chatGuid: 'g', isFromMe: false, occurredAt: at, change: { type: 'participantLeft', participant: { address: 'x@example.com' } } }))
-      .toMatchObject({ type: 'membership', change: 'left', person: 'x@example.com' });
   });
 });
 
@@ -393,204 +366,5 @@ describe('GroupChatObserver end to end with a stub worker', () => {
     const dropped = seen.filter(usage => usage.outcome === 'dropped');
     expect(dropped.length).toBeGreaterThan(0);
     expect(dropped.every(usage => usage.messageCount > 0 && usage.isGroup)).toBe(true);
-  });
-});
-
-describe('Photon source reconnects', () => {
-  const scenarios = [
-    { reason: 'clean EOF', error: undefined, renewable: true },
-    { reason: 'legacy UNAUTHENTICATED', error: new Error('16 UNAUTHENTICATED: invalid token'), renewable: true },
-    { reason: 'legacy PERMISSION_DENIED', error: new Error('PERMISSION_DENIED: expired'), renewable: false },
-    { reason: 'nice-grpc unauthenticated', error: Object.assign(new Error('expired'), { code: 16 }), renewable: true },
-    { reason: 'Photon project permission denied', error: Object.assign(new Error('expired'), { code: 'internalError', grpcCode: 7 }), renewable: true },
-    { reason: 'Photon fixed token permission denied', error: Object.assign(new Error('expired'), { code: 'internalError', grpcCode: 7 }), renewable: false },
-  ];
-  it.each(scenarios)('closes the quiet sibling after $reason and retries renewable credentials', async ({ error, renewable }) => {
-    const dir = mkdtempSync(join(tmpdir(), 'photon-fake-'));
-    const sdkDir = join(dir, 'node_modules', '@photon-ai', 'advanced-imessage', 'dist');
-    mkdirSync(sdkDir, { recursive: true });
-    // A stand-in SDK: the message stream fails at once, the group stream stays quiet until closed.
-    writeFileSync(join(sdkDir, 'grpc.js'), `
-      const fake = globalThis.__photonFake;
-      function quiet() {
-        let wake;
-        const stream = {
-          [Symbol.asyncIterator]() { return stream; },
-          next() { return new Promise(resolve => { wake = resolve; }); },
-          async return() { wake?.({ done: true, value: undefined }); return { done: true, value: undefined }; },
-          async close() { fake.closed += 1; wake?.({ done: true, value: undefined }); },
-        };
-        return stream;
-      }
-      export function createGrpcClient() {
-        fake.connects += 1;
-        return {
-          messages: { subscribeEvents() { return { async *[Symbol.asyncIterator]() { if (fake.error) throw fake.error; }, async close() {} }; } },
-          groups: { subscribeEvents() { return quiet(); } },
-          chats: { async get() { throw new Error('unused'); } },
-          async close() {},
-        };
-      }
-    `);
-    const fake = { connects: 0, closed: 0, rejections: 0, error };
-    (globalThis as any).__photonFake = fake;
-    const lines = [{ address: 'line.test:443', token: 't' }];
-    const source = new PhotonSource({ lines: renewable ? async () => lines : lines, installDir: dir, log: silent, onAuthRejected: () => { fake.rejections++; } });
-    const iterator = source.events()[Symbol.asyncIterator]();
-    let failure: unknown;
-    const reading = iterator.next().catch(cause => { failure = cause; });
-    const started = Date.now();
-    while (!failure && fake.connects < 2 && Date.now() - started < 5_000) await new Promise(resolve => setTimeout(resolve, 50));
-    await source.stop();
-    await reading;
-    rmSync(dir, { recursive: true, force: true });
-    expect(fake.closed).toBeGreaterThanOrEqual(1);
-    if (renewable) {
-      expect(failure).toBeUndefined();
-      expect(fake.connects).toBeGreaterThanOrEqual(2);
-    } else {
-      expect(failure).toBe(error);
-      expect(fake.connects).toBe(1);
-    }
-    if (error && renewable) expect(fake.rejections).toBeGreaterThanOrEqual(1);
-    else expect(fake.rejections).toBe(0);
-  });
-});
-
-describe('Photon cloud lines', () => {
-  function cloud(answers: Array<{ status: number; body: unknown }>) {
-    const calls: Array<{ url: string; auth: string }> = [];
-    let clock = 0;
-    const lines = new PhotonCloudLines({ projectId: 'proj_1', projectSecret: 's3cret' }, {
-      baseUrl: 'https://photon.test',
-      now: () => clock,
-      fetch: async (url, init) => {
-        calls.push({ url, auth: init.headers.Authorization! });
-        const answer = answers[Math.min(calls.length - 1, answers.length - 1)]!;
-        return { ok: answer.status < 400, status: answer.status, json: async () => answer.body, text: async () => '' };
-      },
-    });
-    return { lines, calls, advance: (ms: number) => { clock += ms; } };
-  }
-
-  const dedicated = (token: string) => ({
-    status: 200,
-    body: { succeed: true, data: { type: 'dedicated', expiresIn: 600, auth: { 'line-a': token }, numbers: { 'line-a': '+15550001111' } } },
-  });
-
-  it('gives up, instead of retrying forever, on an answer it cannot read', async () => {
-    const { lines } = cloud([{ status: 200, body: { succeed: false } }]);
-    const error = await lines.lines().catch(e => e);
-    expect(error).toBeInstanceOf(PhotonCloudError);
-    expect((error as PhotonCloudError).fatal).toBe(true);
-  });
-
-  it('turns a dedicated line into an address and a renewed token', async () => {
-    const { lines, calls, advance } = cloud([dedicated('t1'), dedicated('t2')]);
-    const [line] = await lines.lines();
-    expect(line).toMatchObject({ id: 'line-a', phone: '+15550001111', address: 'line-a.imsg.photon.codes:443' });
-    expect(calls[0]).toEqual({ url: 'https://photon.test/projects/proj_1/imessage/tokens', auth: `Basic ${Buffer.from('proj_1:s3cret').toString('base64')}` });
-    expect(await line!.token()).toBe('t1');
-    advance(7 * MIN);
-    expect(await line!.token()).toBe('t1');
-    advance(2 * MIN); // past 80% of the 10 minute lifetime
-    expect(await line!.token()).toBe('t2');
-    expect(calls).toHaveLength(2);
-  });
-
-  it('renews a revoked stream token before its expiry, sharing a single exchange', async () => {
-    const { lines, calls } = cloud([dedicated('old'), dedicated('fresh')]);
-    const [line] = await lines.lines();
-    expect(await line!.token()).toBe('old');
-    lines.invalidateTokens();
-    expect(await Promise.all([line!.token(), line!.token()])).toEqual(['fresh', 'fresh']);
-    expect(calls).toHaveLength(2);
-  });
-
-  it('refuses a shared line, which cannot join group chats', async () => {
-    const { lines } = cloud([{ status: 200, body: { succeed: true, data: { type: 'shared', token: 't', expiresIn: 600 } } }]);
-    await expect(lines.lines()).rejects.toThrow(SHARED_LINE_MESSAGE);
-  });
-
-  it('says plainly when Photon rejects the project secret', async () => {
-    const { lines } = cloud([{ status: 401, body: {} }]);
-    const error = await lines.lines().catch(caught => caught);
-    expect(error).toBeInstanceOf(PhotonCloudError);
-    expect(error.message).toContain('did not accept');
-    expect(error.message).not.toContain('s3cret');
-  });
-});
-
-describe('Photon sign-in', () => {
-  function io(answers: Record<string, CliResult>, picks: string[] = []) {
-    const ran: string[][] = [];
-    const logged: string[] = [];
-    return {
-      ran,
-      logged,
-      io: {
-        run: (args: string[]) => {
-          ran.push(args);
-          return answers[args.join(' ')] ?? { status: 1, stdout: '' };
-        },
-        ask: async () => picks.shift() ?? '',
-        log: (line: string) => logged.push(line),
-      },
-    };
-  }
-  const ok = (value: unknown, chatter = ''): CliResult => ({ status: 0, stdout: chatter + JSON.stringify(value) });
-
-  it('signs in, picks the only project and reads its secret without rotating it', async () => {
-    const { io: signup, ran } = io({
-      login: { status: 0, stdout: '' },
-      'projects ls --json': ok([{ id: 'proj_1', name: 'Group chats', platforms: ['imessage'] }], 'Authenticating...\n'),
-      'projects secret proj_1 --json': ok({ id: 'proj_1', projectSecret: 'sec_1' }),
-    });
-    expect(await signInWithPhoton(signup)).toEqual({ projectId: 'proj_1', projectSecret: 'sec_1', projectName: 'Group chats' });
-    expect(ran).toEqual([['login'], ['projects', 'ls', '--json'], ['projects', 'secret', 'proj_1', '--json']]);
-    expect(ran.flat()).not.toContain('regenerate-secret');
-  });
-
-  it('asks which project when there are several', async () => {
-    const { io: signup } = io({
-      login: { status: 0, stdout: '' },
-      'projects ls --json': ok([{ id: 'a', name: 'Work' }, { id: 'b', name: 'Friends' }]),
-      'projects secret b --json': ok({ projectSecret: 'sec_b' }),
-    }, ['9', '2']);
-    expect((await signInWithPhoton(signup)).projectId).toBe('b');
-  });
-
-  it('points to the dashboard when the account has no project', async () => {
-    const { io: signup } = io({ login: { status: 0, stdout: '' }, 'projects ls --json': ok([]) });
-    await expect(signInWithPhoton(signup)).rejects.toThrow(/app\.photon\.codes/);
-  });
-
-  it('stops when the browser sign-in was not approved', async () => {
-    const { io: signup, ran } = io({ login: { status: 1, stdout: '' } });
-    await expect(signInWithPhoton(signup)).rejects.toBeInstanceOf(PhotonSignupError);
-    expect(ran).toEqual([['login']]);
-  });
-});
-
-describe('imessage setup', () => {
-  const none = { projectFlags: false, lineFlags: false, envProject: false, envLine: false };
-
-  it('lets flags on the command line beat variables left in the environment', () => {
-    expect(pickSetupMode({ ...none, lineFlags: true, envProject: true })).toBe('line');
-    expect(pickSetupMode({ ...none, projectFlags: true, envLine: true })).toBe('project');
-    expect(pickSetupMode({ ...none, login: true, envProject: true })).toBe('login');
-  });
-
-  it('takes credentials from the environment only as a whole pair', () => {
-    expect(envCredentials({ PHOTON_PROJECT_ID: 'proj_1' })).toEqual({ project: undefined, line: undefined });
-    expect(envCredentials({ PHOTON_PROJECT_ID: 'proj_1', PHOTON_PROJECT_SECRET: 's' }).project).toEqual({ projectId: 'proj_1', projectSecret: 's' });
-    expect(envCredentials({ PHOTON_IMESSAGE_TOKEN: 't' }).line).toBeUndefined();
-    expect(envCredentials({ PHOTON_IMESSAGE_ADDRESS: 'h:443', PHOTON_IMESSAGE_TOKEN: 't' }).line).toEqual({ address: 'h:443', token: 't' });
-  });
-
-  it('falls back to the environment, then asks', () => {
-    expect(pickSetupMode({ ...none, envProject: true })).toBe('project');
-    expect(pickSetupMode({ ...none, envLine: true })).toBe('line');
-    expect(pickSetupMode(none)).toBeNull();
   });
 });

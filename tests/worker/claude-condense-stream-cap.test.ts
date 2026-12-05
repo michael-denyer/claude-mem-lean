@@ -102,17 +102,6 @@ function compress(): Promise<{ text: string; truncated: boolean } | null> {
   return provider.compressField('x'.repeat(20_000), 6_400, makeSession(), 'haiku', '/mock/claude', new AbortController().signal);
 }
 
-function wrapup(): Promise<string> {
-  const provider = new ClaudeProvider({} as never, {} as never);
-  return provider.formatTelegramWrapup({
-    sessionDbId: 11,
-    contentSessionId: 'stream-cap-session',
-    project: 'test-project',
-    platformSource: 'claude',
-    summaryText: 'summary',
-  }, 'haiku');
-}
-
 const savedEnv = {
   thinking: process.env.CLAUDE_MEM_FIELD_CONDENSE_MAX_THINKING_TOKENS,
   reply: process.env.CLAUDE_MEM_FIELD_CONDENSE_MAX_REPLY_CHARS,
@@ -193,7 +182,7 @@ describe('condense streaming budget resolvers (#6503)', () => {
 });
 
 describe('Claude condense streaming hard cap (#6503)', () => {
-  it('sets includePartialMessages on the condense call and omits it on the Telegram wrap-up', async () => {
+  it('sets includePartialMessages on the condense call', async () => {
     streamFactory = async function* () {
       yield { type: 'assistant', message: { model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'reply' }], stop_reason: null } };
       yield { type: 'result', subtype: 'success', is_error: false, result: 'reply', stop_reason: 'end_turn' };
@@ -201,9 +190,6 @@ describe('Claude condense streaming hard cap (#6503)', () => {
 
     await expect(compress()).resolves.toEqual({ text: 'reply', truncated: false });
     expect(lastQueryOptions?.includePartialMessages).toBe(true);
-
-    await expect(wrapup()).resolves.toBe('reply');
-    expect('includePartialMessages' in (lastQueryOptions ?? {})).toBe(false);
   });
 
   it('stops the child directly on thinking_tokens over budget and reads 0 further frames', async () => {

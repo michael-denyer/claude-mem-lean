@@ -4,7 +4,6 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import { SessionRoutes } from '../../src/services/worker/http/routes/SessionRoutes.js';
-import { telemetryBuffer } from '../../src/services/telemetry/buffer.js';
 import { classifyCodexError } from '../../src/services/worker/CodexProvider.js';
 import { OpenAICompatibleProvider, type ProviderQueryResult } from '../../src/services/worker/OpenAICompatibleProvider.js';
 import { ClassifiedProviderError, CODEX_COOLDOWN_REFUSAL_CODE } from '../../src/services/worker/provider-errors.js';
@@ -107,7 +106,6 @@ class FailingCodex extends OpenAICompatibleProvider<{ apiKey: string; model: str
 const healthPath = join(paths.dataDir(), OBSERVER_HEALTH_FILENAME);
 let ledgerBefore: string | null;
 let modeSpy: ReturnType<typeof spyOn>;
-let telemetrySpy: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   ledgerBefore = existsSync(healthPath) ? readFileSync(healthPath, 'utf-8') : null;
@@ -118,12 +116,10 @@ beforeEach(() => {
     getActiveMode: () => mockMode,
     loadMode: () => {},
   } as unknown as ModeManager);
-  telemetrySpy = spyOn(telemetryBuffer, 'record').mockImplementation(() => {});
 });
 
 afterEach(() => {
   modeSpy.mockRestore();
-  telemetrySpy.mockRestore();
   resetQuotaCooldownsForTesting();
   clearDependencyStatus('codex_cli');
   if (ledgerBefore === null) rmSync(healthPath, { force: true });

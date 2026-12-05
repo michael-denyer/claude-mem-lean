@@ -73,13 +73,4 @@ describe('Observer SDK sessions carry a fixed title (#6503)', () => {
     expect(sdkFixture.capturedOptions[0].title).toBe(OBSERVER_TITLE);
   });
 
-  it('sets the title on the Telegram wrap-up call', async () => {
-    sdkFixture.messages = textTurn('wrap-up');
-    await expect(makeProvider().formatTelegramWrapup({
-      sessionDbId: 6505, contentSessionId: 'content-6505', project: 'observer-project',
-      platformSource: 'claude', summaryText: 'summary',
-    }, 'haiku')).resolves.toBe('wrap-up');
-    expect(sdkFixture.capturedOptions).toHaveLength(1);
-    expect(sdkFixture.capturedOptions[0].title).toBe(OBSERVER_TITLE);
-  });
 });

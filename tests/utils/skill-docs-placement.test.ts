@@ -5,7 +5,6 @@ import { join } from 'path';
 
 const AGENT_COST_REPORT_DIRS = [
   'plugin/skills/agent-cost-report',
-  'cowork/skills/agent-cost-report',
 ].map((path) => join(import.meta.dir, '../../', path));
 
 const SKILLS_DIR = join(import.meta.dir, '../../plugin/skills');

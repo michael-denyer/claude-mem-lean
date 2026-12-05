@@ -27,7 +27,6 @@ import {
 import { sanitizeEnv } from '../../supervisor/env-sanitizer.js';
 import {
   globalRateLimitStore,
-  buildUsageLimitHitProps,
   extractRateLimitInfo,
   shouldAbortForQuota,
 } from './RateLimitStore.js';
@@ -860,13 +859,6 @@ export class ClaudeProvider {
             session.lastResultTotalCostUsd = totalCostUsd;
           }
 
-          const pending = session.pendingCompressionEvent;
-          if (pending) {
-            session.pendingCompressionEvent = null;
-            const finalInput = resultUsage ? computeFullContextTokens(resultUsage) : undefined;
-            const finalOutput = resultUsage ? resultUsage.output_tokens || 0 : undefined;
-          }
-
           const resultSubtype = (message as any).subtype as string | undefined;
           const resultIsError = (message as any).is_error === true || resultSubtype !== 'success';
 
@@ -1053,12 +1045,6 @@ export class ClaudeProvider {
       // Safety net for paths where the SDK never invoked the spawn factory;
       // a leaked reservation would occupy an agent slot until worker restart.
       slotReservation.release();
-      // A stashed compression event whose turn never reached a result message
-      // (abort/kill) still ships — without token fields, per the no-estimates
-      // rule — instead of being silently dropped.
-      if (session.pendingCompressionEvent) {
-        session.pendingCompressionEvent = null;
-      }
       const tracked = getSdkProcessForSession(session.sessionDbId);
       if (tracked && tracked.process.exitCode === null) {
         await ensureSdkProcessExit(tracked, 5000);

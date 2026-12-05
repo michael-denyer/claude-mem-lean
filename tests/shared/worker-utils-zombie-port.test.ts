@@ -8,7 +8,6 @@ import * as realInfrastructure from '../../src/services/infrastructure/index.js'
 import * as realSupervisor from '../../src/supervisor/index.js';
 import * as realSpawn from '../../src/shared/spawn.js';
 import * as realHookIo from '../../src/shared/hook-io.js';
-import * as realCliTelemetry from '../../src/services/telemetry/cli-telemetry.js';
 import * as realHealthMonitor from '../../src/services/infrastructure/HealthMonitor.js';
 import * as realPortReclaim from '../../src/shared/port-reclaim.js';
 
@@ -21,7 +20,6 @@ const realSpawnSnapshot = { ...realSpawn };
 // keeps a silenced fail-loud path from leaking into other suites sharing this
 // process.
 const realHookIoSnapshot = { ...realHookIo };
-const realCliTelemetrySnapshot = { ...realCliTelemetry };
 
 // Two states share one signature — port occupied, no owned PID file — and
 // must NOT be conflated:
@@ -90,10 +88,6 @@ mock.module('../../src/shared/hook-io.js', () => ({
   emitDiagnostic: (line: string) => {
     failLoudDiagnostics.push(line);
   },
-}));
-
-mock.module('../../src/services/telemetry/cli-telemetry.js', () => ({
-  captureCliEvent: () => Promise.resolve(),
 }));
 
 /**
@@ -176,7 +170,6 @@ describe('ensureWorkerRunning — occupied port with no owned PID file', () => {
     mock.module('../../src/supervisor/index.js', () => realSupervisorSnapshot);
     mock.module('../../src/shared/spawn.js', () => realSpawnSnapshot);
     mock.module('../../src/shared/hook-io.js', () => realHookIoSnapshot);
-    mock.module('../../src/services/telemetry/cli-telemetry.js', () => realCliTelemetrySnapshot);
     mock.module('../../src/services/infrastructure/HealthMonitor.js', () => realHealthMonitorSnapshot);
     mock.module('../../src/shared/port-reclaim.js', () => realPortReclaimSnapshot);
   });

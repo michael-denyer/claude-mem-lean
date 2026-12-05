@@ -7,7 +7,6 @@ import * as realProcessManager from '../../src/services/infrastructure/ProcessMa
 import * as realHealthMonitor from '../../src/services/infrastructure/HealthMonitor.js';
 import * as realWorkerSpawnGate from '../../src/shared/worker-spawn-gate.js';
 import * as realPortReclaim from '../../src/shared/port-reclaim.js';
-import * as realCliTelemetry from '../../src/services/telemetry/cli-telemetry.js';
 
 /**
  * The whole suite runs in one bun process and `mock.module` mutates the shared
@@ -64,13 +63,7 @@ mock.module('../../src/services/infrastructure/HealthMonitor.js', () => healthMo
 mock.module('../../src/shared/worker-spawn-gate.js', () => spawnGate);
 mock.module('../../src/shared/port-reclaim.js', () => portReclaim);
 
-// The boot-failure path (#3557) emits worker_start_failed; capture it instead
-// of sending it, and keep its durable markers in a throwaway data dir.
-const realCliTelemetrySnapshot = { ...realCliTelemetry };
-const cliTelemetry = {
-  captureCliEvent: mock(async (_event: string, _props?: Record<string, unknown>) => {}),
-};
-mock.module('../../src/services/telemetry/cli-telemetry.js', () => cliTelemetry);
+// Keep the boot-failure path's (#3557) durable markers in a throwaway data dir.
 const TEST_DATA_DIR = mkdtempSync(join(tmpdir(), 'cmem-spawner-'));
 const ORIGINAL_DATA_DIR = process.env.CLAUDE_MEM_DATA_DIR;
 
@@ -79,7 +72,6 @@ afterAll(() => {
   mock.module('../../src/services/infrastructure/HealthMonitor.js', () => realHealthMonitorSnapshot);
   mock.module('../../src/shared/worker-spawn-gate.js', () => realWorkerSpawnGateSnapshot);
   mock.module('../../src/shared/port-reclaim.js', () => realPortReclaimSnapshot);
-  mock.module('../../src/services/telemetry/cli-telemetry.js', () => realCliTelemetrySnapshot);
   if (ORIGINAL_DATA_DIR === undefined) delete process.env.CLAUDE_MEM_DATA_DIR;
   else process.env.CLAUDE_MEM_DATA_DIR = ORIGINAL_DATA_DIR;
   rmSync(TEST_DATA_DIR, { recursive: true, force: true });
@@ -114,7 +106,6 @@ function resetMocks(): void {
   spawnGate.acquireSpawnLock.mockReset();
   spawnGate.acquireSpawnLock.mockReturnValue(true);
   spawnGate.releaseSpawnLock.mockReset();
-  cliTelemetry.captureCliEvent.mockClear();
   // The spawner reads CLAUDE_MEM_DATA_DIR at call time, so point it at the
   // throwaway tree for every test (another suite file may have changed it).
   process.env.CLAUDE_MEM_DATA_DIR = TEST_DATA_DIR;
@@ -190,10 +181,6 @@ describe('ensureWorkerStarted startup readiness', () => {
     // category. No CAPTURE_BROKEN marker: nothing ever read it (#6631).
     expect(readFileSync(join(TEST_DATA_DIR, 'logs', 'runner-errors.log'), 'utf-8')).toContain('[worker-spawner]');
     expect(existsSync(join(TEST_DATA_DIR, 'CAPTURE_BROKEN'))).toBe(false);
-    expect(cliTelemetry.captureCliEvent).toHaveBeenCalledWith(
-      'worker_start_failed',
-      expect.objectContaining({ outcome: 'dead', error_category: 'unreachable_after_boot' }),
-    );
   });
 
   it('records a reproduced boot crash in runner-errors.log and reports it as boot_crash', async () => {
@@ -205,10 +192,6 @@ describe('ensureWorkerStarted startup readiness', () => {
     expect(result).toBe('dead');
     const marker = readFileSync(join(TEST_DATA_DIR, 'logs', 'runner-errors.log'), 'utf-8');
     expect(marker).toContain('Cannot find module "zod"');
-    expect(cliTelemetry.captureCliEvent).toHaveBeenCalledWith(
-      'worker_start_failed',
-      expect.objectContaining({ outcome: 'dead', error_category: 'boot_crash' }),
-    );
   });
 
   it('reports a port the system will not bind as a boot failure with its errno, without spawning', async () => {
@@ -226,19 +209,6 @@ describe('ensureWorkerStarted startup readiness', () => {
     const marker = readFileSync(join(TEST_DATA_DIR, 'logs', 'runner-errors.log'), 'utf-8');
     expect(marker).toContain('cannot be bound');
     expect(marker).toContain('EACCES');
-    expect(cliTelemetry.captureCliEvent).toHaveBeenCalledWith(
-      'worker_start_failed',
-      expect.objectContaining({ outcome: 'dead', error_category: 'port_unbindable' }),
-    );
-  });
-
-  it('still returns dead when the boot-failure telemetry rejects', async () => {
-    resetMocks();
-    cliTelemetry.captureCliEvent.mockImplementationOnce(async () => {
-      throw new Error('telemetry offline');
-    });
-
-    expect(await ensureWorkerStarted(39015, import.meta.filename)).toBe('dead');
   });
 
   it('returns dead when the spawn-lock loser never sees a live worker', async () => {
@@ -252,7 +222,6 @@ describe('ensureWorkerStarted startup readiness', () => {
     expect(processManager.touchPidFile).not.toHaveBeenCalled();
     // The spawn-lock holder owns the failure record; the loser must not
     // double-write it.
-    expect(cliTelemetry.captureCliEvent).not.toHaveBeenCalled();
     expect(existsSync(join(TEST_DATA_DIR, 'logs', 'runner-errors.log'))).toBe(false);
   });
 
@@ -379,10 +348,6 @@ describe('ensureWorkerStarted startup readiness', () => {
     const marker = readFileSync(join(TEST_DATA_DIR, 'logs', 'runner-errors.log'), 'utf-8');
     expect(marker).toContain('could not be launched');
     expect(marker).toContain('spawn ENOENT');
-    expect(cliTelemetry.captureCliEvent).toHaveBeenCalledWith(
-      'worker_start_failed',
-      expect.objectContaining({ outcome: 'dead', error_category: 'launch_failed' }),
-    );
   });
 });
 

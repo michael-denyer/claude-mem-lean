@@ -34,11 +34,9 @@ describe.skipIf(process.platform === 'win32')('owner-only data directories', () 
   it('writes hook spool entries and their directory owner-only', () => {
     const directory = join(scratch('cmem-spool-'), 'spool');
     const spool = new HookSpool(directory);
-    const entryPath = spool.enqueue('work_state_telemetry', {
+    const entryPath = spool.enqueue('session_end', {
       contentSessionId: 'session-1',
       platformSource: 'claude',
-      eventId: 'event-1',
-      kind: 'instruction',
     });
     expect(modeOf(entryPath)).toBe(0o600);
     expect(modeOf(directory)).toBe(0o700);

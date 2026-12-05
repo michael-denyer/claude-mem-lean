@@ -21,11 +21,10 @@ import { isRecursiveMemoryTool } from '../../shared/memory-retrieval-tools.js';
 export { isRecursiveMemoryTool } from '../../shared/memory-retrieval-tools.js';
 
 /**
- * Soft cap per stored payload field. The Pro hook envelope already truncates
- * `tool_input` / `tool_response` to 16 KB each on the wire
- * (`cowork/PRO-ENDPOINT-SPEC.md`), but the local worker path does not, and a
- * single Read of a large file would otherwise pin megabytes into a table that
- * — unlike `pending_messages` — is never drained. 64 KB keeps the in-row shape
+ * Soft cap per stored payload field. The local worker path does not truncate
+ * `tool_input` / `tool_response`, and a single Read of a large file would
+ * otherwise pin megabytes into a table that — unlike `pending_messages` — is
+ * never drained. 64 KB keeps the in-row shape
  * the plan asked for (no blob sidecar) while bounding growth.
  *
  * Truncated values get a `…[truncated: N bytes]` marker so a reader can tell a

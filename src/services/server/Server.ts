@@ -126,8 +126,8 @@ export interface ServerOptions {
   /** Test hook: /api/ready keep-alive cadence. Default 2000 ms. */
   readyStreamPingIntervalMs?: number;
   getMcpReady: () => boolean;
-  // reason feeds worker_stopped telemetry: 'restart' when the CLI restart
-  // path tags /api/admin/shutdown with ?reason=restart, 'stop' otherwise.
+  // reason: 'restart' when the CLI restart path tags /api/admin/shutdown with
+  // ?reason=restart, 'stop' otherwise.
   onShutdown: (reason?: 'stop' | 'restart') => Promise<void>;
   onRestart: () => Promise<void>;
   workerPath: string;
@@ -624,9 +624,8 @@ export class Server {
     });
 
     this.app.post('/api/admin/shutdown', requireLocalhost, async (req: Request, res: Response) => {
-      // Closed-enum mapping for worker_stopped telemetry: only the exact
-      // 'restart' tag (set by the CLI restart path) upgrades the reason;
-      // anything else stays 'stop'.
+      // Only the exact 'restart' tag (set by the CLI restart path) upgrades the
+      // reason; anything else stays 'stop'.
       const shutdownReason: 'stop' | 'restart' = req.query.reason === 'restart' ? 'restart' : 'stop';
       const isWindowsManaged = process.platform === 'win32' &&
         process.env.CLAUDE_MEM_MANAGED === 'true' &&

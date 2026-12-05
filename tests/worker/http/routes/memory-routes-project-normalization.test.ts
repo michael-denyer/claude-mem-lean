@@ -7,7 +7,6 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeExplicitProject } from '../../../../src/utils/project-name.js';
-import { applyImport, planImport, saveRequestBody } from '../../../../src/npx-cli/commands/import-memory.js';
 import { SessionStore } from '../../../../src/services/sqlite/SessionStore.js';
 import { MemoryRoutes } from '../../../../src/services/worker/http/routes/MemoryRoutes.js';
 import type { DatabaseManager } from '../../../../src/services/worker/DatabaseManager.js';
@@ -190,55 +189,6 @@ describe('POST /api/memory/save project normalization', () => {
       else process.env.CLAUDE_MEM_PROJECT_NAME_SOURCE = previousSource;
       await route.close();
       rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test('completes a multi-note import and replay against the route when --project is an absolute path', async () => {
-    const plan = planImport([
-      { id: 'm1', memory: 'First imported note.', user_id: 'fixture-user', created_at: '2026-11-01T00:00:00Z' },
-      { id: 'm2', memory: 'Second imported note.', user_id: 'fixture-user', created_at: '2026-11-01T00:00:01Z' },
-    ], {
-      provider: 'mem0',
-      account: 'fixture-account',
-      scope: 'fixture-user',
-      project: '/tmp/my-app',
-    });
-    const route = await startSaveRoute();
-    try {
-      const first = await applyImport(plan, note => route.save(JSON.parse(saveRequestBody(note, undefined))));
-      expect(first).toEqual({ imported: 2, existing: 0 });
-      expect(route.observationCount()).toBe(2);
-      expect(route.firstRow().project).toBe('my-app');
-
-      const replay = await applyImport(plan, note => route.save(JSON.parse(saveRequestBody(note, undefined))));
-      expect(replay).toEqual({ imported: 0, existing: 2 });
-      expect(route.observationCount()).toBe(2);
-    } finally {
-      await route.close();
-    }
-  });
-
-  test('refuses an import from an allowed cwd when --project names an excluded absolute destination', async () => {
-    const plan = planImport([
-      { id: 'm1', memory: 'Should not land in excluded destination.', user_id: 'fixture-user', created_at: '2026-11-01T00:00:00Z' },
-    ], {
-      provider: 'mem0',
-      account: 'fixture-account',
-      scope: 'fixture-user',
-      project: '/tmp/secret',
-      cwd: '/tmp/allowed-cwd',
-    });
-    const route = await startSaveRoute('/tmp/secret');
-    try {
-      const refusedImport = applyImport(plan, note => route.save(JSON.parse(saveRequestBody(note, '/tmp/allowed-cwd'))));
-      await expect(refusedImport).rejects.toThrow('CLAUDE_MEM_EXCLUDED_PROJECTS');
-      // The folder is allowed here, so "run it from another folder" alone would be refused
-      // again: the words must also name the --project path and what to do about it.
-      await expect(refusedImport).rejects.toThrow(/--project path/);
-      await expect(refusedImport).rejects.toThrow('name a project that is not excluded');
-      expect(route.observationCount()).toBe(0);
-    } finally {
-      await route.close();
     }
   });
 });

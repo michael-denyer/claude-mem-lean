@@ -330,8 +330,8 @@ export function extractRateLimitInfo(message: unknown): RateLimitInfo | undefine
  * snapshot for the same window did not — or pointed at a different reset
  * time, which means the window was exhausted again after a reset without an
  * `allowed` snapshot in between. The SDK re-sends `rejected` on every request
- * while the wall is up, so this is what keeps `usage_limit_hit` at one event
- * per exhaustion instead of one per observer request.
+ * while the wall is up, so this is what reports one rejection per exhaustion
+ * instead of one per observer request.
  */
 export function isNewRejection(
   previous: RateLimitInfo | undefined,
@@ -358,21 +358,6 @@ function normalizeResetTimeMs(resetsAt: number | undefined): number | undefined 
   return resetsAt < 1e12 ? resetsAt * 1000 : resetsAt;
 }
 
-/**
- * PostHog properties for one `usage_limit_hit` event. Closed enums, a
- * boolean, and one integer — never the provider's message text.
- */
-export function buildUsageLimitHitProps(
-  info: RateLimitInfo,
-  now: number = Date.now(),
-): Record<string, unknown> {
-  return {
-    limit_window: info.rateLimitType ?? 'unknown',
-    overage_status: info.overageStatus ?? 'unknown',
-    is_using_overage: info.isUsingOverage === true,
-    resets_in_minutes: minutesUntilReset(info.resetsAt, now),
-  };
-}
 
 /**
  * Settings that hold the per-window utilization thresholds for subscription

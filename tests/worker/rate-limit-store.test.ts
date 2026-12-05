@@ -7,7 +7,6 @@ import {
   isNewRejection,
   extractRateLimitInfo,
   minutesUntilReset,
-  buildUsageLimitHitProps,
   explainQuotaAbort,
   type RateLimitInfo,
   type RateLimitWindow,
@@ -1196,37 +1195,6 @@ describe('minutesUntilReset', () => {
     expect(minutesUntilReset(FIXED_NOW - 60_000, FIXED_NOW)).toBe(0);
     expect(minutesUntilReset(undefined, FIXED_NOW)).toBeUndefined();
     expect(minutesUntilReset(Number.NaN, FIXED_NOW)).toBeUndefined();
-  });
-});
-
-describe('buildUsageLimitHitProps', () => {
-  it('projects rate_limit_info to closed enums and one integer', () => {
-    expect(
-      buildUsageLimitHitProps(
-        {
-          status: 'rejected',
-          rateLimitType: 'five_hour',
-          resetsAt: FIXED_NOW + 112 * 60_000,
-          overageStatus: 'rejected',
-          isUsingOverage: false,
-        },
-        FIXED_NOW,
-      ),
-    ).toEqual({
-      limit_window: 'five_hour',
-      overage_status: 'rejected',
-      is_using_overage: false,
-      resets_in_minutes: 112,
-    });
-  });
-
-  it('fills unknown for missing enum fields', () => {
-    expect(buildUsageLimitHitProps({ status: 'rejected' }, FIXED_NOW)).toEqual({
-      limit_window: 'unknown',
-      overage_status: 'unknown',
-      is_using_overage: false,
-      resets_in_minutes: undefined,
-    });
   });
 });
 

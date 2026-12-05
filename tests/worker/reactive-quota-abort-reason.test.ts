@@ -4,7 +4,6 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import { SessionRoutes } from '../../src/services/worker/http/routes/SessionRoutes.js';
-import { telemetryBuffer } from '../../src/services/telemetry/buffer.js';
 import {
   OBSERVER_HEALTH_FILENAME,
   OBSERVER_QUOTA_FAILURE_STALE_AFTER_MS,
@@ -144,7 +143,7 @@ describe('reactive provider errors set a preserving abortReason (#3700)', () => 
   });
 
   // Our own per-attempt deadline is a transport pause too, but a distinct one:
-  // booked as a generic transient it was invisible in telemetry and health.
+  // booked as a generic transient it was invisible in health.
   it('marks an expired per-attempt deadline as its own transport pause', async () => {
     const session = makeSession();
 
@@ -235,7 +234,7 @@ describe('the reason actually reaches handleGeneratorExit (#3700)', () => {
  * being billed upstream — looked exactly like ordinary idle aborts, and the
  * session-start warning never fired while nothing was being stored.
  */
-describe('a deadline pause stays visible in telemetry and observer health', () => {
+describe('a deadline pause stays visible in observer health', () => {
   const healthPath = join(paths.dataDir(), OBSERVER_HEALTH_FILENAME);
   let ledgerBefore: string | null;
 
@@ -254,9 +253,9 @@ describe('a deadline pause stays visible in telemetry and observer health', () =
   }
 
   /**
-   * Drive one provider pause through the real generator run and capture its
-   * telemetry turns. `registered` is what the session manager holds under the
-   * session's id when the error lands — by default, the session itself.
+   * Drive one provider pause through the real generator run. `registered` is
+   * what the session manager holds under the session's id when the error
+   * lands — by default, the session itself.
    */
   async function runPause(
     error: unknown,
@@ -278,35 +277,19 @@ describe('a deadline pause stays visible in telemetry and observer health', () =
       {} as never,
       { finalizeSession } as unknown as SessionCompletionHandler,
     );
-    const telemetrySpy = spyOn(telemetryBuffer, 'record').mockImplementation(() => {});
-    try {
-      // Straight to the generator run: provider selection reads real settings
-      // and is not what this test is about.
-      await (routes as unknown as {
-        startGeneratorWithProvider(s: ActiveSession, p: string, src: string, q: null, g: null): Promise<void>;
-      }).startGeneratorWithProvider(session, 'gemini', 'observation', null, null);
-      await session.generatorPromise;
-      const turns = telemetrySpy.mock.calls
-        .filter(([event, id]) => event === 'session_compressed' && id === session.sessionDbId)
-        .map(([, , props]) => props as Record<string, unknown>);
-      return { turns, finalizeSession };
-    } finally {
-      telemetrySpy.mockRestore();
-    }
+    // Straight to the generator run: provider selection reads real settings
+    // and is not what this test is about.
+    await (routes as unknown as {
+      startGeneratorWithProvider(s: ActiveSession, p: string, src: string, q: null, g: null): Promise<void>;
+    }).startGeneratorWithProvider(session, 'gemini', 'observation', null, null);
+    await session.generatorPromise;
+    return { finalizeSession };
   }
 
   it('books a distinct abort reason and a health failure, exactly once, and keeps the session', async () => {
     const priorFailures = readObserverHealth(healthPath)?.consecutiveFailures ?? 0;
 
-    const { turns, finalizeSession } = await runPause(await expiredDeadlineError());
-
-    // One aborted turn with its own reason — never also an error outcome.
-    expect(turns).toHaveLength(1);
-    expect(turns[0]).toMatchObject({
-      outcome: 'aborted',
-      abort_reason: DEADLINE_EXCEEDED_CODE,
-      provider: 'gemini',
-    });
+    const { finalizeSession } = await runPause(await expiredDeadlineError());
 
     const health = readObserverHealth(healthPath)!;
     expect(health.consecutiveFailures).toBe(priorFailures + 1);
@@ -350,12 +333,10 @@ describe('a deadline pause stays visible in telemetry and observer health', () =
   it('keeps any other transient pause out of the ledger', async () => {
     const ledgerBeforeRun = readLedger();
 
-    const { turns } = await runPause(
+    await runPause(
       new ClassifiedProviderError('OpenRouter network error: socket hang up', { kind: 'transient', cause: null }),
     );
 
-    expect(turns).toHaveLength(1);
-    expect(turns[0]).toMatchObject({ outcome: 'aborted', abort_reason: 'none' });
     expect(readLedger()).toBe(ledgerBeforeRun);
   });
 
@@ -365,13 +346,11 @@ describe('a deadline pause stays visible in telemetry and observer health', () =
   it.each([
     ['deleted', () => undefined],
     ['replaced by a new session under the same id', () => makeSession()],
-  ])('keeps the telemetry but not the health failure for a session since %s', async (_label, registered) => {
+  ])('books no health failure for a session since %s', async (_label, registered) => {
     const ledgerBeforeRun = readLedger();
 
-    const { turns } = await runPause(await expiredDeadlineError(), registered);
+    await runPause(await expiredDeadlineError(), registered);
 
-    expect(turns).toHaveLength(1);
-    expect(turns[0]).toMatchObject({ outcome: 'aborted', abort_reason: DEADLINE_EXCEEDED_CODE });
     expect(readLedger()).toBe(ledgerBeforeRun);
   });
 });

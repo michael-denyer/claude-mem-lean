@@ -6,7 +6,6 @@ import { OpenRouterProvider } from '../../../../src/services/worker/OpenRouterPr
 import { selectProviderForGenerator } from '../../../../src/services/worker/provider-dispatch.js';
 import { paths } from '../../../../src/shared/paths.js';
 import { logger } from '../../../../src/utils/logger.js';
-import type { TelegramWrapupFormatterInput } from '../../../../src/services/integrations/TelegramWrapupNotifier.js';
 
 /**
  * The account-owned cmem memory key (cm_pro_…) must never authenticate a
@@ -34,13 +33,17 @@ const ENV_KEYS = [
   'OPENROUTER_BASE_URL',
 ] as const;
 
-const wrapupInput: TelegramWrapupFormatterInput = {
-  sessionDbId: 7,
-  contentSessionId: 'content-7',
-  project: 'cmem-key-lock-test',
-  platformSource: 'claude',
-  summaryText: 'request\ninvestigated\ncompleted',
-};
+/**
+ * One plain-text request through the provider's own config and key gate, the
+ * same gate `startSession` applies before an observer turn.
+ */
+async function sendOneRequest(provider: OpenRouterProvider): Promise<string> {
+  const p = provider as any;
+  const config = p.getConfig();
+  if (!config.apiKey && p.requiresApiKey(config)) throw p.missingApiKeyError();
+  const result = await p.query([{ role: 'user', content: 'request' }], { ...config, plainText: true });
+  return result.content;
+}
 
 /** The mask GET /api/settings returns, which the viewer posts back as-is. */
 function viewerMask(value: string): string {
@@ -139,7 +142,7 @@ describe('the cmem memory key stays with the cmem gateway', () => {
     expect(persisted.CLAUDE_MEM_OPENROUTER_API_KEY).toBe(MEMORY_KEY);
 
     const provider = new OpenRouterProvider({} as any, {} as any);
-    await expect(provider.formatTelegramWrapup(wrapupInput)).rejects.toThrow('OpenRouter API key not configured');
+    await expect(sendOneRequest(provider)).rejects.toThrow('OpenRouter API key not configured');
 
     expect(requests.filter(request => request.authorization?.includes(MEMORY_KEY))).toEqual([]);
     // With no usable key the observer falls through to the Anthropic plan
@@ -151,7 +154,7 @@ describe('the cmem memory key stays with the cmem gateway', () => {
     postSettings({ CLAUDE_MEM_OPENROUTER_API_KEY: viewerMask(MEMORY_KEY) });
 
     const provider = new OpenRouterProvider({} as any, {} as any);
-    await expect(provider.formatTelegramWrapup(wrapupInput)).resolves.toBe('• wrapped up');
+    await expect(sendOneRequest(provider)).resolves.toBe('• wrapped up');
 
     expect(requests).toEqual([{ url: `${GATEWAY_BASE_URL}/chat/completions`, authorization: `Bearer ${MEMORY_KEY}` }]);
   });
@@ -171,7 +174,7 @@ describe('the cmem memory key stays with the cmem gateway', () => {
     });
 
     const provider = new OpenRouterProvider({} as any, {} as any);
-    await expect(provider.formatTelegramWrapup(wrapupInput)).rejects.toThrow('OpenRouter API key not configured');
+    await expect(sendOneRequest(provider)).rejects.toThrow('OpenRouter API key not configured');
     expect(requests.filter(request => request.authorization?.includes(PERSONAL_KEY))).toEqual([]);
   });
 
@@ -179,13 +182,13 @@ describe('the cmem memory key stays with the cmem gateway', () => {
     process.env.CLAUDE_MEM_OPENROUTER_API_KEY = PERSONAL_KEY;
     const provider = new OpenRouterProvider({} as any, {} as any);
 
-    await provider.formatTelegramWrapup(wrapupInput);
+    await sendOneRequest(provider);
     expect(requests).toEqual([{ url: `${GATEWAY_BASE_URL}/chat/completions`, authorization: `Bearer ${MEMORY_KEY}` }]);
 
     // Gateway tuple with no stored key: fail closed rather than borrow it.
     postSettings({ CLAUDE_MEM_OPENROUTER_API_KEY: '' });
     requests = [];
-    await expect(provider.formatTelegramWrapup(wrapupInput)).rejects.toThrow('OpenRouter API key not configured');
+    await expect(sendOneRequest(provider)).rejects.toThrow('OpenRouter API key not configured');
     expect(requests).toEqual([]);
   });
 });

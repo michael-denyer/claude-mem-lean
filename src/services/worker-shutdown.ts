@@ -5,7 +5,7 @@
  *
  * This lives in its own module rather than inside worker-service.ts for the
  * same reason as restart-verify.ts: worker-service.ts drags in a very large
- * dependency graph (bun:sqlite, MCP SDK, telemetry, supervisor, express) and
+ * dependency graph (bun:sqlite, MCP SDK, supervisor, express) and
  * ends with an isMainModule bootstrap, which makes it unsafe to import from
  * `bun test`. WorkerService.shutdown() delegates here with its real
  * dependencies — this module IS the production shutdown logic, not a test
@@ -15,7 +15,7 @@
  *   1. Re-entrancy guard — /api/admin/restart, /api/admin/shutdown, the
  *      signal handler and the idle-exit monitor can all race into shutdown;
  *      only the first wins.
- *   2. Pre-shutdown bookkeeping (watcher/heartbeat/sentinel/telemetry).
+ *   2. Pre-shutdown bookkeeping (watcher/heartbeat).
  *   3. performGracefulShutdown under a hard deadline — it has no global
  *      deadline of its own and session drain has been observed at 35-40s.
  *   4. Force-stop the child commands that must not outlive the worker and
@@ -32,9 +32,7 @@
 import { logger } from '../utils/logger.js';
 
 /**
- * Closed enum for worker_stopped telemetry. Must stay in sync with the
- * shutdown_reason whitelist documentation (scrub.ts / telemetry.mdx):
- * stop = /api/admin/shutdown (CLI `stop`), restart = /api/admin/restart or
+ * Why the worker stopped. stop = /api/admin/shutdown (CLI `stop`), restart = /api/admin/restart or
  * CLI `restart` (tagged ?reason=restart), signal = SIGTERM/SIGINT handler,
  * idle = the idle-exit monitor (the CLAUDE_MEM_IDLE_EXIT_SEC window elapsed
  * with no session activity, queued work, open or recent requests, or AI

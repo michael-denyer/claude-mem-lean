@@ -10,7 +10,7 @@
  */
 
 import path from 'path';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync } from 'fs';
 import { spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import type { Database } from 'bun:sqlite';
@@ -243,69 +243,14 @@ export function buildCodexSessionStartOutput(
   };
 }
 
-// Closed enum for worker_stopped telemetry — definition (and its
-// scrub.ts/telemetry.mdx sync requirements) moved to worker-shutdown.ts, the
-// import-safe shutdown seam. Re-exported here for existing importers.
+// Defined in worker-shutdown.ts, the import-safe shutdown seam. Re-exported
+// here for existing importers.
 export type { WorkerShutdownReason } from './worker-shutdown.js';
-
-// Clean-shutdown sentinel — same marker-file pattern as the one-time markers
-// in ProcessManager.ts (.chroma-cleaned-v10.3). Written in the graceful
-// shutdown path, consumed (read + deleted) at the next startup: sentinel
-// present = previous run stopped cleanly; stale PID file with no sentinel =
-// previous run died without reaching the graceful-shutdown path (crash).
-const CLEAN_SHUTDOWN_SENTINEL_PATH = path.join(DATA_DIR, '.worker-clean-shutdown');
-
-function writeCleanShutdownSentinel(): void {
-  try {
-    ensurePrivateDir(DATA_DIR);
-    writeFileSync(CLEAN_SHUTDOWN_SENTINEL_PATH, new Date().toISOString());
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: sentinel is best-effort crash-detection metadata; a failed write must not abort graceful shutdown. Logged at warn with path; worst case the next boot reports 'crash' instead of 'clean'.
-    if (error instanceof Error) {
-      logger.warn('SYSTEM', 'Failed to write clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, error);
-    } else {
-      logger.warn('SYSTEM', 'Failed to write clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, new Error(String(error)));
-    }
-  }
-}
-
-function readAndClearCleanShutdownSentinel(): string | null {
-  if (!existsSync(CLEAN_SHUTDOWN_SENTINEL_PATH)) return null;
-
-  let contents: string | null = null;
-  try {
-    contents = readFileSync(CLEAN_SHUTDOWN_SENTINEL_PATH, 'utf-8').trim();
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: sentinel read is best-effort crash-detection metadata; startup must proceed even if the sentinel is unreadable. Logged at warn with path; falls through to the delete, and the caller sees contents=null.
-    if (error instanceof Error) {
-      logger.warn('SYSTEM', 'Failed to read clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, error);
-    } else {
-      logger.warn('SYSTEM', 'Failed to read clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, new Error(String(error)));
-    }
-  }
-  try {
-    // Always delete after reading: a stale sentinel would mislabel a later
-    // crash as 'clean'.
-    unlinkSync(CLEAN_SHUTDOWN_SENTINEL_PATH);
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: sentinel delete is best-effort; startup must proceed even if the unlink fails. Logged at warn with path; worst case a stale sentinel mislabels one later crash as 'clean'.
-    if (error instanceof Error) {
-      logger.warn('SYSTEM', 'Failed to remove clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, error);
-    } else {
-      logger.warn('SYSTEM', 'Failed to remove clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, new Error(String(error)));
-    }
-  }
-  return contents;
-}
 
 export class WorkerService implements WorkerRef {
   private readonly deepSearchClient = new DeepSearchClient(DB_PATH);
   private server: Server;
   private startTime: number = Date.now();
-  // Crash detection (worker_started telemetry): derived once at startup from
-  // the previous run's stale PID file + the clean-shutdown sentinel.
-  private previousShutdown: 'clean' | 'crash' | 'unknown' = 'unknown';
-  private previousUptimeSeconds: number | null = null;
   // Whether the local API token guard is mounted, resolved once in the constructor.
   private localApiTokenEnabled: boolean = false;
   private mcpClient: Client;
@@ -746,39 +691,6 @@ export class WorkerService implements WorkerRef {
     }));
   }
 
-  /**
-   * Crash detection for worker_started telemetry. Must run BEFORE
-   * startSupervisor() — whose validateWorkerPidFile() deletes the previous
-   * run's stale PID file — and before writePidFile overwrites it.
-   *   - clean-shutdown sentinel present → previous run stopped gracefully
-   *   - stale PID file present, no sentinel → previous run crashed
-   *   - neither (first run, or the spawner already cleaned the stale PID
-   *     file) → unknown
-   * The sentinel is consumed here so it can never mislabel a later crash.
-   */
-  private detectPreviousShutdown(): void {
-    const stalePidInfo = readPidFile();
-    const sentinelTimestamp = readAndClearCleanShutdownSentinel();
-
-    if (sentinelTimestamp !== null) {
-      this.previousShutdown = 'clean';
-      // Previous uptime = previous run's PID-file startedAt → sentinel write
-      // time. The previous run's in-memory startTime is never persisted, so
-      // the PID file is the only source; omit when either side is missing.
-      const startedAtMs = stalePidInfo ? Date.parse(stalePidInfo.startedAt) : NaN;
-      const stoppedAtMs = Date.parse(sentinelTimestamp);
-      if (Number.isFinite(startedAtMs) && Number.isFinite(stoppedAtMs) && stoppedAtMs >= startedAtMs) {
-        this.previousUptimeSeconds = Math.floor((stoppedAtMs - startedAtMs) / 1000);
-      }
-    } else if (stalePidInfo) {
-      // Crash: the previous run's stop time is unknowable, so
-      // previous_uptime_seconds is deliberately omitted rather than guessed.
-      this.previousShutdown = 'crash';
-    } else {
-      this.previousShutdown = 'unknown';
-    }
-  }
-
   async start(): Promise<void> {
     const port = getWorkerPort();
     // A leftover CLAUDE_MEM_TV_TOKEN with a non-loopback host and no local API
@@ -813,10 +725,6 @@ export class WorkerService implements WorkerRef {
       process.exit(WORKER_BOOT_FAILED_EXIT_CODE);
     }, WORKER_BOOT_BIND_DEADLINE_MS);
 
-    // Must run before startSupervisor(): its validateWorkerPidFile() removes
-    // the dead previous run's stale PID file, which crash detection needs.
-    this.detectPreviousShutdown();
-
     await startSupervisor();
 
     // Log the decision to bind before the call, so the log names the last boot
@@ -845,10 +753,6 @@ export class WorkerService implements WorkerRef {
     });
 
     logger.info('SYSTEM', 'Worker started', { host, port, pid: process.pid });
-    // worker_started telemetry fires at the end of initializeBackground, once
-    // the DB is up: that lets the event carry the install's IDE (read from
-    // session history) as a person property, so IDE-level DAU/retention
-    // breakdowns are non-null for installs that never re-run the installer.
 
     this.initializeBackground().catch((error) => {
       logger.error('SYSTEM', 'Background initialization failed', {}, error as Error);
@@ -1271,11 +1175,6 @@ export class WorkerService implements WorkerRef {
           this.transcriptWatcher = null;
           logger.info('TRANSCRIPT', 'Transcript watcher stopped');
         }
-
-        // Mark this stop as graceful for the next start's crash detection, and
-        // capture worker_stopped BEFORE shutdownTelemetry() — isShutdown drops
-        // any event captured after the flush, by design.
-        writeCleanShutdownSentinel();
       },
       performGracefulShutdown: () => performGracefulShutdown({
         server: this.server.getHttpServer(),

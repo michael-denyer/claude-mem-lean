@@ -8,7 +8,7 @@ import { ApiCorpusAgent } from '../../../src/services/worker/knowledge/ApiCorpus
 import { createCorpusAgent } from '../../../src/services/worker/knowledge/CorpusAgent.js';
 import { CorpusRoutes } from '../../../src/services/worker/http/routes/CorpusRoutes.js';
 import { AppError } from '../../../src/services/server/ErrorHandler.js';
-import { logger } from '../../../src/utils/logger.js';
+import { captureLoggedErrors } from '../../helpers/logged-errors.js';
 import type { CorpusStore } from '../../../src/services/worker/knowledge/CorpusStore.js';
 import type { CorpusFile } from '../../../src/services/worker/knowledge/types.js';
 
@@ -762,8 +762,7 @@ describe('CorpusRoutes with the API corpus agent', () => {
   it('answers 401 PROVIDER_NOT_AUTHENTICATED when the provider refuses', async () => {
     await withSettings(OPENROUTER_SETTINGS, async (settingsPath) => {
       const fetchMock = fakeFetch([providerRefusal(401, 'invalid api key')]);
-      const errorSink = mock(() => {});
-      logger.setErrorSink(errorSink);
+      const logged = captureLoggedErrors();
       try {
         const corpus = createCorpus();
         const { store } = createStore(corpus);
@@ -779,10 +778,10 @@ describe('CorpusRoutes with the API corpus agent', () => {
         expect(res.statusCode).toBe(401);
         expect((res.jsonBodies[0] as { code?: string }).code).toBe('PROVIDER_NOT_AUTHENTICATED');
         // A provider that refuses is the owner's problem, not a server fault.
-        expect(errorSink).not.toHaveBeenCalled();
+        expect(logged.errors).toEqual([]);
         expect(fetchMock.calls).toHaveLength(1);
       } finally {
-        logger.setErrorSink(null);
+        logged.restore();
         fetchMock.restore();
       }
     });

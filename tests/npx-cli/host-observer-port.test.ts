@@ -9,7 +9,7 @@ import {
   probeHostObserverPort,
   probeHostObserverPortSync,
   resolveHostObserverPort,
-} from '../../src/npx-cli/cmem-memory-credentials.js';
+} from '../../src/npx-cli/provider-settings.js';
 
 function listen(server: http.Server): Promise<number> {
   return new Promise((resolve, reject) => {

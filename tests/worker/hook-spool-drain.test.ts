@@ -19,7 +19,6 @@ let loggerSpies: Array<ReturnType<typeof spyOn>> = [];
 let sessionManager: {
   queueObservation: ReturnType<typeof mock>;
   queueSummarize: ReturnType<typeof mock>;
-  requestSessionWrapup: ReturnType<typeof mock>;
   getSession: () => undefined;
 };
 let eventBroadcaster: {
@@ -46,7 +45,6 @@ beforeEach(() => {
   sessionManager = {
     queueObservation: mock(async () => {}),
     queueSummarize: mock(async () => {}),
-    requestSessionWrapup: mock(async () => {}),
     getSession: () => undefined,
   };
   eventBroadcaster = {
@@ -92,7 +90,6 @@ describe('drainHookSpool', () => {
 
     expect(await drainHookSpool(spool)).toEqual({ drained: 3, retained: 0, quarantined: 0, expired: 0 });
     expect(store.findSessionDbIdByContentSessionId('deleted-session', 'claude')).toBeNull();
-    expect(sessionManager.requestSessionWrapup).not.toHaveBeenCalled();
     expect(store.getAdvisorCalls(0, 10).items).toEqual([]);
     expect(store.getDeliverable(1)).toBeNull();
   });
@@ -151,7 +148,6 @@ describe('drainHookSpool', () => {
     expect(sessionManager.queueObservation).not.toHaveBeenCalled();
     expect(sessionDbId).not.toBeNull();
     expect(sessionManager.queueSummarize).not.toHaveBeenCalled();
-    expect(sessionManager.requestSessionWrapup).toHaveBeenCalledWith(sessionDbId);
     expect(store.getAdvisorCalls(0, 10).items.map(call => call.tool_use_id)).toEqual(['srvtoolu_1']);
     expect(store.getDeliverable(1)).toMatchObject({ project: 'repo', content_session_id: 'session-a', bucket_path: bucketPath, kind: 'page' });
     expect(store.getDeliverable(2)).toBeNull();
@@ -184,7 +180,6 @@ describe('drainHookSpool', () => {
     expect((await drainHookSpool(spool)).retained).toBe(1);
     store.createSDKSession('late-init', 'project', 'prompt', undefined, 'claude');
     expect((await drainHookSpool(spool)).drained).toBe(1);
-    expect(sessionManager.requestSessionWrapup).toHaveBeenCalledTimes(1);
   });
 
   it('expires unknown session-end metadata after the init grace period', async () => {
@@ -192,7 +187,6 @@ describe('drainHookSpool', () => {
     spool.enqueue('session_end', { contentSessionId: 'unknown', platformSource: 'claude' },
       Date.now() - HOOK_SPOOL_SESSION_END_UNKNOWN_GRACE_MS - 1);
     expect((await drainHookSpool(spool)).expired).toBe(1);
-    expect(sessionManager.requestSessionWrapup).not.toHaveBeenCalled();
   });
 
   it('prunes old receipts without calling inference', async () => {

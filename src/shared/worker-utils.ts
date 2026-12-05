@@ -2132,25 +2132,15 @@ function parseHookFailureState(parsed: Partial<HookFailureState>): HookFailureSt
 }
 
 function readHookFailureState(): HookFailureState {
-  return readHookFailureStateWithWriter().state;
-}
-
-/**
- * preLatchWriter: the file has no thresholdTripped field, so a claude-mem
- * version older than the latch wrote it last. Its count can span an outage
- * that started on that older version.
- */
-function readHookFailureStateWithWriter(): { state: HookFailureState; preLatchWriter: boolean } {
   try {
     const parsed = JSON.parse(readFileSync(getHookFailuresPath(), 'utf-8')) as Partial<HookFailureState>;
-    const state = parseHookFailureState(parsed);
-    return { state, preLatchWriter: state.consecutiveFailures > 0 && parsed.thresholdTripped === undefined };
+    return parseHookFailureState(parsed);
   } catch {
     // [ANTI-PATTERN IGNORED]: the failure-counter state file is optional and
     // absent (ENOENT) on every hook run until the first worker failure, so
     // logging here would fire on effectively every healthy invocation; the
     // recovery is the zeroed default state below.
-    return { state: { consecutiveFailures: 0, lastFailureAt: 0, thresholdTripped: false }, preLatchWriter: false };
+    return { consecutiveFailures: 0, lastFailureAt: 0, thresholdTripped: false };
   }
 }
 
@@ -2276,10 +2266,8 @@ export async function recordWorkerUnreachable(): Promise<number> {
 
   let next: HookFailureState;
   let shouldEscalate = false;
-  let preLatchState = false;
   try {
-    const { state, preLatchWriter } = readHookFailureStateWithWriter();
-    preLatchState = preLatchWriter;
+    const state = readHookFailureState();
     next = {
       consecutiveFailures: state.consecutiveFailures + 1,
       lastFailureAt: Date.now(),
