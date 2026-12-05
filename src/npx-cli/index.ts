@@ -9,7 +9,6 @@
 import { parseArgs, styleText } from 'node:util';
 import { readPluginVersion } from './utils/paths.js';
 import type { InstallOptions } from './commands/install.js';
-import { resolveInstallerProviderChoice } from './installer-provider-choice.js';
 
 const args = process.argv.slice(2);
 const firstArg = args[0]?.toLowerCase() ?? '';
@@ -33,7 +32,7 @@ ${styleText('bold', 'Install Commands')} (no Bun required):
   ${styleText('cyan', 'npx claude-mem install')}              Interactive install (also puts the claude-mem hook launcher on PATH)
   ${styleText('cyan', 'npx claude-mem install --ide <id>')}   Install for specific IDE
   ${styleText('cyan', 'npx claude-mem install --ide dsh --dsh-profile <name>')}   Install DeepSeek Harness (default profile: web)
-  ${styleText('cyan', 'npx claude-mem install --provider claude|codex|gemini|openrouter|host')}   Set LLM provider explicitly. codex, gemini and openrouter need a cmem.ai sign-in in a browser; claude and host need no claude-mem account
+  ${styleText('cyan', 'npx claude-mem install --provider claude|codex|gemini|openrouter|host')}   Set LLM provider explicitly. None of them needs a claude-mem account
   ${styleText('cyan', 'npx claude-mem install --model <id>')}   Set Claude or Codex model (when provider=claude|codex)
   ${styleText('cyan', 'npx claude-mem install --no-auto-start')}   Skip worker auto-start at the end
   ${styleText('cyan', 'npx claude-mem install --disable-auto-memory')}   Explicitly disable Claude Code native auto-memory
@@ -51,7 +50,6 @@ ${styleText('bold', 'Runtime Commands')} (requires Bun, delegates to installed p
   ${styleText('cyan', 'npx claude-mem restart')}              Restart worker service
   ${styleText('cyan', 'npx claude-mem status')}               Show worker status
   ${styleText('cyan', 'npx claude-mem doctor')}               Diagnose install/runtime health (bun, uv, hook launcher, worker)
-  ${styleText('cyan', 'npx claude-mem telemetry status|enable|disable')}   Manage anonymous telemetry (on by default, opt-out)
   ${styleText('cyan', 'npx claude-mem server start')}         Start server service
   ${styleText('cyan', 'npx claude-mem server stop')}          Stop server service
   ${styleText('cyan', 'npx claude-mem server restart')}       Restart server service
@@ -67,8 +65,6 @@ ${styleText('bold', 'Runtime Commands')} (requires Bun, delegates to installed p
   ${styleText('cyan', 'npx claude-mem backup run|status|list')}   Manage local DB snapshots
   ${styleText('cyan', 'npx claude-mem restore <file>')}       Restore the DB from a snapshot
   ${styleText('cyan', 'npx claude-mem import chats --workspace | <file or folder> [--apply]')}    Preview or replay the last 30 days of chat history into dated observations
-  ${styleText('cyan', 'npx claude-mem import --from mem0 --source-account <label> --user <id> --project <name>')}   Import Mem0 memories (MEM0_API_KEY)
-  ${styleText('cyan', 'npx claude-mem import --from supermemory --source-account <label> --namespace <id> --project <name>')}   Import Supermemory memories (SUPERMEMORY_API_KEY); add --documents for source text, --platform <host> for a host other than Claude Code, or --dry-run to preview
   ${styleText('cyan', 'npx claude-mem transcript watch')}     Start transcript watcher
   ${styleText('cyan', 'npx claude-mem memory ingest [--source <dir> | --all] [--dry-run] [--require-cwd]')}   Import Claude Code auto-memory notes as observations
   ${styleText('cyan', 'npx claude-mem antigravity-cli install|status|uninstall')}   Manage Antigravity CLI hooks + MCP config
@@ -131,22 +127,11 @@ function parseInstallOptions(argv: string[]): InstallOptions {
     process.exit(1);
   }
   const ide = flag('ide');
-  let resolvedProvider = provider as InstallOptions['provider'];
-  // Non-TTY grok-bot: CMEM Pro is the user default. The 'cmem' sentinel is
-  // prompt-only (install.ts maps it to openrouter + cmem-observer + OAuth).
-  // Interactive installs still get the CMEM/Claude prompt. `--provider host`
-  // stays an explicit loopback-shim opt-in.
-  if (!resolvedProvider && process.stdin.isTTY !== true) {
-    const implicit = resolveInstallerProviderChoice({ ide });
-    if (implicit) {
-      resolvedProvider = implicit as InstallOptions['provider'];
-    }
-  }
+  const resolvedProvider = provider as InstallOptions['provider'];
   return {
     ide,
     provider: resolvedProvider,
-    // Both the explicit flag and the grok-bot implicit cmem default are
-    // explicit product choices; install.ts only defaults when this is unset.
+    // install.ts only defaults when this is unset.
     providerSource: resolvedProvider ? 'flag' : undefined,
     model: flag('model'),
     noAutoStart: values['no-auto-start'] === true,
@@ -164,29 +149,11 @@ const HELP_AWARE_COMMANDS = new Set([
   '', 'install', 'update', 'upgrade', 'uninstall', 'remove', 'repair', 'prune',
   'start', 'stop', 'restart', 'status', 'doctor', 'mcp', 'hook',
   'adopt', 'cleanup',
-  'memory', 'import', 'telemetry', 'project', 'backup', 'restore', 'server', 'worker', 'transcript',
+  'memory', 'import', 'project', 'backup', 'restore', 'server', 'worker', 'transcript',
   'gemini', 'kimi', 'hermes', 'imessage', 'aider', 'devin', 'zcode', 'mcode', 'muse-code', 'antigravity-cli', 'pi', 't3code', 't3-code', 't3', 'grok',
 ]);
 
 async function main(): Promise<void> {
-  // Sent alongside the command, not before it, so a slow network never delays
-  // the command; awaited after it, and captureCliEvent bounds itself to one
-  // 2s timeout. A command that calls process.exit before the post finishes
-  // loses this event, which is accepted. Opt-out returns before any network
-  // call. Install, update, uninstall, hook and start already have their own
-  // events and are not counted here.
-  const feature = cliCommandFeature(command);
-  const cliCommandCapture = feature && !(HELP_AWARE_COMMANDS.has(command) && args.slice(1).some((arg) => arg === '--help' || arg === '-h'))
-    ? captureCliEvent('cli_command', { feature })
-    : undefined;
-  try {
-    await runCommand();
-  } finally {
-    await cliCommandCapture;
-  }
-}
-
-async function runCommand(): Promise<void> {
   // `uninstall --help` must show help, not run the uninstall.
   if (HELP_AWARE_COMMANDS.has(command) && args.slice(1).some((arg) => arg === '--help' || arg === '-h')) {
     printHelp();
@@ -200,9 +167,8 @@ async function runCommand(): Promise<void> {
         runHistoricalChatImportCommand(args.slice(2));
         break;
       }
-      const { runImportCommand } = await import('./commands/import-memory.js');
-      await runImportCommand(args.slice(1));
-      break;
+      console.error('Usage: npx claude-mem import chats --workspace | <file or folder> [--apply]');
+      process.exit(1);
     }
     case '':
     case 'install': {
@@ -275,12 +241,6 @@ async function runCommand(): Promise<void> {
     case 'prune': {
       const { runPruneCommand } = await import('./commands/prune.js');
       await runPruneCommand(args.slice(1));
-      break;
-    }
-
-    case 'telemetry': {
-      const { runTelemetryCommand } = await import('./commands/telemetry.js');
-      await runTelemetryCommand(args.slice(1));
       break;
     }
 

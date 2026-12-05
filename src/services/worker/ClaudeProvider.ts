@@ -76,8 +76,8 @@ export function __resetEffortHintLatchForTesting(): void {
 }
 
 /**
- * The registry session id a standalone observer SDK call (field compression,
- * Telegram wrap-up) is registered under: the session id negated. The child is
+ * The registry session id a standalone observer SDK call (field compression)
+ * is registered under: the session id negated. The child is
  * a STANDALONE_SDK_PROCESS_TYPE record, which is what keeps it from stopping,
  * or being stopped by, the generation and the session's other standalone
  * calls. The negated id gives it its own OBSERVER_SESSIONS_DIR/<id> working
@@ -1125,7 +1125,7 @@ export class ClaudeProvider {
       /**
        * Stream partial messages (`includePartialMessages: true`) so condense
        * calls can track thinking tokens and reply text live (#6503). Absent on
-       * non-condense callers such as the Telegram wrap-up.
+       * non-condense callers.
        */
       includePartialMessages?: boolean;
       /**
@@ -1325,28 +1325,6 @@ export class ClaudeProvider {
     );
     if (!condensed) return null;
     return { text: condensed.text, truncated: condensed.stopReason === 'max_tokens' };
-  }
-
-  /** Format a stored summary through the same hardened Claude SDK path as summaries. */
-  async formatTelegramWrapup(
-    input: TelegramWrapupFormatterInput,
-    activeModelId?: string,
-  ): Promise<string> {
-    const claudePath = await findClaudeExecutable('SDK');
-    const modelId = activeModelId ?? this.getSummaryModelId();
-    const reply = await this.runStandaloneObserverPrompt(
-      buildTelegramWrapupPrompt(input.summaryText),
-      input,
-      modelId,
-      claudePath,
-    );
-    const text = reply?.text;
-    if (!text?.trim()) {
-      const error = new Error('Claude returned no text for the Telegram wrap-up');
-      logger.error('TELEGRAM', error.message, { sessionId: input.sessionDbId, model: modelId }, error);
-      throw error;
-    }
-    return text;
   }
 
   private async *createMessageGenerator(

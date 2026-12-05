@@ -2186,34 +2186,6 @@ function getFailLoudThreshold(): number {
 }
 
 /**
- * Closed enum of hook handler names allowed as the `hook_type` telemetry
- * property. Mirrors the scrub whitelist comment (scrub.ts), the CLI
- * disclosure (npx-cli/commands/telemetry.ts), and docs/public/telemetry.mdx —
- * never widen one without the others. Events outside this set (user-message,
- * file-edit) simply omit hook_type.
- */
-const TELEMETRY_HOOK_TYPES = ['context', 'session-init', 'observation', 'summarize', 'session-end', 'file-context'] as const;
-export type TelemetryHookType = (typeof TELEMETRY_HOOK_TYPES)[number];
-
-let activeHookType: TelemetryHookType | null = null;
-
-/**
- * Record which hook event this short-lived hook process is executing, so the
- * fail-loud counter can tag its threshold-gated hook_failed telemetry.
- * Called once at hookCommand entry; values outside the closed enum are
- * dropped (never free text).
- */
-export function setActiveHookType(event: string): void {
-  activeHookType = (TELEMETRY_HOOK_TYPES as readonly string[]).includes(event)
-    ? (event as TelemetryHookType)
-    : null;
-}
-
-export function getActiveHookType(): TelemetryHookType | null {
-  return activeHookType;
-}
-
-/**
  * The worker-outage notice. The worker is an optional background service, so
  * the notice only ever informs: it says memory is degraded, that nothing was
  * blocked, and how to recover. When this hook process diagnosed an orphaned
@@ -2279,42 +2251,11 @@ export function resetWorkerUnreachableState(): void {
 }
 
 /**
- * True while a claimed auto-update supervisor may be restarting the worker on
- * purpose (#6450): readInFlightAttempt judges the attempt 'running' and, when
- * the attempt recorded how long it may run (supervisorDeadlineMs), it is still
- * within that deadline. Without the field, readInFlightAttempt's live-pid
- * ceiling still bounds it. During that window unreachable hooks should not
- * trip the outage latch. Any read failure fails open to false so real outages
- * still escalate.
- */
-function isAutoUpdateInFlight(): boolean {
-  try {
-    const { state } = readAutoUpdateStateFile(path.join(DATA_DIR, AUTO_UPDATE_STATE_FILENAME));
-    const attempt = state.inFlightAttempt;
-    if (attempt === null) return false;
-    // Unclaimed (no supervisorPid): the supervisor records its pid before it
-    // runs anything (auto-update-apply.ts claimInFlightAttempt) and only its
-    // installer stops the worker, so an unclaimed attempt never stopped it.
-    if (attempt.supervisorPid === null) return false;
-    const now = Date.now();
-    if (readInFlightAttempt(attempt, now, isProcessAlive) !== 'running') return false;
-    return attempt.supervisorDeadlineMs === undefined
-      || Math.abs(now - attempt.startedAt) <= attempt.supervisorDeadlineMs;
-  } catch (error: unknown) {
-    logger.debug('SYSTEM', 'Could not read auto-update state; treating worker outage normally', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return false;
-  }
-}
-
-/**
  * Count one worker-unreachable hook. Never blocks and never exits: a memory
  * outage must not stop the user's prompt, Read or Stop (plan-17 step 2).
  *
  * When the count first reaches the fail-loud threshold, the latch trips once
- * per outage: send hook_failed telemetry and write the notice to stderr as an
- * operator diagnostic. The user sees the notice through
+ * per outage: write the notice to stderr as an operator diagnostic. The user sees the notice through
  * consumeWorkerOutageNotice on the next synchronous hook.
  */
 export async function recordWorkerUnreachable(): Promise<number> {
@@ -2326,15 +2267,6 @@ export async function recordWorkerUnreachable(): Promise<number> {
       return readHookFailureState().consecutiveFailures;
     }
     workerUnreachableRecordedThisProcess = true;
-  }
-
-  // An in-flight auto-update restarts the worker on purpose (#6450): skip
-  // counting and escalating while its supervisor is still running, so open
-  // sessions are not told to run `npx claude-mem restart` during a planned
-  // restart. Once the attempt finishes, its supervisor is gone, or it passes
-  // its recorded deadline, unreachable hooks count and escalate normally.
-  if (isAutoUpdateInFlight()) {
-    return readHookFailureState().consecutiveFailures;
   }
 
   const lockToken = await acquireHookFailureLock();
@@ -2364,14 +2296,6 @@ export async function recordWorkerUnreachable(): Promise<number> {
   }
 
   if (shouldEscalate) {
-    // hook_failed distress signal. The inter-process lock above makes the
-    // read/check/latch/write transition exclusive, and the latched state is
-    // durable before telemetry. The lock is deliberately released before any
-    // side effect. Awaited so the hook process cannot exit mid-POST;
-    // captureCliEvent never throws and is hard-capped at 2s, so this cannot
-    // hang the hook. Closed-enum/count props only — never error text.
-    // Transport is the direct CLI POST, never the worker API (the defining
-    // failure here IS "worker unreachable").
     // DIAGNOSTIC only (stderr, bypassing the hook's stderr buffer). This used
     // to be emitBlockingError, whose exit 2 blocked the user's prompt on
     // UserPromptSubmit and denied Read on PreToolUse (#2966, #3481, #3523).

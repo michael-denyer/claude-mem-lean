@@ -369,8 +369,7 @@ export async function startGeneratorWithProvider(
         // The single error-level line for a classified provider failure:
         // code, message, action, link, and request id — same words the
         // gateway sent. Pass the rendered string (not the Error): classified
-        // errors are user-state (quota/auth/rate-limit), not bugs, so the
-        // errorSink/captureException isn't fired for them at all.
+        // errors are user-state (quota/auth/rate-limit), not bugs.
         logger.error('SESSION', 'Observer failed', {
           sessionId: session.sessionDbId,
           provider,

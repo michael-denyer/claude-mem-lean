@@ -119,17 +119,6 @@ function deepMerge(base, override) {
   return result;
 }
 
-function splitCsv(value) {
-  return String(value ?? '')
-    .split(',')
-    .map(item => item.trim())
-    .filter(Boolean);
-}
-
-function mergeCsv(existing, additions) {
-  return [...new Set([...splitCsv(existing), ...additions])].join(',');
-}
-
 function requireString(value, label, allowEmpty = false) {
   if (typeof value !== 'string' || (!allowEmpty && value.trim().length === 0)) {
     fail(`${label} must be ${allowEmpty ? 'a string' : 'a non-empty string'}`);
@@ -170,9 +159,9 @@ function validateMergedMode(mode) {
 
 function atomicWriteJson(filePath, value, mode = 0o600) {
   mkdirSync(path.dirname(filePath), { recursive: true });
-  // Random name + exclusive create, the same write configure-telegram.mjs uses:
-  // a predictable pid-suffixed temp can be pre-planted as a symlink, and this
-  // write carries the full settings file, including the Telegram bot token.
+  // Random name + exclusive create: a predictable pid-suffixed temp can be
+  // pre-planted as a symlink, and this write carries the full settings file,
+  // which can hold provider API keys.
   const tempPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${randomUUID()}.tmp`);
   writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode, flag: 'wx' });
   chmodSync(tempPath, mode);
@@ -189,7 +178,7 @@ function timestamp() {
 }
 
 const args = parseArgs(process.argv.slice(2));
-if (!args.mode) fail('usage: install-mode.mjs --mode <draft.json> [--mode-id <id>] [--telegram-types <csv>] [--telegram-concepts <csv>] [--dry-run]');
+if (!args.mode) fail('usage: install-mode.mjs --mode <draft.json> [--mode-id <id>] [--dry-run]');
 
 const sourcePath = path.resolve(args.mode);
 if (!existsSync(sourcePath)) fail(`draft mode file not found: ${sourcePath}`);
@@ -225,15 +214,8 @@ if (inheritanceParts.length === 2) {
 
 validateMergedMode(merged);
 
-const typeIds = new Set(merged.observation_types.map(item => item.id));
-const conceptIds = new Set(merged.observation_concepts.map(item => item.id));
-const telegramTypes = splitCsv(args['telegram-types']);
-const telegramConcepts = splitCsv(args['telegram-concepts']);
-for (const type of telegramTypes) if (!typeIds.has(type)) fail(`Telegram trigger type is not in this mode: ${type}`);
-for (const concept of telegramConcepts) if (!conceptIds.has(concept)) fail(`Telegram trigger concept is not in this mode: ${concept}`);
-
 if (args['dry-run']) {
-  console.log(JSON.stringify({ ok: true, dryRun: true, modeId, sourcePath, destinationPath, telegramTypes, telegramConcepts }, null, 2));
+  console.log(JSON.stringify({ ok: true, dryRun: true, modeId, sourcePath, destinationPath }, null, 2));
   process.exit(0);
 }
 
@@ -257,11 +239,6 @@ if (existsSync(settingsPath)) {
   chmodSync(settingsBackup, 0o600);
 }
 if (!args['no-activate']) settings.CLAUDE_MEM_MODE = modeId;
-if (telegramTypes.length > 0 || telegramConcepts.length > 0) {
-  settings.CLAUDE_MEM_TELEGRAM_ENABLED = 'true';
-  settings.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES = mergeCsv(settings.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES, telegramTypes);
-  settings.CLAUDE_MEM_TELEGRAM_TRIGGER_CONCEPTS = mergeCsv(settings.CLAUDE_MEM_TELEGRAM_TRIGGER_CONCEPTS, telegramConcepts);
-}
 atomicWriteJson(settingsPath, settings);
 
 console.log(JSON.stringify({
@@ -270,7 +247,5 @@ console.log(JSON.stringify({
   modeName: merged.name,
   installedAt: destinationPath,
   activated: !args['no-activate'],
-  telegramTypes,
-  telegramConcepts,
   backups: { mode: modeBackup, settings: settingsBackup },
 }, null, 2));

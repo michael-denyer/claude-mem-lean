@@ -25,6 +25,12 @@ import { clipUtf16 } from '../../shared/relayed-text.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { withoutLoadedRulesPointer } from '../../shared/claude-code-rules-import.js';
 import { providersMappedBySource } from '../../shared/provider-by-source.js';
+import {
+  cmemGatewayRole,
+  hasShownProFallbackNotice,
+  markProFallbackNoticeShown,
+  proFallbackNotice,
+} from '../../shared/cmem-gateway.js';
 import { resolveRuntimeContext, type ServerRuntimeContext } from '../../services/hooks/runtime-selector.js';
 import type { ContextInput } from '../../services/context/types.js';
 import { serverSessionStartBudgetMs } from '../../shared/host-hook-limits.js';
@@ -343,13 +349,6 @@ export const contextHandler: EventHandler = {
     const settings = loadFromFileOnce();
     const runtime = resolveRuntimeContext();
 
-    // Disclosures belong to the user, including with the timeline banner off.
-    // Consume only when returning a result, so a failed async read cannot mark
-    // an undelivered disclosure as shown. Other hosts use their installer flow.
-    const userNotice = (workerNotice: string | null = null): string | null => [
-      workerNotice,
-      input.platform === 'claude-code' ? consumeTelemetryNotice() : null,
-    ].filter(Boolean).join('\n\n') || null;
     const noticeOnlyResult = (notice: string | null): HookResult => ({
       ...emptyResult,
       ...(notice ? { systemMessage: notice } : {}),
@@ -533,7 +532,7 @@ export const contextHandler: EventHandler = {
     } catch (error) {
       if (input.platform !== 'claude-code' || !isWorkerUnavailableError(error)) throw error;
       await recordWorkerUnreachable();
-      return noticeOnlyResult(userNotice(await consumeWorkerOutageNotice(input.sessionId)));
+      return noticeOnlyResult(await consumeWorkerOutageNotice(input.sessionId));
     }
     if (showLastMessage && isWorkerFallback(contextResult)) {
       const cachedFallback = readCachedRender(false);
@@ -545,7 +544,7 @@ export const contextHandler: EventHandler = {
     if (isWorkerFallback(contextResult)) {
       // SessionStart context is synchronous, so a systemMessage here is shown
       // to the user: the once-per-session worker-outage notice, if any.
-      return noticeOnlyResult(userNotice(await consumeWorkerOutageNotice(input.sessionId)));
+      return noticeOnlyResult(await consumeWorkerOutageNotice(input.sessionId));
     }
 
     let additionalContext: string;
@@ -557,7 +556,7 @@ export const contextHandler: EventHandler = {
       additionalContext = '';
     } else {
       logger.warn('HOOK', 'Context response was not a string', { type: typeof contextResult });
-      return { ...emptyResult, systemMessage: userNotice() ?? undefined };
+      return emptyResult;
     }
 
     let coloredTimeline = '';
@@ -594,7 +593,7 @@ export const contextHandler: EventHandler = {
     const displayContent = coloredTimeline || (platform === 'antigravity-cli' ? additionalContext : '');
 
     const showsBanner = showTerminalOutput && Boolean(displayContent);
-    const notice = userNotice([timelineSkipNotice, workerOutageNotice].filter(Boolean).join('\n\n') || null);
+    const notice = [timelineSkipNotice, workerOutageNotice].filter(Boolean).join('\n\n') || null;
     // Claude Code's session-start card named a file: once the banner is in it
     // the card draws it, and the hook message carries only the notices.
     // The card is placed when Claude Code keeps the row that holds the hooks'

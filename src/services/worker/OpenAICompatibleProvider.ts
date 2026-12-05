@@ -80,7 +80,7 @@ export interface ProviderQueryResult {
  * provider ignores it.
  */
 export interface ObserverRequestLabel {
-  kind: 'init' | 'observation' | 'summary' | 'field_compression' | 'telegram_wrapup';
+  kind: 'init' | 'observation' | 'summary' | 'field_compression';
   /** anonymousSessionId() of the observed session. */
   sessionId: string;
   /**
@@ -282,34 +282,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
    */
   protected resolveSummaryModel(config: TConfig, settings: SettingsDefaults): string {
     return resolveSummaryTierModel(config.model, settings, config.summaryModel);
-  }
-
-  /** Format a stored summary through this provider's normal summary-model query path. */
-  async formatTelegramWrapup(
-    input: TelegramWrapupFormatterInput,
-    activeModelId?: string,
-  ): Promise<string> {
-    const config = this.getConfig();
-    if (!config.apiKey && this.requiresApiKey(config)) {
-      throw this.missingApiKeyError();
-    }
-    const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
-    const model = this.resolveSummaryModel({ ...config, model: activeModelId ?? config.model }, settings);
-    const summaryConfig = { ...config, model, plainText: true };
-    const result = await this.query(
-      [{ role: 'user', content: buildTelegramWrapupPrompt(input.summaryText) }],
-      summaryConfig,
-      undefined,
-      undefined,
-      undefined,
-      { kind: 'telegram_wrapup', sessionId: anonymousSessionId(input.contentSessionId) },
-    );
-    if (!result.content?.trim()) {
-      const error = new Error(`${this.providerName} returned no text for the Telegram wrap-up`);
-      logger.error('TELEGRAM', error.message, { sessionId: input.sessionDbId, model }, error);
-      throw error;
-    }
-    return result.content;
   }
 
   /** Estimate token count for a single message body. */

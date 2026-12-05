@@ -227,14 +227,7 @@ async function observe(args: string[], startIfNeeded: boolean): Promise<number> 
     focusFor: guid => selection.focusFor(guid),
     clock: 'wall',
     excludedProjects: await excludedProjects(),
-    onWindow: recordMessageWindow('mac'),
   });
-  const observed = selection.observedChats();
-  const sessionShape = {
-    source: 'mac' as const,
-    dry_run: Boolean(values['dry-run']),
-    ...selectionProperties(observed, guid => Boolean(selection.focusFor(guid)?.trim()), Boolean(selection.file.defaultFocus?.trim())),
-  };
 
   const status = () => out.event({
     type: 'status',

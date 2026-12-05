@@ -44,24 +44,15 @@ const SECRET_SETTING_KEYS = new Set([
   'CLAUDE_MEM_OPENAI_COMPAT_API_KEY',
   'CLAUDE_MEM_OPENAI_COMPAT_API_KEYS',
   'CLAUDE_MEM_CHROMA_API_KEY',
-  'CLAUDE_MEM_TELEGRAM_BOT_TOKEN',
-  'CLAUDE_MEM_TELEGRAM_WRAPUP_ROUTES',
   'CLAUDE_MEM_SERVER_API_KEY',
   'CLAUDE_MEM_SERVER_BETA_API_KEY',
   'CLAUDE_MEM_LOCAL_API_TOKEN',
   'CLAUDE_MEM_WORKER_INGEST_TOKEN',
-  'CLAUDE_MEM_PRO_MEMORY_KEY',
   'CLAUDE_MEM_REDIS_URL',
   // Brainbeat webhook: the shared secret, and the URL (it can carry userinfo
   // or query tokens). Both are file/env only — never on the POST whitelist.
   'CLAUDE_MEM_GROK_BOT_WEBHOOK_SECRET',
   'CLAUDE_MEM_GROK_BOT_WEBHOOK_URL',
-  'CLAUDE_MEM_NOTION_TOKEN',
-  // Contact details, not credentials, but this GET answers any localhost page.
-  // The viewer never shows them, and HTTP cannot write them.
-  'CLAUDE_MEM_ONLINE_SIGNUP_EMAIL',
-  'CLAUDE_MEM_ONLINE_SIGNUP_NOTE',
-  'CLAUDE_MEM_PRO_TRIAL_EMAIL',
 ]);
 
 function maskSecretString(value: string): string {
@@ -130,13 +121,7 @@ function withoutEnvironmentEchoes(posted: Record<string, unknown>, settingsPath:
 // every secret live — an HTTP-writable redirect hands them to any caller that
 // reaches the API. CLAUDE_MEM_WORKER_HOST decides the bind interface; changing
 // it remotely could re-expose the worker on a non-loopback address without
-// the local API token ever being written. The auto-update pair
-// decides what the installer runs on this machine:
-// CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL names the file that picks the
-// version `npx claude-mem@<version> update` installs (the updater reads it
-// from the file alone, never the environment: auto-update-check.ts
-// readAutoUpdateSettings), and CLAUDE_MEM_AUTO_UPDATE decides whether that
-// runs at all. Provider endpoints also choose where stored credentials and
+// the local API token ever being written. Provider endpoints also choose where stored credentials and
 // prompt content go; the compatible preset supplies that destination when
 // its explicit base URL is empty, so it has the same boundary.
 // CLAUDE_MEM_LOCAL_API_TOKEN is the credential the local-api-token mode checks; a
@@ -156,8 +141,6 @@ export const FILE_ONLY_SETTING_KEYS = new Set([
   // Chroma index, while the open viewer still talks to the old port. Same
   // boundary as CLAUDE_MEM_WORKER_HOST: edit settings.json, restart the worker.
   'CLAUDE_MEM_WORKER_PORT',
-  'CLAUDE_MEM_AUTO_UPDATE',
-  'CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL',
   'CLAUDE_MEM_OPENROUTER_BASE_URL',
   'CLAUDE_MEM_OPENAI_COMPAT_BASE_URL',
   'CLAUDE_MEM_OPENAI_COMPAT_PRESET',
@@ -328,7 +311,6 @@ export class SettingsRoutes extends BaseRouteHandler {
       // The viewer's "Keep images" switch. Inference stays file/env only: it
       // sends images to a paid model and has no switch.
       'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED',
-      'CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS',
       'CLAUDE_MEM_CODEX_MODEL',
       'CLAUDE_MEM_CODEX_REASONING_EFFORT',
       'CLAUDE_MEM_CLAUDE_AUTH_METHOD',
@@ -438,7 +420,7 @@ export class SettingsRoutes extends BaseRouteHandler {
   });
 
   private validateSettings(settings: any): { valid: boolean; error?: string } {
-    for (const key of ['CLAUDE_MEM_OBSERVER_ENABLED', 'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED', 'CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS'] as const) {
+    for (const key of ['CLAUDE_MEM_OBSERVER_ENABLED', 'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED'] as const) {
       if (settings[key] !== undefined && !['true', 'false'].includes(settings[key])) {
         return { valid: false, error: `${key} must be "true" or "false"` };
       }

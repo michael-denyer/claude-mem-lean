@@ -10,21 +10,7 @@ import { settingsTarget, withoutStaleRootCopies } from './settings-document.js';
 import { expandHome } from './expand-home.js';
 import { getDefaultServerPort, getDefaultWorkerPort } from './install-port.js';
 
-// A fresh settings.json is seeded with EVERY default (see loadFromFile), and
-// persisted values then win over DEFAULTS. So any install created after the
-// Telegram notifier shipped (#2084) has that era's trigger list frozen on
-// disk, and adding a type to the default list can never reach it — the new
-// type would silently never notify. Rewrite the one exact legacy value to the
-// current default; any other list is user-customized and is left untouched.
-//
-// This cannot distinguish a user who deliberately set exactly 'security_alert'
-// from the seeded default — they read identically. Such a user is migrated and
-// starts receiving `sensitive` notifications, which is the recoverable side of
-// the trade: it is opt-out via this same key, whereas the alternative leaves
-// the feature dead on arrival for every pre-existing install.
-const LEGACY_TELEGRAM_TRIGGER_TYPES = 'security_alert';
-
-// OpenRouter retires `:free` model ids on its own schedule, and the same seeding
+// OpenRouter retires `:free` model ids on its own schedule, and settings seeding
 // (every default written on first load, persisted values winning over
 // DEFAULTS) freezes the shipped OpenRouter default on disk. When that id is
 // retired, every observer call 404s and nothing is remembered — the
@@ -51,10 +37,6 @@ const RETIRED_OPENROUTER_DEFAULT_MODELS: ReadonlySet<string> = new Set([
  * deadline migrations treat a hand-written number as the user choosing it, and
  * anything else is passed through untouched so this never rewrites a value it
  * does not understand.
- *
- * Exported for the auto-updater, which reads its own keys from the parsed
- * document the same way (src/services/auto-update/auto-update-check.ts
- * readAutoUpdateSettings).
  */
 export function coercePersistedSettingValue(value: unknown): unknown {
   return typeof value === 'boolean' ? String(value) : value;
@@ -136,8 +118,8 @@ export const DEFAULT_LLM_TIMEOUT_MS = 180_000;
  * choice and is left untouched.
  *
  * It runs once per settings file and key (see the marker below), so a "30000"
- * the user sets afterwards is kept. The first run, like the Telegram migration,
- * cannot tell a deliberately kept "30000" from the seeded one. The trade favors
+ * the user sets afterwards is kept. The first run cannot tell a deliberately
+ * kept "30000" from the seeded one. The trade favors
  * the recoverable side: a deadline that is too long only delays noticing a hung
  * request, one that is too short discards work that may be paid for, and any
  * other value (or the env var) keeps a short one.
@@ -241,7 +223,6 @@ export interface SettingsDefaults {
   CLAUDE_MEM_PROVIDER: string;
   CLAUDE_MEM_PROVIDER_BY_SOURCE: string;          // JSON object mapping a platform source to a provider, e.g. {"codex":"codex"}; empty = off, global provider for every source
   CLAUDE_MEM_OBSERVER_ENABLED: string;
-  CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS: string;
   CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: string;
   CLAUDE_MEM_MEDIA_INFERENCE_ENABLED: string;
   CLAUDE_MEM_CODEX_MODEL: string;
@@ -392,59 +373,25 @@ export interface SettingsDefaults {
   // settings.json holds for one worker must never reach a host the user did not
   // name. File-only, like the token it accompanies.
   CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST: string;
-  // claude-mem sign-in funnel state, written by the installer's browser-login
-  // step (install.ts promptBrowserLogin/completeTrialPairing). Declared here so
-  // loadFromFile round-trips them instead of dropping unknown keys.
-  CLAUDE_MEM_PRO_TRIAL_EMAIL: string;
-  CLAUDE_MEM_PRO_TRIAL_AT: string;
-  CLAUDE_MEM_PRO_TRIAL_STATE: string;
-  CLAUDE_MEM_PRO_TRIAL_ENDS_AT: string;
-  // The installer's optional email opt-in (install.ts promptEmailOptIn).
-  // Declared so loadFromFile round-trips them: a dropped email would re-ask
-  // and POST the waitlist again.
-  CLAUDE_MEM_ONLINE_SIGNUP_EMAIL: string;
-  CLAUDE_MEM_ONLINE_SIGNUP_NOTE: string;
-  CLAUDE_MEM_ONLINE_SIGNUP_AT: string;
-  CLAUDE_MEM_ONLINE_SIGNUP_SENT: string;
   CLAUDE_MEM_CLAUDE_AUTO_MEMORY_DISABLED: string;
-  CLAUDE_MEM_PRO_PLAN: string;
   CLAUDE_MEM_PRO_FALLBACK_AT: string;
   // The gateway's own words for the rejection that set CLAUDE_MEM_PRO_FALLBACK_AT,
   // written and cleared with it, so the session-start notice relays them.
   CLAUDE_MEM_PRO_FALLBACK_MESSAGE: string;
   CLAUDE_MEM_PRO_FALLBACK_ACTION: string;
   CLAUDE_MEM_PRO_FALLBACK_URL: string;
-  // One-shot memory credentials delivered by browser pairing. These staging
-  // fields keep the key recoverable until the user chooses a provider; when
-  // claude-mem is selected the installer atomically moves them into the
-  // generic OpenRouter fields and clears the staging copy.
-  CLAUDE_MEM_PRO_MEMORY_KEY: string;
-  CLAUDE_MEM_PRO_MEMORY_BASE_URL: string;
-  CLAUDE_MEM_PRO_MEMORY_MODEL: string;
   CLAUDE_MEM_CORPUS_AGENT: string;
   CLAUDE_MEM_API_AGENT_EXTRA_BODY: string;
   // Automatic local DB snapshots (BackupManager). Opt-in via ENABLED.
   CLAUDE_MEM_BACKUP_ENABLED: string;
   CLAUDE_MEM_BACKUP_INTERVAL_HOURS: string;
   CLAUDE_MEM_BACKUP_RETAIN_COUNT: string;
-  CLAUDE_MEM_TELEGRAM_ENABLED: string;
-  CLAUDE_MEM_TELEGRAM_BOT_TOKEN: string;
-  CLAUDE_MEM_TELEGRAM_CHAT_ID: string;
-  CLAUDE_MEM_TELEGRAM_WRAPUPS_ENABLED: string;
-  CLAUDE_MEM_TELEGRAM_OBSERVATION_ALERTS_ENABLED: string;
-  CLAUDE_MEM_TELEGRAM_WRAPUP_ROUTES: string;
-  CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: string;
-  CLAUDE_MEM_TELEGRAM_TRIGGER_CONCEPTS: string;
   CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED: string;
   CLAUDE_MEM_GROK_BOT_AWARENESS_AGENT_IDS: string;
   CLAUDE_MEM_GROK_BOT_AWARENESS_TRIGGER_TYPES: string;
   CLAUDE_MEM_GROK_BOT_AWARENESS_TRIGGER_CONCEPTS: string;
   CLAUDE_MEM_GROK_BOT_WEBHOOK_URL: string;
   CLAUDE_MEM_GROK_BOT_WEBHOOK_SECRET: string;
-  CLAUDE_MEM_NOTION_ENABLED: string;
-  CLAUDE_MEM_NOTION_TOKEN: string;
-  CLAUDE_MEM_NOTION_DATABASE_ID: string;
-  CLAUDE_MEM_NOTION_AUTO_CREATE_PROPERTIES: string;
   CLAUDE_MEM_GROK_BOT_INJECT_ENABLED: string;
   CLAUDE_MEM_GROK_BOT_INJECT_AGENT_IDS: string;
   CLAUDE_MEM_GROK_BOT_INJECT_TIER: string;
@@ -490,12 +437,6 @@ export interface SettingsDefaults {
   CLAUDE_MEM_TOOL_USES_RETENTION_DAYS: string;     // 0 = keep tool_uses forever; N = at worker start, drop rows older than N days that are linked to an observation
   CLAUDE_MEM_LOG_RETENTION_DAYS: string;           // 0 = keep daily logs forever; N = the worker deletes claude-mem-YYYY-MM-DD.log files older than N days, 5 min after start and daily
   CLAUDE_MEM_WORKER_AUTOSTART: string;
-  // Daily update to the release the owner promotes (src/services/auto-update/).
-  // SettingsRoutes FILE_ONLY_SETTING_KEYS keeps HTTP from writing them. The
-  // updater reads CLAUDE_MEM_AUTO_UPDATE from the file and the environment,
-  // and the release URL from the file alone (auto-update-check.ts readAutoUpdateSettings).
-  CLAUDE_MEM_AUTO_UPDATE: string;
-  CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: string;
   CLAUDE_MEM_PROJECT_NAME_SOURCE: string;
 }
 
@@ -555,7 +496,6 @@ export class SettingsDefaultsManager {
     // transcripts have no total cap either. Images stay until their event is
     // deleted. Installs seeded with 'false' move once (CHANGED_SHIPPED_DEFAULTS).
     CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'true',
-    CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS: 'false',
     // Stays off: sending images to the observer model is separate and paid.
     CLAUDE_MEM_MEDIA_INFERENCE_ENABLED: 'false',
     CLAUDE_MEM_CODEX_MODEL: '', // Empty uses the Codex default model.
@@ -731,38 +671,18 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST: '', // The one remote worker that may receive it. Empty = loopback only.
     // claude-mem sign-in funnel state: all empty until the installer's
     // browser-login step writes them.
-    CLAUDE_MEM_PRO_TRIAL_EMAIL: '',     // Email the sign-in link was sent to (don't-re-nag marker)
-    CLAUDE_MEM_PRO_TRIAL_AT: '',        // ISO timestamp of the last sign-in link send
-    CLAUDE_MEM_PRO_TRIAL_STATE: '',     // 'link_sent' (started, credentials never picked up) | 'active' (done)
-    CLAUDE_MEM_PRO_TRIAL_ENDS_AT: '',   // ISO date the free trial ends (from poll trial.ends_at); '' when absent
     // Installer email opt-in: empty until someone shares an email.
-    CLAUDE_MEM_ONLINE_SIGNUP_EMAIL: '',
-    CLAUDE_MEM_ONLINE_SIGNUP_NOTE: '',
-    CLAUDE_MEM_ONLINE_SIGNUP_AT: '',
-    CLAUDE_MEM_ONLINE_SIGNUP_SENT: '',  // 'true' once the waitlist accepted it, 'false' to retry next install
     CLAUDE_MEM_CLAUDE_AUTO_MEMORY_DISABLED: '', // 'true' when install wrote CLAUDE_CODE_DISABLE_AUTO_MEMORY itself; uninstall removes only then
-    CLAUDE_MEM_PRO_PLAN: '',            // 'trial' | 'pro' | 'none' — plan reported by the poll on ready
     CLAUDE_MEM_PRO_FALLBACK_AT: '',     // ISO timestamp when the cmem gateway terminally rejected the delivered key and memory fell back to the Anthropic plan; '' = no fallback. Event-driven only (never set from trial dates); cleared by a successful gateway response or fresh installer key material.
     CLAUDE_MEM_PRO_FALLBACK_MESSAGE: '', // The gateway's message for that rejection ('' = plan-neutral notice copy)
     CLAUDE_MEM_PRO_FALLBACK_ACTION: '',  // The gateway's "what to do" for that rejection
     CLAUDE_MEM_PRO_FALLBACK_URL: '',     // The gateway's link for that rejection ('' = the cmem.ai/pro renewal link)
-    CLAUDE_MEM_PRO_MEMORY_KEY: '',       // One-shot browser-pairing memory key, staged until provider selection (settings.json is chmod 0600 by the installer)
-    CLAUDE_MEM_PRO_MEMORY_BASE_URL: '',  // Backend-supplied endpoint paired with CLAUDE_MEM_PRO_MEMORY_KEY
-    CLAUDE_MEM_PRO_MEMORY_MODEL: '',     // Backend-supplied model paired with CLAUDE_MEM_PRO_MEMORY_KEY
     CLAUDE_MEM_CORPUS_AGENT: '', // Which agent answers knowledge-corpus prime/query/reprime: '' uses the Claude Agent SDK (the Claude subscription); 'api' answers over chat completions on the selected openrouter/openai-compatible provider and spends that provider's credit
     CLAUDE_MEM_API_AGENT_EXTRA_BODY: '', // JSON object merged into every api agent request (corpus), e.g. {"chat_template_kwargs":{"enable_thinking":false}} for vLLM (#6223). Parsed like CLAUDE_MEM_OPENROUTER_EXTRA_BODY; never sets reasoning or response_format. File/env only
     // Automatic local DB snapshots (BackupManager). Off by default; opt-in.
     CLAUDE_MEM_BACKUP_ENABLED: 'false',
     CLAUDE_MEM_BACKUP_INTERVAL_HOURS: '24',   // Snapshot cadence in hours
     CLAUDE_MEM_BACKUP_RETAIN_COUNT: '7',      // Keep the N most-recent snapshots
-    CLAUDE_MEM_TELEGRAM_ENABLED: 'true',
-    CLAUDE_MEM_TELEGRAM_BOT_TOKEN: '',
-    CLAUDE_MEM_TELEGRAM_CHAT_ID: '',
-    CLAUDE_MEM_TELEGRAM_WRAPUPS_ENABLED: 'true', // Session-end wrap-ups require an explicit project route before sending.
-    CLAUDE_MEM_TELEGRAM_OBSERVATION_ALERTS_ENABLED: 'false', // Existing per-observation Telegram alerts are opt-in.
-    CLAUDE_MEM_TELEGRAM_WRAPUP_ROUTES: '{}', // JSON project-to-Telegram-route map; entries may carry bot-token overrides.
-    CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: 'security_alert,sensitive',
-    CLAUDE_MEM_TELEGRAM_TRIGGER_CONCEPTS: '',
     CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED: 'false',
     // Opt-in agent IDs. Empty list = no writes.
     CLAUDE_MEM_GROK_BOT_AWARENESS_AGENT_IDS: '',
@@ -772,13 +692,6 @@ export class SettingsDefaultsManager {
     // (off while empty). File/env only; both are masked on GET /api/settings.
     CLAUDE_MEM_GROK_BOT_WEBHOOK_URL: '',
     CLAUDE_MEM_GROK_BOT_WEBHOOK_SECRET: '',
-    // Optional Notion export: each new observation is upserted into a Notion
-    // database. Off by default; a no-op until the token and database id are set.
-    // The token is file/env only and masked on GET /api/settings.
-    CLAUDE_MEM_NOTION_ENABLED: 'false',
-    CLAUDE_MEM_NOTION_TOKEN: '',
-    CLAUDE_MEM_NOTION_DATABASE_ID: '',
-    CLAUDE_MEM_NOTION_AUTO_CREATE_PROPERTIES: 'true',
     // Live Grok Bot Memory INDEX. Worker writes zz-claude-mem-inject.md as
     // observations land. Default on; no-op when no Grok Bot seats exist.
     CLAUDE_MEM_GROK_BOT_INJECT_ENABLED: 'true',
@@ -825,13 +738,6 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_TOOL_USES_RETENTION_DAYS: '0',           // 0 = keep forever (default); N = purge linked tool_uses older than N days at worker start
     CLAUDE_MEM_LOG_RETENTION_DAYS: '30',                // 30 days of daily logs; 0 = keep forever. Today's and yesterday's files are always kept
     CLAUDE_MEM_WORKER_AUTOSTART: 'true',                    // 'false' = the worker is managed externally: hooks, the MCP server and `start` use a running worker but never launch, kill or recycle one.
-    // Daily update to the release the owner promotes. On by default; Claude
-    // Code's DISABLE_AUTOUPDATER (unless FORCE_AUTOUPDATE_PLUGINS=1),
-    // DISABLE_UPDATES and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also turn it
-    // off, set in the environment or in the env block of Claude Code's user or
-    // managed settings.
-    CLAUDE_MEM_AUTO_UPDATE: 'true',                         // only 'true' (any case) is on; 'false' or any other value = never check for or install an update
-    CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: '',        // Empty = the built-in release switch (DEFAULT_PROMOTED_RELEASE_URL in src/services/auto-update/auto-update-check.ts), so a saved settings.json never pins it; tests and the sandbox run point it at a local server or a file:// path in settings.json, since the updater never reads its environment variable
     CLAUDE_MEM_PROJECT_NAME_SOURCE: 'path',                 // 'path' (default) = folder/git-root basename; 'git-remote' = stable org/repo slug from the git `origin` URL (survives directory renames). Opt-in; default preserves existing behavior.
   };
 
@@ -952,28 +858,6 @@ export class SettingsDefaultsManager {
           } catch (error: unknown) {
             warn('[SETTINGS] Failed to auto-migrate settings file:', settingsPath, error instanceof Error ? error.message : String(error));
             // Continue with in-memory migration even if write fails
-          }
-        }
-      }
-
-      if (flatSettings.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES === LEGACY_TELEGRAM_TRIGGER_TYPES) {
-        flatSettings = {
-          ...flatSettings,
-          CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: this.DEFAULTS.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES,
-        };
-
-        if (!options.readOnly) {
-          try {
-            writeJsonFileAtomic(
-              settingsPath,
-              hasPeerRootKeys ? { ...writableRoot, env: flatSettings } : flatSettings,
-              { mode: 0o600 },
-            );
-            // stderr, never stdout — same JSON-on-stdout contract as above.
-            warn('[SETTINGS] Migrated Telegram trigger types off the legacy default:', settingsPath);
-          } catch (error: unknown) {
-            warn('[SETTINGS] Failed to migrate Telegram trigger types:', settingsPath, error instanceof Error ? error.message : String(error));
-            // Continue with the in-memory migration even if the write fails
           }
         }
       }

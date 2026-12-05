@@ -1388,8 +1388,8 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     }
 
     if (plainText && !content.trim()) {
-      const error = new Error('OpenRouter returned no assistant text for the Telegram wrap-up');
-      logger.error('TELEGRAM', error.message, {
+      const error = new Error('OpenRouter returned no assistant text for a plain-text request');
+      logger.error('SDK', error.message, {
         model: data.model ?? model,
         requestId: finalRequestId,
         clientAttemptId,

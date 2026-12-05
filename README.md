@@ -142,11 +142,9 @@ npx claude-mem install
 
 The installer finds the agents on your machine and asks which ones to set up. Then just start working: observations stream in from your first prompt, and your second session in a project opens with memory from the first. (Copilot CLI, Goose, Roo Code, Warp and Zed get memory search only, so their sessions don't add to it.)
 
-The installer sets everything up first, then asks you to pick your memory provider: your Anthropic plan (the default) or the CMEM Pro observer. Only CMEM Pro asks you to sign in to claude-mem in your browser (no card required to sign in). Your own OpenRouter or Gemini key works through `--provider openrouter` or `--provider gemini`.
+The installer sets everything up and runs memory on your Anthropic plan. Your own OpenRouter or Gemini key works through `--provider openrouter` or `--provider gemini`. There is no claude-mem sign-in.
 
-Prefer to skip the sign-in? Pass an explicit `--provider` flag, set `CLAUDE_MEM_ONLINE_OPTIN=false`, or run in CI/non-interactive shells — the installer completes without any account interaction.
-
-Your memory lives in `~/.claude-mem` on your machine. Anonymous usage analytics are on by default; `npx claude-mem telemetry disable` turns them off ([what's collected](https://docs.claude-mem.ai/telemetry)).
+Your memory lives in `~/.claude-mem` on your machine. This build sends no usage analytics and does not update itself.
 
 Or install from the plugin marketplace inside Claude Code:
 
@@ -205,7 +203,7 @@ The full list of `--ide` values is in `npx claude-mem --help`.
 
 #### Grok Bot
 
-Grok Bot has no host hooks, so we watch the chat log files. Default is CMEM Pro, the hosted memory. Local observer is opt-in: `--provider host`. Installing this plugin does not install Cursor.
+Grok Bot has no host hooks, so we watch the chat log files. Default is your Anthropic plan. Local observer is opt-in: `--provider host`. Installing this plugin does not install Cursor.
 
 **Opt-in awareness push:** needle observations (`decision`, `bugfix`, `security_alert`, `sensitive`) are appended as dated `- YYYY-MM-DD [awareness] …` lines into that bot's `memory/log/YYYY-MM.md`. Grok Bot already re-reads the log from disk. This does not write `profile.md`, user-memory, or project memory. Enable with `CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED=true` and set `CLAUDE_MEM_GROK_BOT_AWARENESS_AGENT_IDS` to your agent UUIDs (empty by default).
 
