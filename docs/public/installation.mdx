@@ -11,17 +11,17 @@ description: "Install Claude-Mem plugin for persistent memory across sessions"
 
 ### When an AI agent installs for a user
 
-A non-interactive install (no TTY) never prompts. Without `--provider`, it uses the user's Anthropic plan on a fresh install and keeps the configured provider on a reinstall. Do not choose an account or a paid provider for the user; if they want CMEM Pro, they run `npx claude-mem install` in their own terminal.
+A non-interactive install (no TTY) never prompts. Without `--provider`, it uses the user's Anthropic plan on a fresh install and keeps the configured provider on a reinstall. Do not choose a paid provider for the user.
 
 ### Option 1: Grok Bot
 
-Grok Bot has no host hooks. Install it independently of Cursor or Claude Code. Default is CMEM Pro, the hosted memory:
+Grok Bot has no host hooks. Install it independently of Cursor or Claude Code, with this Grok login as the observer:
 
 ```bash
-npx claude-mem install --ide grok-bot
+npx claude-mem install --ide grok-bot --provider host
 ```
 
-Local host-login observer is opt-in: `--provider host`. `--ide` is a single string — a second host is a second install command. Installing this plugin does not install Cursor. See [Grok Bot Integration](/grok-bot).
+Without `--provider`, the observer uses your Claude plan. `--ide` is a single string — a second host is a second install command. Installing this plugin does not install Cursor. See [Grok Bot Integration](/grok-bot).
 
 ### Option 2: npx
 
@@ -165,7 +165,7 @@ npm run worker:logs
 npm run test:context
 ```
 
-#### 6. CMEM Pro / sync
+#### 6. Check worker health
 
 ```bash
 curl -s "http://127.0.0.1:${CLAUDE_MEM_WORKER_PORT}/api/health"

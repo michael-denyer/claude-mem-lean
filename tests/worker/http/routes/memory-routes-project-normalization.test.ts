@@ -54,11 +54,9 @@ interface SaveRouteHarness {
 async function startSaveRoute(exclusions?: string): Promise<SaveRouteHarness> {
   const previousExclusions = process.env.CLAUDE_MEM_EXCLUDED_PROJECTS;
   const previousGrok = process.env.CLAUDE_MEM_GROK_BOT_INJECT_ENABLED;
-  const previousNotion = process.env.CLAUDE_MEM_NOTION_ENABLED;
   if (exclusions === undefined) delete process.env.CLAUDE_MEM_EXCLUDED_PROJECTS;
   else process.env.CLAUDE_MEM_EXCLUDED_PROJECTS = exclusions;
   process.env.CLAUDE_MEM_GROK_BOT_INJECT_ENABLED = 'false';
-  process.env.CLAUDE_MEM_NOTION_ENABLED = 'false';
 
   const store = new SessionStore(':memory:');
   const app = express();
@@ -90,8 +88,6 @@ async function startSaveRoute(exclusions?: string): Promise<SaveRouteHarness> {
       else process.env.CLAUDE_MEM_EXCLUDED_PROJECTS = previousExclusions;
       if (previousGrok === undefined) delete process.env.CLAUDE_MEM_GROK_BOT_INJECT_ENABLED;
       else process.env.CLAUDE_MEM_GROK_BOT_INJECT_ENABLED = previousGrok;
-      if (previousNotion === undefined) delete process.env.CLAUDE_MEM_NOTION_ENABLED;
-      else process.env.CLAUDE_MEM_NOTION_ENABLED = previousNotion;
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       store.close();
     },
@@ -123,6 +119,17 @@ describe('POST /api/memory/save project normalization', () => {
     const route = await startSaveRoute('secret');
     try {
       const refused = await route.save({ text: 'excluded metadata note', metadata: { project: '/tmp/secret' } });
+      expect(refused).toEqual({ success: false, skipped: true, reason: 'project_excluded' });
+      expect(route.observationCount()).toBe(0);
+    } finally {
+      await route.close();
+    }
+  });
+
+  test('refuses an excluded absolute project even when the cwd is allowed', async () => {
+    const route = await startSaveRoute('/tmp/secret');
+    try {
+      const refused = await route.save({ text: 'should not land', project: '/tmp/secret', cwd: '/tmp/allowed-cwd' });
       expect(refused).toEqual({ success: false, skipped: true, reason: 'project_excluded' });
       expect(route.observationCount()).toBe(0);
     } finally {

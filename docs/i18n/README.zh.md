@@ -138,7 +138,7 @@
 npx claude-mem install --ide grok-bot
 ```
 
-Grok Bot 没有宿主钩子,因此我们改为监控聊天日志文件。默认使用 CMEM Pro(托管记忆)。本地观察器需手动开启:传入 `--provider host`。安装本插件不会安装 Cursor。
+Grok Bot 没有宿主钩子,因此我们改为监控聊天日志文件。默认使用你的 Anthropic 套餐。要用这个 Grok 登录作为观察器,传入 `--provider host`。安装本插件不会安装 Cursor。
 
 **意识推送试点(LFG + Orifice):** 关键观察(`decision`、`bugfix`、`security_alert`、`sensitive` 类型)会以带日期的 `- YYYY-MM-DD [awareness] …` 形式追加到对应机器人的 `memory/log/YYYY-MM.md` 文件中。Grok Bot 本身会从磁盘重新读取该日志。此功能不会写入 `profile.md`、用户记忆或项目记忆。通过 `CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED=false` 可将其关闭。
 
@@ -148,9 +148,7 @@ Grok Bot 没有宿主钩子,因此我们改为监控聊天日志文件。默认�
 npx claude-mem install
 ```
 
-安装器会先完成所有设置,然后引导你在浏览器中登录 claude-mem(邮箱魔法链接——无需绑卡)。登录会为你的账户开通记忆密钥,并解锁附带 **30 天免费试用**的 **claude-mem 观察器**:记忆在套餐之外运行,你的套餐用量最多可提升 100%。免费试用结束后,记忆会自动回退到你的 Anthropic 套餐,除非你另行订阅。登录后你可以选择记忆提供商——claude-mem 观察器、你自己的 OpenRouter 或 Gemini 密钥,或你的 Anthropic 套餐。
-
-想跳过登录?传入显式的 `--provider` 标志、设置 `CLAUDE_MEM_ONLINE_OPTIN=false`,或在 CI/非交互 shell 中运行——安装器无需任何账户交互即可完成。
+安装器会先完成所有设置,然后让你选择记忆提供商:你的 Anthropic 套餐(默认),或你自己的 OpenRouter 或 Gemini 密钥。无需账户或登录。
 
 或为 OpenCode 安装:
 

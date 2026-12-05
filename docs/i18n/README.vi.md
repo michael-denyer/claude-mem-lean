@@ -139,7 +139,7 @@ Cài đặt claude-mem cho Grok Bot:
 npx claude-mem install --ide grok-bot
 ```
 
-Grok Bot không có host hook, nên claude-mem theo dõi các tệp log trò chuyện. Mặc định dùng CMEM Pro, dịch vụ bộ nhớ được lưu trữ trực tuyến. Observer chạy cục bộ là tùy chọn: `--provider host`. Cài đặt plugin này không cài Cursor.
+Grok Bot không có host hook, nên claude-mem theo dõi các tệp log trò chuyện. Mặc định dùng gói Anthropic của bạn. Để dùng đăng nhập Grok này làm observer: `--provider host`. Cài đặt plugin này không cài Cursor.
 
 **Thử nghiệm đẩy thông tin nhận biết (LFG + Orifice):** các quan sát quan trọng (`decision`, `bugfix`, `security_alert`, `sensitive`) được ghi thêm thành các dòng có ngày `- YYYY-MM-DD [awareness] …` vào tệp `memory/log/YYYY-MM.md` của bot đó. Grok Bot vốn đã đọc lại log từ ổ đĩa. Tính năng này không ghi vào `profile.md`, user-memory hay bộ nhớ dự án. Tắt bằng `CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED=false`.
 
@@ -149,9 +149,7 @@ Cài đặt chỉ với một lệnh:
 npx claude-mem install
 ```
 
-Trình cài đặt thiết lập mọi thứ trước, sau đó yêu cầu bạn đăng nhập claude-mem trên trình duyệt (bằng magic link qua email, không cần thẻ). Khi đăng nhập, tài khoản của bạn được cấp một memory key và mở khóa **claude-mem observer** với **30 ngày dùng thử miễn phí**: bộ nhớ chạy ngoài gói của bạn, nên bạn có thêm tới 100% lượt dùng từ gói hiện tại. Khi hết thời gian dùng thử, bộ nhớ tự động chuyển về dùng gói Anthropic của bạn, trừ khi bạn đăng ký. Sau khi đăng nhập, bạn chọn nhà cung cấp bộ nhớ: claude-mem observer, key OpenRouter hoặc Gemini của riêng bạn, hoặc gói Anthropic của bạn.
-
-Muốn bỏ qua bước đăng nhập? Truyền cờ `--provider` cụ thể, đặt `CLAUDE_MEM_ONLINE_OPTIN=false`, hoặc chạy trong CI hay shell không tương tác: trình cài đặt sẽ hoàn tất mà không cần tài khoản.
+Trình cài đặt thiết lập mọi thứ, sau đó yêu cầu bạn chọn nhà cung cấp bộ nhớ: gói Anthropic của bạn (mặc định), hoặc key OpenRouter hoặc Gemini của riêng bạn. Không cần tài khoản hay đăng nhập.
 
 Hoặc cài đặt cho OpenCode:
 
