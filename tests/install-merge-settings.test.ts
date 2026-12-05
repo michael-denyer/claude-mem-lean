@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { buildTrialReadySettings, mergeSettings } from '../src/npx-cli/commands/install.js';
+import { mergeSettings } from '../src/npx-cli/commands/install.js';
 
 let tempDir: string;
 let settingsPath: string;
@@ -63,25 +63,6 @@ describe('mergeSettings: unreadable settings.json is quarantined, never reset', 
     }
   });
 
-  it('never stops the sign-in memory key from saving over a corrupt file', () => {
-    writeFileSync(settingsPath, '{"CLAUDE_MEM_PROVIDER":', 'utf-8');
-    const trialSettings = buildTrialReadySettings({
-      setupToken: 'setup-token',
-      userId: 'user-1',
-      memoryKey: 'cm_pro_trial_memory_key',
-      memoryBaseUrl: 'https://gateway.example.test/v1',
-      memoryModel: 'gateway-model',
-      plan: 'pro',
-      trialEndsAt: null,
-    } as Parameters<typeof buildTrialReadySettings>[0]);
-
-    expect(mergeSettings(trialSettings, settingsPath)).toBe(true);
-
-    const written = JSON.parse(readFileSync(settingsPath, 'utf-8'));
-    expect(written.CLAUDE_MEM_PRO_MEMORY_KEY).toBe('cm_pro_trial_memory_key');
-    expect(written.CLAUDE_MEM_PRO_TRIAL_STATE).toBe('active');
-    expect(quarantinedFiles()).toHaveLength(1);
-  });
 });
 
 describe('mergeSettings: flat-record merge preservation', () => {

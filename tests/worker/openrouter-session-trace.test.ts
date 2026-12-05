@@ -118,13 +118,6 @@ describe('session_id and trace in the OpenRouter request body', () => {
     }
   });
 
-  it('carry no trace_id for the wrap-up, which belongs to no generation', () => {
-    const body = buildOpenRouterRequestBody({
-      ...base, apiUrl: GATEWAY_URL, plainText: true, label: { kind: 'telegram_wrapup', sessionId: 'session-1' },
-    });
-    expect(body.session_id).toBe('session-1');
-    expect(body.trace).toEqual(expectedTrace('telegram_wrapup'));
-  });
 });
 
 describe('anonymousSessionId', () => {

@@ -37,7 +37,6 @@ describe('no predictable temp names', () => {
   it('no writer names its temp file after the process id', () => {
     const files = [
       ...walk(join(REPO_ROOT, 'src'), ['.ts', '.mjs']),
-      ...walk(join(REPO_ROOT, 'cowork', 'scripts'), ['.mjs']),
       ...walk(join(REPO_ROOT, 'plugin', 'skills'), ['.mjs']),
     ];
     const hits: string[] = [];

@@ -5,7 +5,7 @@ import { ContextReadTimeoutError } from '../../src/services/context/ContextReadW
 import { SearchRoutes } from '../../src/services/worker/http/routes/SearchRoutes.js';
 import { ContextCacheService } from '../../src/services/worker/ContextCacheService.js';
 import { contextCacheKeys } from '../../src/shared/context-cache.js';
-import { logger } from '../../src/utils/logger.js';
+import { captureLoggedErrors } from '../helpers/logged-errors.js';
 
 async function inject(contextReader: unknown, query = 'projects=app'): Promise<{ status: number; body: unknown }> {
   const routes = new SearchRoutes({ getSessionStore: () => ({}) } as any, undefined, contextReader as any);
@@ -29,36 +29,37 @@ function readerThatFails(error: Error): unknown {
 }
 
 describe('context injection when a context read runs past the deadline', () => {
-  const sunk: unknown[] = [];
+  let logged: ReturnType<typeof captureLoggedErrors> | null = null;
+  const sunk = (): Error[] => logged?.errors ?? [];
 
   afterEach(() => {
-    logger.setErrorSink(null);
-    sunk.length = 0;
+    logged?.restore();
+    logged = null;
   });
 
   it.each([
     ['projects', 'projects=app'],
     ['cwd only', 'cwd=%2Ftmp%2Fapp'],
-  ])('answers 500 without an error-tracking exception when the request names %s', async (_label, query) => {
-    logger.setErrorSink(error => sunk.push(error));
+  ])('answers 500 without a logged error when the request names %s', async (_label, query) => {
+    logged = captureLoggedErrors();
 
     const result = await inject(readerThatFails(new ContextReadTimeoutError(120_000, 'render', 80_000, 40_000)), query);
 
     expect(result).toEqual({ status: 500, body: { error: 'Context reader timed out after 120000ms' } });
-    expect(sunk).toHaveLength(0);
+    expect(sunk()).toHaveLength(0);
   });
 
-  it('still reports any other reader failure to error tracking', async () => {
-    logger.setErrorSink(error => sunk.push(error));
+  it('still logs any other reader failure as an error', async () => {
+    logged = captureLoggedErrors();
 
     const result = await inject(readerThatFails(new Error('Context reader exited with code 1')));
 
     expect(result.status).toBe(500);
-    expect(sunk.length).toBeGreaterThan(0);
+    expect(sunk().length).toBeGreaterThan(0);
   });
 
   it('logs a cache re-render that hits the deadline as a warning', async () => {
-    logger.setErrorSink(error => sunk.push(error));
+    logged = captureLoggedErrors();
     let renders = 0;
     const service = new ContextCacheService({
       debounceMs: 10,
@@ -74,6 +75,6 @@ describe('context injection when a context read runs past the deadline', () => {
     service.stop();
 
     expect(renders).toBe(1);
-    expect(sunk).toHaveLength(0);
+    expect(sunk()).toHaveLength(0);
   });
 });

@@ -95,7 +95,6 @@ describe('npx CLI subcommand --help', () => {
   // The flag can also follow a verb, e.g. `kimi uninstall --help`.
   for (const [index, command] of [
     ['memory', 'ingest'],
-    ['telemetry', 'disable'],
     ['kimi', 'uninstall'],
     ['hermes', 'uninstall'],
     ['devin', 'uninstall'],

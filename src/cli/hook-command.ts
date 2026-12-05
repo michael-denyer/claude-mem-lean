@@ -24,11 +24,8 @@ import {
 import {
   recordWorkerUnreachable,
   resetWorkerUnreachableState,
-  setActiveHookType,
-  getActiveHookType,
   isWorkerUnavailableError,
 } from '../shared/worker-utils.js';
-import { captureCliEvent } from '../services/telemetry/cli-telemetry.js';
 import { settleHookSpoolNudges } from './spool-hook-event.js';
 import { canonicalIntegrationId } from '../shared/integration-id.js';
 import { logger } from '../utils/logger.js';
@@ -110,9 +107,6 @@ export async function hookCommand(rawPlatform: string, event: string, options: H
   const platform = canonicalIntegrationId(rawPlatform);
   resetHookIoState();
   resetWorkerUnreachableState();
-  // Register the hook event for the threshold-gated hook_failed telemetry
-  // (closed enum enforced inside; non-enum events just omit hook_type).
-  setActiveHookType(event);
 
   // Install before loading settings: creation/migration/read warnings from the
   // loader must follow the same quiet-on-success discipline as handler output.
@@ -178,7 +172,7 @@ export async function hookCommand(rawPlatform: string, event: string, options: H
       // EXIT_SIGNAL per CLAUDE.md: transient worker errors exit 0 to avoid
       // Windows Terminal tab accumulation. The fail-loud counter (worker-utils
       // recordWorkerUnreachable) never exits; when the count JUST reaches the
-      // threshold it sends the hook_failed telemetry and writes a diagnostic.
+      // threshold it writes a diagnostic.
       // Awaited: exitGraceful below would kill a pending POST mid-flight.
       await recordWorkerUnreachable();
       await exitGraceful(options);
@@ -191,20 +185,7 @@ export async function hookCommand(rawPlatform: string, event: string, options: H
     // user. This path used to exit 2, which Claude Code reads as "block":
     // UserPromptSubmit dropped the prompt, PreToolUse denied the tool, and Stop
     // re-woke the agent in a loop. Every event now gets the no-op envelope and
-    // exit 0; the error reaches the log, one stderr diagnostic line, and
-    // telemetry. The telemetry is awaited because exitGraceful would kill a
-    // pending POST mid-flight; captureCliEvent never throws and is hard-capped
-    // at 2s. Closed-enum props only: the error message itself is never sent.
-    // error_mode keeps its documented 'blocking_error' value so the series
-    // stays continuous, even though the hook no longer blocks.
-    {
-      const hookType = getActiveHookType();
-      await captureCliEvent('hook_failed', {
-        ...(hookType !== null ? { hook_type: hookType } : {}),
-        error_mode: 'blocking_error',
-        threshold_tripped: false,
-      });
-    }
+    // exit 0; the error reaches the log and one stderr diagnostic line.
     emitDiagnostic(`claude-mem: hook error, continuing without memory: ${errorMessage}\n`);
     emitModelContext(adapter, buildNoOpResult(event));
     await exitGraceful(options);

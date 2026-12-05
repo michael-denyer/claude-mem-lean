@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { ChatWindowBatcher } from '../../src/integrations/imessage-observer/batcher';
 import { ChatDbSource } from '../../src/integrations/imessage-observer/chatdb-source';
 import { GroupChatObserver } from '../../src/integrations/imessage-observer/observer';
-import { fromPhotonMessageEvent } from '../../src/integrations/imessage-observer/photon-source';
 import { parseReplay } from '../../src/integrations/imessage-observer/replay-source';
 import type { ObserverEvent } from '../../src/integrations/imessage-observer/types';
 import { FakeChatDb } from '../fixtures/imessage/fake-chat-db';
@@ -24,19 +23,6 @@ const message: ObserverEvent = {
 };
 
 describe('pending iMessage reaction removal', () => {
-  it('normalizes Photon removals with the same part as additions', () => {
-    for (const type of ['message.reactionAdded', 'message.reactionRemoved']) {
-      expect(fromPhotonMessageEvent({
-        type, chatGuid: CHAT, messageGuid: 'message', actor: { address: BEN },
-        isFromMe: false, occurredAt: new Date(AT), reaction: { kind: 'emoji', emoji: '🔥' },
-        targetPartIndex: 2,
-      })).toMatchObject({
-        type: 'reaction', reaction: '🔥', sender: BEN, targetPartIndex: 2,
-        ...(type.endsWith('Removed') ? { removed: true } : {}),
-      });
-    }
-  });
-
   it('removes only the matching person, reaction and message part from an open window', () => {
     const batcher = new ChatWindowBatcher();
     batcher.add(message);

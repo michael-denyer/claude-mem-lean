@@ -15,7 +15,6 @@ import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { resolveRuntimeContext, logServerFallback } from '../../services/hooks/runtime-selector.js';
 import { isServerClientError, type ServerRecordEventRequest } from '../../services/hooks/server-client.js';
 import { isRecursiveMemoryTool, isExplicitMemoryWrite } from '../../shared/memory-retrieval-tools.js';
-import { workStatePlatform } from '../../shared/work-state-telemetry.js';
 import { boundObservationDispatch, scanMediaFields } from '../../shared/media-ingress.js';
 
 // Derived from the Codex PostToolUse wire timeout of 5 s (`timeout: 5` on
@@ -34,7 +33,6 @@ function spoolObservation(input: NormalizedHookInput, platformSource: string): H
   spoolHookEvent('observation', {
     contentSessionId: input.sessionId,
     platformSource,
-    telemetryPlatformSource: workStatePlatform(input.platform),
     toolName: input.toolName!,
     nativeToolName: input.nativeToolName,
     toolInput: bounded.tool_input,

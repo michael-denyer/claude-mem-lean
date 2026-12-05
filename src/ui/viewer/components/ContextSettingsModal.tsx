@@ -519,16 +519,9 @@ export function SettingsPage({
                 <ToggleSwitch
                   id="media-capture-enabled"
                   label={t('Keep images')}
-                  description={t('Keep the screenshots and images your agent reads or makes, so they show on your requests in My Work. Images stay on this computer until their event is deleted. With Cloud Sync on, they are also uploaded privately to your cmem.ai account. This switch never sends images to an AI model. Turning it off stops keeping new images; images already kept stay.')}
+                  description={t('Keep the screenshots and images your agent reads or makes. Images stay on this computer until their event is deleted. This switch never sends images to an AI model. Turning it off stops keeping new images; images already kept stay.')}
                   checked={keepImages}
                   onChange={(checked) => updateSetting('CLAUDE_MEM_MEDIA_CAPTURE_ENABLED', checked ? 'true' : 'false')}
-                />
-                <ToggleSwitch
-                  id="review-stack-image-previews"
-                  label={t('Share file previews in Review Stack')}
-                  description={t('Add thumbnails of saved PNG, JPEG and WebP deliverables to your review cards, including older files. Shared My Work syncs these thumbnails to your account. Turning this off stops adding previews.')}
-                  checked={formState.CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS === 'true'}
-                  onChange={checked => updateSetting('CLAUDE_MEM_REVIEW_STACK_IMAGE_PREVIEWS', checked ? 'true' : 'false')}
                 />
               </div>
             ))}

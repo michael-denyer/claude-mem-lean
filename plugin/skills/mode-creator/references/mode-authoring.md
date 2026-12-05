@@ -85,7 +85,6 @@ The parent supplies stable output-protocol fields that remain domain-neutral, in
 - `concept_guidance` mentions every concept ID and distinguishes tags from types.
 - Summary prompts use the user's domain vocabulary rather than software vocabulary.
 - Examples contain no real secrets, private client names, or personal data.
-- The mode prompt does not mention Telegram. Notifications happen after an observation is parsed.
 
 ## Existing modes worth checking first
 

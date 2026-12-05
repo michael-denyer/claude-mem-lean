@@ -376,52 +376,6 @@ describe('SettingsDefaultsManager', () => {
       });
     });
 
-    // A fresh settings.json is seeded with every default, so installs created
-    // while 'security_alert' was the default have it frozen on disk. Without
-    // this migration a newly-added trigger type never reaches them.
-    describe('Telegram trigger types migration', () => {
-      it('should migrate the exact legacy default to the current default', () => {
-        writeFileSync(settingsPath, JSON.stringify({
-          CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: 'security_alert',
-        }));
-
-        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
-
-        expect(result.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES).toBe(
-          SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES
-        );
-        expect(result.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES.split(',')).toContain('sensitive');
-      });
-
-      it('should persist the migrated trigger types back to the file', () => {
-        writeFileSync(settingsPath, JSON.stringify({
-          CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: 'security_alert',
-          CLAUDE_MEM_TELEGRAM_CHAT_ID: '12345',
-        }));
-
-        SettingsDefaultsManager.loadFromFile(settingsPath);
-
-        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
-        expect(parsed.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES.split(',')).toContain('sensitive');
-        // Unrelated persisted keys survive the rewrite.
-        expect(parsed.CLAUDE_MEM_TELEGRAM_CHAT_ID).toBe('12345');
-      });
-
-      it.each(['bugfix,decision', 'security_alert,security_note', ''])(
-        'preserves the non-legacy trigger list %j', (triggerTypes) => {
-          writeFileSync(settingsPath, JSON.stringify({
-            CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES: triggerTypes,
-          }));
-
-          const result = SettingsDefaultsManager.loadFromFile(settingsPath);
-
-          expect(result.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES).toBe(triggerTypes);
-          const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
-          expect(parsed.CLAUDE_MEM_TELEGRAM_TRIGGER_TYPES).toBe(triggerTypes);
-        },
-      );
-    });
-
     // Older installs had the dated Haiku 4.5 id written in by the default or the
     // installer. Model policy (CLAUDE.md): the note-taker follows the newest Haiku.
     describe('pinned Haiku note-taker migration', () => {
@@ -611,24 +565,6 @@ describe('SettingsDefaultsManager', () => {
           expect(readFileSync(settingsPath, 'utf-8')).toBe(raw);
           expect(migrationWarnings(warnings)).toEqual([]);
         }
-      });
-
-      it('never rewrites the staged CLAUDE_MEM_PRO_MEMORY_MODEL', () => {
-        writeFileSync(settingsPath, JSON.stringify({
-          CLAUDE_MEM_OPENROUTER_MODEL: RETIRED,
-          CLAUDE_MEM_OPENROUTER_BASE_URL: '',
-          CLAUDE_MEM_PRO_MEMORY_KEY: 'cm_pro_staged_key_value',
-          CLAUDE_MEM_PRO_MEMORY_BASE_URL: CMEM_GATEWAY,
-          CLAUDE_MEM_PRO_MEMORY_MODEL: RETIRED,
-        }));
-
-        const result = SettingsDefaultsManager.loadFromFile(settingsPath, false);
-
-        expect(result.CLAUDE_MEM_OPENROUTER_MODEL).toBe(CURRENT);
-        expect(result.CLAUDE_MEM_PRO_MEMORY_MODEL).toBe(RETIRED);
-        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
-        expect(parsed.CLAUDE_MEM_PRO_MEMORY_MODEL).toBe(RETIRED);
-        expect(parsed.CLAUDE_MEM_PRO_MEMORY_BASE_URL).toBe(CMEM_GATEWAY);
       });
 
       it.each([
@@ -1025,67 +961,6 @@ describe('SettingsDefaultsManager', () => {
         } finally {
           chmodSync(storeDir, 0o755);
         }
-      });
-    });
-
-    // loadFromFile only carries keys declared in DEFAULTS, so before the Pro
-    // sign-in keys were declared, an installer-written settings.json lost
-    // them on every load (the round-trip-loss gap fixed by the install-first
-    // login flow plan, Phase 4).
-    // The installer's email opt-in reads these back to avoid asking twice;
-    // an undeclared key would be dropped on the next settings rewrite.
-    it('round-trips the installer email opt-in keys', () => {
-      const signup = {
-        CLAUDE_MEM_ONLINE_SIGNUP_EMAIL: 'dev@example.com',
-        CLAUDE_MEM_ONLINE_SIGNUP_NOTE: 'onboarding a team',
-        CLAUDE_MEM_ONLINE_SIGNUP_AT: '2026-11-07T12:00:00.000Z',
-        CLAUDE_MEM_ONLINE_SIGNUP_SENT: 'false',
-      };
-      writeFileSync(settingsPath, JSON.stringify({ env: signup }));
-
-      const result = SettingsDefaultsManager.loadFromFile(settingsPath);
-
-      expect(result).toMatchObject(signup);
-      expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))).toMatchObject(signup);
-    });
-
-    describe('CMEM Pro sign-in keys round-trip', () => {
-      const proKeys = {
-        CLAUDE_MEM_PRO_TRIAL_EMAIL: 'dev@example.com',
-        CLAUDE_MEM_PRO_TRIAL_AT: '2026-08-26T12:00:00.000Z',
-        CLAUDE_MEM_PRO_TRIAL_STATE: 'active',
-        CLAUDE_MEM_PRO_TRIAL_ENDS_AT: '2026-09-02T12:00:00.000Z',
-        CLAUDE_MEM_PRO_PLAN: 'trial',
-        CLAUDE_MEM_PRO_MEMORY_KEY: 'cm_pro_staged_test_key',
-        CLAUDE_MEM_PRO_MEMORY_BASE_URL: 'https://cmem.ai/api/inference/v1',
-        CLAUDE_MEM_PRO_MEMORY_MODEL: 'cmem-observer',
-      };
-
-      it('should surface all Pro account and staged-memory keys from settings.json', () => {
-        writeFileSync(settingsPath, JSON.stringify(proKeys));
-
-        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
-
-        expect(result.CLAUDE_MEM_PRO_TRIAL_EMAIL).toBe('dev@example.com');
-        expect(result.CLAUDE_MEM_PRO_TRIAL_AT).toBe('2026-08-26T12:00:00.000Z');
-        expect(result.CLAUDE_MEM_PRO_TRIAL_STATE).toBe('active');
-        expect(result.CLAUDE_MEM_PRO_TRIAL_ENDS_AT).toBe('2026-09-02T12:00:00.000Z');
-        expect(result.CLAUDE_MEM_PRO_PLAN).toBe('trial');
-        expect(result.CLAUDE_MEM_PRO_MEMORY_KEY).toBe('cm_pro_staged_test_key');
-        expect(result.CLAUDE_MEM_PRO_MEMORY_BASE_URL).toBe('https://cmem.ai/api/inference/v1');
-        expect(result.CLAUDE_MEM_PRO_MEMORY_MODEL).toBe('cmem-observer');
-      });
-
-      it('should keep the Pro keys on disk when loading rewrites the file (nested-schema migration)', () => {
-        writeFileSync(settingsPath, JSON.stringify({ env: proKeys }));
-
-        const result = SettingsDefaultsManager.loadFromFile(settingsPath);
-
-        expect(result.CLAUDE_MEM_PRO_TRIAL_STATE).toBe('active');
-        const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
-        expect(parsed.CLAUDE_MEM_PRO_TRIAL_EMAIL).toBe('dev@example.com');
-        expect(parsed.CLAUDE_MEM_PRO_PLAN).toBe('trial');
-        expect(parsed.CLAUDE_MEM_PRO_MEMORY_KEY).toBe('cm_pro_staged_test_key');
       });
     });
 

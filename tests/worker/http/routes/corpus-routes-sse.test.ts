@@ -6,6 +6,7 @@ import { AppError } from '../../../../src/services/server/ErrorHandler.js';
 import { KnowledgeAgent } from '../../../../src/services/worker/knowledge/KnowledgeAgent.js';
 import { _internals as claudeResolver, resetClaudeExecutableCache } from '../../../../src/shared/find-claude-executable.js';
 import { logger } from '../../../../src/utils/logger.js';
+import { captureLoggedErrors } from '../../../helpers/logged-errors.js';
 
 const HEARTBEAT_INTERVAL_MS = 20;
 
@@ -284,17 +285,16 @@ describe('CorpusRoutes JSON mode (no event-stream Accept)', () => {
 });
 
 describe('CorpusRoutes query on a corpus that was never primed', () => {
-  let errorSink: ReturnType<typeof mock>;
+  let loggedErrors: ReturnType<typeof captureLoggedErrors>;
   let warnSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
-    errorSink = mock(() => {});
-    logger.setErrorSink(errorSink);
+    loggedErrors = captureLoggedErrors();
     warnSpy = spyOn(logger, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    logger.setErrorSink(null);
+    loggedErrors.restore();
     warnSpy.mockRestore();
   });
 
@@ -303,7 +303,7 @@ describe('CorpusRoutes query on a corpus that was never primed', () => {
     return captureHandler(routes, '/api/corpus/:name/query');
   }
 
-  it('answers 409 CORPUS_NOT_PRIMED in JSON mode and sends nothing to the error sink', async () => {
+  it('answers 409 CORPUS_NOT_PRIMED in JSON mode and sends no logged error', async () => {
     const { req } = createRequest('alpha', undefined, { question: 'why?' });
     const res = new FakeResponse();
 
@@ -312,10 +312,10 @@ describe('CorpusRoutes query on a corpus that was never primed', () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.jsonBodies).toEqual([{ error: 'Corpus "alpha" has no session — call prime first', code: 'CORPUS_NOT_PRIMED' }]);
-    expect(errorSink).not.toHaveBeenCalled();
+    expect(loggedErrors.errors).toEqual([]);
   });
 
-  it('sends a 409 error event in SSE mode and nothing to the error sink', async () => {
+  it('sends a 409 error event in SSE mode and no logged error', async () => {
     const { req } = createRequest('alpha', 'text/event-stream', { question: 'why?' });
     const res = new FakeResponse();
 
@@ -326,13 +326,13 @@ describe('CorpusRoutes query on a corpus that was never primed', () => {
       event: 'error',
       data: { error: 'Corpus "alpha" has no session — call prime first', code: 'CORPUS_NOT_PRIMED', status: 409 },
     }]);
-    expect(errorSink).not.toHaveBeenCalled();
+    expect(loggedErrors.errors).toEqual([]);
   });
 });
 
 describe('CorpusRoutes when every Claude CLI is too old', () => {
   const originalResolver = { ...claudeResolver };
-  let errorSink: ReturnType<typeof mock>;
+  let loggedErrors: ReturnType<typeof captureLoggedErrors>;
   let warnSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
@@ -350,15 +350,14 @@ describe('CorpusRoutes when every Claude CLI is too old', () => {
         return { stdout: '1.0.0 (Claude Code)', stderr: '' };
       },
     });
-    errorSink = mock(() => {});
-    logger.setErrorSink(errorSink);
+    loggedErrors = captureLoggedErrors();
     warnSpy = spyOn(logger, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
     Object.assign(claudeResolver, originalResolver);
     resetClaudeExecutableCache();
-    logger.setErrorSink(null);
+    loggedErrors.restore();
     warnSpy.mockRestore();
   });
 
@@ -366,7 +365,7 @@ describe('CorpusRoutes when every Claude CLI is too old', () => {
     return captureHandler(createRoutes(new KnowledgeAgent({} as any)), path);
   }
 
-  it('answers prime with 424 CLAUDE_CLI_SETUP_REQUIRED in JSON mode and sends nothing to the error sink', async () => {
+  it('answers prime with 424 CLAUDE_CLI_SETUP_REQUIRED in JSON mode and sends no logged error', async () => {
     const { req } = createRequest('alpha', undefined);
     const res = new FakeResponse();
 
@@ -377,10 +376,10 @@ describe('CorpusRoutes when every Claude CLI is too old', () => {
     expect(res.jsonBodies).toHaveLength(1);
     expect(res.jsonBodies[0]).toMatchObject({ code: 'CLAUDE_CLI_SETUP_REQUIRED' });
     expect((res.jsonBodies[0] as { error: string }).error).toContain('Every Claude CLI found is too old');
-    expect(errorSink).not.toHaveBeenCalled();
+    expect(loggedErrors.errors).toEqual([]);
   });
 
-  it('answers query with 424 in JSON mode and sends nothing to the error sink', async () => {
+  it('answers query with 424 in JSON mode and sends no logged error', async () => {
     const { req } = createRequest('alpha', undefined, { question: 'why?' });
     const res = new FakeResponse();
 
@@ -389,10 +388,10 @@ describe('CorpusRoutes when every Claude CLI is too old', () => {
 
     expect(res.statusCode).toBe(424);
     expect(res.jsonBodies[0]).toMatchObject({ code: 'CLAUDE_CLI_SETUP_REQUIRED' });
-    expect(errorSink).not.toHaveBeenCalled();
+    expect(loggedErrors.errors).toEqual([]);
   });
 
-  it('keeps an unspawnable CLI a 500 that reaches the error sink (a worker restart fixes it)', async () => {
+  it('keeps an unspawnable CLI a 500 that is logged as an error (a worker restart fixes it)', async () => {
     // The file is on disk but the OS cannot launch it: no exit status, no signal.
     Object.assign(claudeResolver, {
       existsSync: () => true,
@@ -409,7 +408,7 @@ describe('CorpusRoutes when every Claude CLI is too old', () => {
     expect(res.statusCode).toBe(500);
     expect((res.jsonBodies[0] as { error: string }).error).toContain('could not be spawned');
     expect(res.jsonBodies[0]).not.toHaveProperty('code');
-    expect(errorSink).toHaveBeenCalledTimes(1);
+    expect(loggedErrors.errors).toHaveLength(1);
   });
 });
 

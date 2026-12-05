@@ -12,7 +12,6 @@ import {
   type ShutdownResult,
 } from '../src/services/install/shutdown-helper';
 import { getPlatformTimeout } from '../src/services/infrastructure/ProcessManager';
-import { TELEMETRY_SHUTDOWN_FLUSH_TIMEOUT_MS } from '../src/services/telemetry/common';
 import { WORKER_GRACEFUL_SHUTDOWN_DEADLINE_BASE_MS } from '../src/services/worker-shutdown';
 import type { PidInfo } from '../src/supervisor/process-registry';
 import { TERMINATE_THEN_FORCE_KILL_WAIT_MS } from '../src/supervisor/shutdown';
@@ -493,9 +492,7 @@ describe('installer stop — one request, waited out for as long as the worker m
     // that reaches its deadline is still inside its own shutdown until then. The flat 10 s was shorter than this.
     const gracefulDeadlineMs = getPlatformTimeout(WORKER_GRACEFUL_SHUTDOWN_DEADLINE_BASE_MS);
     expect(WORKER_EXIT_WAIT_MS).toBeGreaterThanOrEqual(gracefulDeadlineMs + 12_000);
-    expect(WORKER_EXIT_WAIT_MS).toBeGreaterThanOrEqual(
-      TELEMETRY_SHUTDOWN_FLUSH_TIMEOUT_MS + gracefulDeadlineMs + 2 * TERMINATE_THEN_FORCE_KILL_WAIT_MS,
-    );
+    expect(WORKER_EXIT_WAIT_MS).toBeGreaterThanOrEqual(gracefulDeadlineMs + 2 * TERMINATE_THEN_FORCE_KILL_WAIT_MS);
   });
 
   it('sends one shutdown request to a verified worker that is slow to exit, then aborts', async () => {

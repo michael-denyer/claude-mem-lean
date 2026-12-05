@@ -1,8 +1,7 @@
 /**
- * A recorded or made-up group chat, one JSON object per line. Used by tests
- * and by `claude-mem imessage observe --replay <file>` to try the observer
- * without a Photon line. Times come from the file, so a day of chat replays
- * in a second.
+ * A recorded or made-up group chat, one JSON object per line. Tests use it to
+ * drive the observer without Messages. Times come from the file, so a day of
+ * chat replays in a second.
  *
  *   {"type":"chat","guid":"any;+;crew","displayName":"Weekend Crew","participants":["+15551230001"]}
  *   {"type":"message","chat":"any;+;crew","id":"m1","from":"+15551230001","at":"2026-11-21T18:02:00-08:00","text":"Dinner Sat?"}

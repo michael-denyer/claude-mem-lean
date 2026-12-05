@@ -1,8 +1,3 @@
-<p align="center">
-  <a href="https://cmem.ai">
-    <img src="../public/cloud-sync-bees.gif" alt="Herkese Bulut Eşitleme! Claude-Mem ana sayfasını ziyaret edin." width="480">
-  </a>
-</p>
 
 <h1 align="center">
   <br>
@@ -148,11 +143,9 @@ npx claude-mem install
 
 Kurulum aracı bilgisayarınızdaki ajanları bulur ve hangilerini yapılandırmak istediğinizi sorar. Ardından çalışmaya başlayabilirsiniz: gözlemler ilk isteminizden itibaren kaydedilir ve projedeki ikinci oturumunuz ilk oturumun belleğiyle açılır. Copilot CLI, Goose, Roo Code, Warp ve Zed yalnızca bellek aramasını destekler; bu ajanların oturumları belleğe eklenmez.
 
-Kurulum aracı önce gerekli bileşenleri hazırlar, ardından tarayıcıda Claude-Mem hesabınıza giriş yapmanızı ister. Giriş, e-postanıza gönderilen bağlantıyla yapılır ve kart gerektirmez. Sonrasında **claude-mem observer** seçeneğini seçerseniz ödeme yöntemi isteyen bir ödeme sayfasında **30 günlük ücretsiz deneme** başlatılır. Bu işlem tamamlandığında kurulum aracı bellek anahtarınızı kaydeder. Bu gözlemciyle bellek işlemleri planınızın kotasından düşmez; böylece planınızdan %100'e kadar daha fazla kullanım elde edebilirsiniz. Ücretsiz deneme bittiğinde abone olmazsanız bellek işlemleri otomatik olarak Anthropic planınıza döner. Giriş yaptıktan sonra bellek sağlayıcınızı seçersiniz: claude-mem observer, kendi OpenRouter veya Gemini anahtarınız ya da Anthropic planınız.
+Kurulum aracı önce gerekli bileşenleri hazırlar, ardından bellek sağlayıcınızı seçmenizi ister: Anthropic planınız (varsayılan) ya da kendi OpenRouter veya Gemini anahtarınız. Hesap veya giriş gerekmez.
 
-Giriş adımını atlamak için `--provider` seçeneğiyle bir sağlayıcı belirtin, `CLAUDE_MEM_ONLINE_OPTIN=false` ayarını kullanın veya kurulumu CI ortamında ya da etkileşimsiz bir kabukta çalıştırın. Bu durumlarda kurulum, hesap işlemi gerektirmeden tamamlanır.
-
-Belleğiniz bilgisayarınızdaki `~/.claude-mem` dizininde saklanır. Bulut eşitlemesi yalnızca siz etkinleştirirseniz çalışır. Anonim kullanım analitiği varsayılan olarak açıktır; kapatmak için `npx claude-mem telemetry disable` komutunu kullanın ([toplanan veriler](https://docs.claude-mem.ai/telemetry)).
+Belleğiniz bilgisayarınızdaki `~/.claude-mem` dizininde saklanır. Kullanım analitiği gönderilmez.
 
 Claude Code içindeki eklenti pazarından da kurabilirsiniz:
 
@@ -211,7 +204,7 @@ npx claude-mem install --ide grok-bot
 
 #### Grok Bot
 
-Grok Bot'un olay kancaları olmadığı için sohbet günlüğü dosyaları izlenir. Varsayılan sağlayıcı, barındırılan bellek hizmeti CMEM Pro'dur. Yerel gözlemciyi kullanmak için `--provider host` seçeneğini açıkça belirtin. Bu eklentinin kurulması Cursor'ı kurmaz.
+Grok Bot'un olay kancaları olmadığı için sohbet günlüğü dosyaları izlenir. Varsayılan sağlayıcı Anthropic planınızdır. Bu Grok girişini gözlemci olarak kullanmak için `--provider host` seçeneğini belirtin. Bu eklentinin kurulması Cursor'ı kurmaz.
 
 **İsteğe bağlı farkındalık notları:** Önemli gözlemler (`decision`, `bugfix`, `security_alert`, `sensitive`), botun `memory/log/YYYY-MM.md` dosyasına tarihli `- YYYY-MM-DD [awareness] …` satırları olarak eklenir. Grok Bot bu günlüğü zaten diskten yeniden okur. Bu işlem `profile.md` dosyasına, kullanıcı belleğine veya proje belleğine yazmaz. Etkinleştirmek için `CLAUDE_MEM_GROK_BOT_AWARENESS_ENABLED=true` ayarını kullanın ve `CLAUDE_MEM_GROK_BOT_AWARENESS_AGENT_IDS` değerine ajanlarınızın UUID'lerini girin (varsayılan olarak boştur).
 

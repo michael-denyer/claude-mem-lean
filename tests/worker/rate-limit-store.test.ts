@@ -6,8 +6,6 @@ import {
   isApiKeyAuth,
   isNewRejection,
   extractRateLimitInfo,
-  minutesUntilReset,
-  buildUsageLimitHitProps,
   explainQuotaAbort,
   type RateLimitInfo,
   type RateLimitWindow,
@@ -367,8 +365,8 @@ describe('shouldAbortForQuota — cli/oauth auth', () => {
 
   it('aborts on five_hour at 0.90 with resetsAt reported in epoch seconds, 10 min away (grace buffer)', () => {
     // Claude Code has been observed writing resetsAt in epoch seconds
-    // (see the doc comment on minutesUntilReset). The grace-buffer check
-    // must normalize units the same way minutesUntilReset does.
+    // (see the doc comment on normalizeResetTimeMs). The grace-buffer check
+    // must normalize units the same way.
     store.set({
       rateLimitType: 'five_hour',
       utilization: 0.90,
@@ -1183,50 +1181,6 @@ describe('RateLimitStore.set → unifiedWindows', () => {
     store.set({ rateLimitType: 'five_hour', unifiedWindows: { seven_day: { utilization: 0.1 } } });
     expect((store.get('five_hour') as any).unifiedWindows).toBeUndefined();
     expect((store.get('seven_day') as any).unifiedWindows).toBeUndefined();
-  });
-});
-
-describe('minutesUntilReset', () => {
-  it('handles epoch-ms and epoch-seconds resetsAt', () => {
-    expect(minutesUntilReset(FIXED_NOW + 30 * 60_000, FIXED_NOW)).toBe(30);
-    expect(minutesUntilReset(Math.floor(FIXED_NOW / 1000) + 30 * 60, FIXED_NOW)).toBe(30);
-  });
-
-  it('floors at zero and drops non-numbers', () => {
-    expect(minutesUntilReset(FIXED_NOW - 60_000, FIXED_NOW)).toBe(0);
-    expect(minutesUntilReset(undefined, FIXED_NOW)).toBeUndefined();
-    expect(minutesUntilReset(Number.NaN, FIXED_NOW)).toBeUndefined();
-  });
-});
-
-describe('buildUsageLimitHitProps', () => {
-  it('projects rate_limit_info to closed enums and one integer', () => {
-    expect(
-      buildUsageLimitHitProps(
-        {
-          status: 'rejected',
-          rateLimitType: 'five_hour',
-          resetsAt: FIXED_NOW + 112 * 60_000,
-          overageStatus: 'rejected',
-          isUsingOverage: false,
-        },
-        FIXED_NOW,
-      ),
-    ).toEqual({
-      limit_window: 'five_hour',
-      overage_status: 'rejected',
-      is_using_overage: false,
-      resets_in_minutes: 112,
-    });
-  });
-
-  it('fills unknown for missing enum fields', () => {
-    expect(buildUsageLimitHitProps({ status: 'rejected' }, FIXED_NOW)).toEqual({
-      limit_window: 'unknown',
-      overage_status: 'unknown',
-      is_using_overage: false,
-      resets_in_minutes: undefined,
-    });
   });
 });
 

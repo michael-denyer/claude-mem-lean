@@ -15,8 +15,6 @@ import {
 } from '../../../sdk/output-classifier.js';
 import { updateCursorContextForProject } from '../../integrations/CursorHooksInstaller.js';
 import { updateGrokContextForProject } from '../../integrations/GrokBuildRules.js';
-import { notifyTelegram } from '../../integrations/TelegramNotifier.js';
-import { notifyNotion } from '../../integrations/NotionExporter.js';
 import { notifyGrokBotAwareness } from '../../integrations/GrokBotAwarenessPusher.js';
 import { notifyGrokBotBrainbeat } from '../../integrations/GrokBotBrainbeat.js';
 import { notifyGrokBotIndex } from '../../integrations/GrokBotIndexWriter.js';
@@ -38,7 +36,6 @@ import type { DatabaseManager } from '../DatabaseManager.js';
 import type { SessionManager } from '../SessionManager.js';
 import type { WorkerRef, StorageResult } from './types.js';
 import { broadcastObservation, broadcastSummary } from './ObservationBroadcaster.js';
-import { telemetryBuffer } from '../../telemetry/buffer.js';
 import { logChromaWriteFailure } from '../search/errors.js';
 import { linkAttachmentRefs, type ResponseMediaContext } from '../../media/inference.js';
 import { observationMediaFromMetadata } from '../../media/feed.js';
@@ -716,7 +713,6 @@ export async function processAgentResponse(
   /** Why an empty turn was empty (block kinds only, never content), for the idle WARN line. */
   emptyOutputReason?: string
 ): Promise<StorageResult | null> {
-  const processingStartedAt = Date.now();
   session.lastGeneratorActivity = Date.now();
   const context = responseContext ?? snapshotResponseContext(session);
   // Scoped to the reply that produced `text`: consumed here, before any branch,
@@ -743,7 +739,7 @@ export async function processAgentResponse(
 
   const parsed = parseAgentXml(text, session.contentSessionId);
 
-  // Provider enum for telemetry, derived once so the invalid-output and
+  // Provider enum, derived once so the invalid-output and
   // success paths stamp the same value.
   const providerName =
     session.currentProvider ??
@@ -1190,7 +1186,7 @@ export async function processAgentResponse(
   }
 
   // Storage is the irreversible step: confirm the batch at once, before the
-  // telemetry and integration side effects below, so an exception in any of
+  // integration side effects below, so an exception in any of
   // them cannot replay an already-stored batch as duplicate observations.
   await sessionManager.confirmClaimedMessages(session.sessionDbId);
   session.earliestPendingTimestamp = null;
@@ -1252,83 +1248,11 @@ export async function processAgentResponse(
     releaseQuotaBreaker(session);
   }
 
-  // Telemetry: counts, enums, and REAL usage only (lastUsage is never an
-  // estimate — providers leave it null when the API gave no usage split).
-  const typeCounts: Record<string, number> = { bugfix: 0, discovery: 0, decision: 0, refactor: 0, other: 0 };
-  for (const obs of labeledObservations) {
-    const bucket = obs.type in typeCounts && obs.type !== 'other' ? obs.type : 'other';
-    typeCounts[bucket]++;
-  }
-  const dominantType = (Object.entries(typeCounts) as Array<[string, number]>)
-    .reduce((best, entry) => (entry[1] > best[1] ? entry : best), ['other', -1])[0];
-  const usage = session.lastUsage;
-  const compressionMs = session.lastPromptSentAt ? Date.now() - session.lastPromptSentAt : undefined;
   session.lastUsage = null;
-  session.lastPromptSentAt = null;
-
-  const compressionProps: Record<string, unknown> = {
-    outcome: 'ok',
-    duration_ms: Date.now() - processingStartedAt,
-    count: result.observationIds.length,
-    has_summary: session.lastSummaryStored,
-    provider: providerName,
-    // Settings are raw JSON passthrough, so a misconfigured model can arrive
-    // as an array/null; the scrubber drops non-strings silently, which read
-    // as "no model" in PostHog — stamp 'unknown' instead.
-    model: typeof modelId === 'string' && modelId ? modelId : 'unknown',
-    ide: session.platformSource,
-    // Observed-session identity (NOT the observer): the model the user's IDE
-    // session ran and its billing posture, stamped by the Stop hook. Omitted
-    // when unknown — the rollup fills 'unknown' at flush time.
-    observed_model: session.observedModel,
-    observed_billing: session.observedBilling,
-    hook: session.lastGeneratorSource,
-    endpoint_class: session.endpointClass,
-    compression_ms: compressionMs,
-    observation_type: labeledObservations.length > 0 ? dominantType : undefined,
-    obs_type_bugfix: typeCounts.bugfix,
-    obs_type_discovery: typeCounts.discovery,
-    obs_type_decision: typeCounts.decision,
-    obs_type_refactor: typeCounts.refactor,
-    obs_type_other: typeCounts.other,
-  };
-
-  if (agentName === 'SDK') {
-    // Claude path: the streamed assistant message's usage.output_tokens is an
-    // early-streaming placeholder (single digits), not the real count. The
-    // finalized per-turn usage and cumulative cost arrive on the SDK `result`
-    // message — stash the event and let ClaudeProvider fire it from there. A
-    // still-stashed event here means the prior turn never produced a result
-    // (abort/kill): ship it without token fields rather than lose it.
-    if (session.pendingCompressionEvent) {
-      telemetryBuffer.record('session_compressed', session.sessionDbId, session.pendingCompressionEvent);
-    }
-    session.pendingCompressionEvent = compressionProps;
-  } else {
-    telemetryBuffer.record('session_compressed', session.sessionDbId, {
-      ...compressionProps,
-      tokens_input: usage?.input,
-      tokens_output: usage?.output,
-      cost_usd: usage?.costUsd,
-      // input > 0 guard: a gateway that reports output without input must not
-      // produce a literal 0.0 ratio (it crushed per-model averages in PostHog).
-      compression_ratio:
-        usage && usage.input > 0 && usage.output > 0
-          ? Math.round((usage.input / usage.output) * 100) / 100
-          : undefined,
-    });
-  }
 
   // Alerts fire for newly stored observations only; a Tier-0 merge (#3038)
   // re-confirms a row that already alerted.
   const fresh = freshlyStoredObservations(labeledObservations, result);
-
-  void notifyTelegram({
-    observations: fresh.observations,
-    observationIds: fresh.observationIds,
-    project: context.project,
-    memorySessionId: registeredMemorySessionId,
-  });
 
   void notifyGrokBotAwareness({
     observations: fresh.observations,
@@ -1344,16 +1268,6 @@ export async function processAgentResponse(
     observations: fresh.observations,
     observationIds: fresh.observationIds,
     project: context.project,
-  });
-
-  // Optional Notion export (off unless CLAUDE_MEM_NOTION_ENABLED). Queues and
-  // returns; the upserts run in the background and never fail capture.
-  notifyNotion({
-    observations: fresh.observations,
-    observationIds: fresh.observationIds,
-    project: context.project,
-    memorySessionId: registeredMemorySessionId,
-    createdAtEpoch: result.createdAtEpoch,
   });
 
   // Growing Grok Bot INDEX: any new observation (any project) can fill a
@@ -1385,9 +1299,6 @@ export async function processAgentResponse(
     registeredMemorySessionId
   );
 
-  if (result.summaryId) {
-    sessionManager.deliverRequestedSessionWrapup?.(session.sessionDbId);
-  }
   return result;
 }
 

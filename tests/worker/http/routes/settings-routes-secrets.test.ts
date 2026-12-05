@@ -48,13 +48,8 @@ function captureHandlers(routes: SettingsRoutes): {
 
 const SECRET_ENV_KEYS = [
   ...Object.keys(SettingsDefaultsManager.getAllDefaults()).filter(key => /(_API_KEYS?|_TOKEN|_SECRET)$/.test(key)),
-  'CLAUDE_MEM_PRO_MEMORY_KEY',
   'CLAUDE_MEM_REDIS_URL',
-  'CLAUDE_MEM_TELEGRAM_WRAPUP_ROUTES',
   'CLAUDE_MEM_GROK_BOT_WEBHOOK_URL',
-  'CLAUDE_MEM_ONLINE_SIGNUP_EMAIL',
-  'CLAUDE_MEM_ONLINE_SIGNUP_NOTE',
-  'CLAUDE_MEM_PRO_TRIAL_EMAIL',
 ];
 
 describe('SettingsRoutes — credential redaction (#3861)', () => {
@@ -99,13 +94,8 @@ describe('SettingsRoutes — credential redaction (#3861)', () => {
       CLAUDE_MEM_OPENROUTER_API_KEY: 'or-secret-5678',
       CLAUDE_MEM_CHROMA_API_KEY: 'chroma-secret-abcd',
       CLAUDE_MEM_WORKER_INGEST_TOKEN: 'spool-ingest-token-1234',
-      CLAUDE_MEM_PRO_MEMORY_KEY: 'pro-memory-key-aaaa',
       CLAUDE_MEM_GROK_BOT_WEBHOOK_SECRET: 'brainbeat-secret-bbbb',
       CLAUDE_MEM_GROK_BOT_WEBHOOK_URL: 'https://bot.example/hook?token=cccc',
-      CLAUDE_MEM_NOTION_TOKEN: 'ntn_secret_dddd',
-      CLAUDE_MEM_ONLINE_SIGNUP_EMAIL: 'dev@example.com',
-      CLAUDE_MEM_ONLINE_SIGNUP_NOTE: 'onboarding a small team',
-      CLAUDE_MEM_PRO_TRIAL_EMAIL: 'trial@example.com',
     };
     writeFileSync(settingsPath, JSON.stringify({
       ...secrets,

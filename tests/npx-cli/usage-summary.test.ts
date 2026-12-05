@@ -11,11 +11,6 @@ import {
   usageWindowStartMs,
   USAGE_WINDOW_DAYS,
 } from '../../src/npx-cli/install/usage-summary.js';
-import {
-  buildInstallerOAuthStartBody,
-  setInstallerSignupContext,
-  startInstallerOAuthPairing,
-} from '../../src/npx-cli/commands/install.js';
 
 const DAY = 86_400_000;
 // 2026-09-28T15:30:00Z
@@ -197,65 +192,4 @@ describe('installer output and wire body', () => {
     expect(formatTokenCount(1_000_000)).toBe('1M');
   });
 
-  it('adds install_state and usage_summary only when known', () => {
-    expect(buildInstallerOAuthStartBody('npx-installer', 'host')).toEqual({
-      source: 'npx-installer', device_name: 'host',
-    });
-    const summary = buildUsageSummary([{ d: '2026-09-28', obs: 1, tokens: 2 }], NOW);
-    expect(buildInstallerOAuthStartBody('npx-installer', 'host', { installState: 'update', usageSummary: summary }))
-      .toEqual({ source: 'npx-installer', device_name: 'host', install_state: 'update', usage_summary: summary });
-    expect(buildInstallerOAuthStartBody('npx-installer', 'host', { installState: 'fresh', usageSummary: null }))
-      .toEqual({ source: 'npx-installer', device_name: 'host', install_state: 'fresh' });
-  });
-
-  it('sends the install context set by the install command in the start request', async () => {
-    const realFetch = globalThis.fetch;
-    const bodies: string[] = [];
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      bodies.push(String(init?.body));
-      return new Response('', { status: 503 });
-    }) as typeof fetch;
-    try {
-      const summary = buildUsageSummary([{ d: '2026-09-28', obs: 3, tokens: 9 }], NOW);
-      setInstallerSignupContext({ installState: 'update', usageSummary: summary });
-      await startInstallerOAuthPairing();
-      setInstallerSignupContext({});
-      await startInstallerOAuthPairing();
-    } finally {
-      globalThis.fetch = realFetch;
-      setInstallerSignupContext({});
-    }
-    const first = JSON.parse(bodies[0]);
-    expect(first.install_state).toBe('update');
-    expect(first.usage_summary).toMatchObject({ window_days: 28, active_days: 1, observations: 3, memory_tokens: 9 });
-    expect(Object.keys(JSON.parse(bodies[1])).sort()).toEqual(['device_name', 'source']);
-  });
-
-  it('forwards a valid setup episode only while telemetry consent permits it', async () => {
-    const previousFetch = globalThis.fetch;
-    const previousDnt = process.env.DO_NOT_TRACK;
-    const previousTelemetry = process.env.CLAUDE_MEM_TELEMETRY;
-    const bodies: Record<string, unknown>[] = [];
-    const flow = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)));
-      return new Response('', { status: 503 });
-    }) as typeof fetch;
-    try {
-      delete process.env.DO_NOT_TRACK;
-      process.env.CLAUDE_MEM_TELEMETRY = 'on';
-      await startInstallerOAuthPairing({ setupFlowId: flow });
-      process.env.DO_NOT_TRACK = '1';
-      await startInstallerOAuthPairing({ setupFlowId: flow });
-      delete process.env.DO_NOT_TRACK;
-      await startInstallerOAuthPairing({ setupFlowId: 'not-an-episode' });
-    } finally {
-      globalThis.fetch = previousFetch;
-      if (previousDnt === undefined) delete process.env.DO_NOT_TRACK; else process.env.DO_NOT_TRACK = previousDnt;
-      if (previousTelemetry === undefined) delete process.env.CLAUDE_MEM_TELEMETRY; else process.env.CLAUDE_MEM_TELEMETRY = previousTelemetry;
-    }
-    expect(bodies[0].setup_flow_id).toBe(flow);
-    expect(bodies[1]).not.toHaveProperty('setup_flow_id');
-    expect(bodies[2]).not.toHaveProperty('setup_flow_id');
-  });
 });

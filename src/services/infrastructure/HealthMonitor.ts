@@ -299,8 +299,7 @@ export async function waitForPortFree(port: number, timeoutMs: number = 10000): 
 export async function httpShutdown(port: number, reason: 'stop' | 'restart' = 'stop'): Promise<boolean> {
   try {
     // The CLI restart path stops the worker through this same endpoint; the
-    // reason tag lets the worker report shutdown_reason: 'restart' on its
-    // worker_stopped telemetry instead of a generic 'stop'.
+    // reason tag lets the worker tell a restart from a plain stop.
     const endpointPath = reason === 'restart' ? '/api/admin/shutdown?reason=restart' : '/api/admin/shutdown';
     const result = await httpRequestToWorker(localWorkerOrigin(port), endpointPath, 'POST', HEALTH_PROBE_TIMEOUT_MS, localWorkerAuthHeaders(port));
     if (!result.ok) {

@@ -41,7 +41,11 @@ const fixture = String.raw`
   const { CorpusStore } = await import('./src/services/worker/knowledge/CorpusStore.ts');
   const { logger } = await import('./src/utils/logger.ts');
   let sinkErrors = [];
-  logger.setErrorSink((error) => sinkErrors.push(error.message));
+  const logError = logger.error.bind(logger);
+  logger.error = (component, message, context, data) => {
+    if (data instanceof Error) sinkErrors.push(data.message);
+    return logError(component, message, context, data);
+  };
   const store = new CorpusStore();
   const agent = new KnowledgeAgent(store);
   const outcomes = [];
@@ -64,7 +68,7 @@ interface Outcome {
   error?: string;
   errorStatus?: number;
   errorCode?: string;
-  /** The messages of the errors that reached the logger's error sink. */
+  /** The messages of the Errors passed to logger.error. */
   sinkErrors: string[];
   memorySession: string | null;
   diskSession: string | null;
@@ -118,7 +122,7 @@ describe('knowledge agent SDK outcomes', () => {
     }
   });
 
-  it('rejects a signed-out CLI with a 401 that stays out of the error sink', () => {
+  it('rejects a signed-out CLI with a 401 that is not logged as an error', () => {
     for (const scenario of ['prime-signed-out', 'query-signed-out']) {
       const entry = outcomeFor(scenario);
       expect(entry.errorStatus, scenario).toBe(401);

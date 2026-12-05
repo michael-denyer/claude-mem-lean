@@ -32,7 +32,6 @@ import { resolveContextWindowTokens, observationFieldMaxChars, resolveObserverMa
 import { recycleObserverConversation, loadSessionStartContext, openObserverGeneration, observesBarePrompts } from './session/recycle-conversation.js';
 import { optimizeObservationFields, buildFieldCompressionPrompt, type CompressedField } from './field-optimizer.js';
 import { resolveFieldCondenseEnabled, resolveFieldOptimizeTimeoutMs } from './retry.js';
-import { buildTelegramWrapupPrompt, type TelegramWrapupFormatterInput } from '../integrations/TelegramWrapupNotifier.js';
 import { freezeResponseMedia, type PreparedTurnMedia, type TurnImageRequest } from '../media/inference.js';
 import { isObserverCaptureEnabled } from '../../shared/observer-capture.js';
 
@@ -81,12 +80,12 @@ export interface ProviderQueryResult {
  * provider ignores it.
  */
 export interface ObserverRequestLabel {
-  kind: 'init' | 'observation' | 'summary' | 'field_compression' | 'telegram_wrapup';
+  kind: 'init' | 'observation' | 'summary' | 'field_compression';
   /** anonymousSessionId() of the observed session. */
   sessionId: string;
   /**
    * session.observerGenerationId when the request belongs to an observer
-   * generation. Absent for the wrap-up, which belongs to none.
+   * generation. Absent for a request that belongs to none.
    */
   generationId?: string;
 }
@@ -202,7 +201,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
    * `perAttemptTimeoutMs` overrides the CLAUDE_MEM_LLM_TIMEOUT_MS per-attempt
    * deadline for callers racing their own, longer deadline (the field pass).
    * `paidSendBudget` is the claimed batch's allowance (absent for an init
-   * turn, a field condensation or a wrap-up, which are not batches); its
+   * turn or a field condensation, which are not batches); its
    * clientAttemptId goes out as `x-client-request-id`. `label` says what the
    * request is (ObserverRequestLabel).
    */
@@ -215,7 +214,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     label?: ObserverRequestLabel,
     /**
      * This observation turn's image side refs. Passed only by the observation
-     * path, never by summary, wrap-up or condensation requests, and never
+     * path, never by summary or condensation requests, and never
      * stored in history. Providers without image support ignore it.
      */
     turnImages?: TurnImageRequest,
@@ -285,34 +284,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     return resolveSummaryTierModel(config.model, settings, config.summaryModel);
   }
 
-  /** Format a stored summary through this provider's normal summary-model query path. */
-  async formatTelegramWrapup(
-    input: TelegramWrapupFormatterInput,
-    activeModelId?: string,
-  ): Promise<string> {
-    const config = this.getConfig();
-    if (!config.apiKey && this.requiresApiKey(config)) {
-      throw this.missingApiKeyError();
-    }
-    const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
-    const model = this.resolveSummaryModel({ ...config, model: activeModelId ?? config.model }, settings);
-    const summaryConfig = { ...config, model, plainText: true };
-    const result = await this.query(
-      [{ role: 'user', content: buildTelegramWrapupPrompt(input.summaryText) }],
-      summaryConfig,
-      undefined,
-      undefined,
-      undefined,
-      { kind: 'telegram_wrapup', sessionId: anonymousSessionId(input.contentSessionId) },
-    );
-    if (!result.content?.trim()) {
-      const error = new Error(`${this.providerName} returned no text for the Telegram wrap-up`);
-      logger.error('TELEGRAM', error.message, { sessionId: input.sessionDbId, model }, error);
-      throw error;
-    }
-    return result.content;
-  }
-
   /** Estimate token count for a single message body. */
   protected abstract estimateTokens(text: string): number;
 
@@ -331,7 +302,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
    * go out as the system message instead, and its user-request block (or a
    * fixed kickoff) stays the first user turn, so every request, the init one
    * included, carries at least one user message. A history with no framing
-   * prompt (a standalone field condensation or wrap-up request) is sent as is.
+   * prompt (a standalone field condensation request) is sent as is.
    */
   protected anchorFraming(history: ConversationMessage[]): { system: string | null; turns: ConversationMessage[] } {
     const first = history[0];
@@ -476,7 +447,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     if (observesBarePrompts() && !this.deferInitRequest(config)) {
       if (await this.stopIfCaptureDisabled(session)) return;
       try {
-        session.lastPromptSentAt = Date.now();
         session.lastGeneratorSource = 'init';
         const initResponse = await this.queryObserverTurn(session, config, undefined, 'init');
         this.handleInitResponse(initResponse, session, model);
@@ -557,7 +527,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
         session.observerContextWindowTokens = await this.resolveContextWindow(observationConfig);
         session.abortController.signal.throwIfAborted();
         budgetModel = observationConfig.model;
-        // Wrap-ups, session status and error/cancellation records read
+        // Session status and error/cancellation records read
         // lastModelId rather than the per-turn config. Keep them on the
         // model that actually serves this turn so a switch is not billed
         // (or logged) under the previous one. The host-resolved config is
@@ -690,7 +660,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     // request preserves the provider's cached prefix. Retire the generation
     // through the existing budget/overflow paths rather than rewriting it.
 
-    session.lastPromptSentAt = Date.now();
     session.lastGeneratorSource = 'ingest';
     let obsResponse: ProviderQueryResult;
     try {
@@ -795,7 +764,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
 
     session.conversationHistory.push({ role: 'user', content: summaryPrompt });
 
-    session.lastPromptSentAt = Date.now();
     session.lastGeneratorSource = 'summarize';
     const summaryResponse = await this.queryObserverTurn(session, summaryConfig, paidSendBudgetForClaimedBatch(session), 'summary');
 
@@ -916,7 +884,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
       case 'quota_exhausted':
         return `quota:${error.kind}`;
       // Its own category: a rate limit clears on its own and is not a spent
-      // allowance, so telemetry and the exit path must not count it as one.
+      // allowance, so the exit path must not count it as one.
       case 'rate_limit':
         return `rate_limit:${error.kind}`;
       // Same shape, same list: handleGeneratorExit already honours 'auth', and

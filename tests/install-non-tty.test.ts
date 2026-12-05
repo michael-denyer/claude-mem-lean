@@ -70,7 +70,6 @@ function runInstaller(missingKey: boolean) {
         runNpmStrict: async () => ({ code: 0, stdout: '', stderr: '', timedOut: false }),
         extractEresolveBlock: () => '', isEresolve: () => false, npmErrorCode: () => '',
       }));
-      mock.module(at('services/telemetry/cli-telemetry.js'), () => ({ captureCliEvent: async (name, properties) => console.log('EVENT:' + name + ':' + JSON.stringify(properties)) }));
       mock.module(at('shared/intent-credentials.js'), () => ({ readIntentCredentials: () => ({}), intentCredentialHeaders: () => ({}) }));
       globalThis.fetch = async (url) => {
         console.log('NETWORK_REQUEST:' + String(url));
@@ -95,7 +94,7 @@ describe('non-TTY installer', () => {
     expect(result.output).toContain('gemini requires a preconfigured personal API key');
     expect(result.output).toContain('CLAUDE_MEM_GEMINI_API_KEY');
     expect(result.output).not.toContain('PASSWORD_CALLED');
-    expect(result.output).not.toContain('EVENT:install_completed');
+    expect(result.output).not.toContain('claude-mem installed successfully');
   });
 
   it('copies marketplace content and completes without starting a sign-in nobody can finish', () => {
@@ -104,12 +103,10 @@ describe('non-TTY installer', () => {
     expect(result.exitCode).toBe(0);
     expect(result.output).not.toContain('PASSWORD_CALLED');
     expect(result.output).toContain('defaulting to your Anthropic plan');
-    expect(result.output).toContain('EVENT:install_completed:');
+    expect(result.output).toContain('claude-mem installed successfully');
     // The old end-of-install link started a pairing that nothing polled, so it could never connect this device.
     expect(result.output).not.toContain('Sign-in link:');
     expect(result.output).not.toContain('/api/installer/oauth/start');
-    expect(result.output).not.toContain('EVENT:installer_oauth_deferred');
-    expect(result.output).toContain('"runtime_mode":"worker"');
     const dependencies = result.output.indexOf('DEPENDENCIES_READY');
     const marker = result.output.indexOf('INSTALL_MARKER:');
     expect(dependencies).toBeGreaterThanOrEqual(0);

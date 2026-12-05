@@ -48,7 +48,6 @@
           "usage/private-tags",
           "usage/auto-redaction",
           "usage/export-import",
-          "usage/import-providers",
           "usage/memory-ingest",
           "usage/manual-recovery",
           "usage/folder-context"
@@ -109,8 +108,6 @@
           "configuration/litellm-gateway",
           "configuration/custom-anthropic-backends",
           "modes",
-          "telemetry",
-          "auto-update",
           "development",
           "troubleshooting",
           "platform-integration",
@@ -131,8 +128,6 @@
           "zed-integration",
           "screenpipe-integration",
           "aider-integration",
-          "eve-integration",
-          "notion-export",
           "obsidian"
         ]
       },
@@ -166,7 +161,6 @@
         "icon": "cloud",
         "pages": [
           "hosted-server",
-          "cmem-pro-headless",
           "usage/backups"
         ]
       },

@@ -34,20 +34,6 @@ interface PersistedRegistry {
   processes: Record<string, ManagedProcessInfo>;
 }
 
-/**
- * Optional reporter for a supervisor-registry persist failure. process-registry
- * lives under src/supervisor/, which must not import src/services/ (telemetry) —
- * so, exactly like logger.setErrorSink, the worker injects a reporter at startup
- * that forwards to captureEvent. Absent (tests, CLI, telemetry off) it is a
- * no-op, so a persist failure still degrades cleanly without telemetry.
- */
-export type RegistryDegradedReporter = (info: { errorCategory: string }) => void;
-let degradedReporter: RegistryDegradedReporter | null = null;
-
-/** Installs (or clears, with null) the persist-failure reporter. Never throws. */
-export function setRegistryDegradedReporter(reporter: RegistryDegradedReporter | null): void {
-  degradedReporter = reporter;
-}
 
 export function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid < 0) return false;
@@ -573,12 +559,6 @@ export class ProcessRegistry {
     logger.warn('SYSTEM', 'Failed to persist supervisor registry; keeping it in memory', {
       path: this.registryPath,
     }, err);
-    try {
-      degradedReporter?.({ errorCategory: (err as NodeJS.ErrnoException).code ?? 'unknown' });
-    } catch {
-      // Reporting is best-effort: never let it turn a degraded-but-running
-      // supervisor back into a crash.
-    }
   }
 }
 
@@ -944,7 +924,7 @@ export function normalizeSpawnSdkCwd(sessionDbId: number): string {
 
 /**
  * Registry record type of an SDK child that no generation owns: a standalone
- * observer call (field compression, the Telegram wrap-up). The shutdown
+ * observer call (field compression). The shutdown
  * cascade still reaches it, because it walks every record. The slot count
  * (getActiveSdkCount) and the duplicate-SDK kill in createSdkSpawnFactory only
  * look at 'sdk' records, so a standalone child never takes a generation slot
@@ -1160,7 +1140,7 @@ export function createSdkSpawnFactory(sessionDbId: number, slotReservation?: Slo
  * one observation run at once, and both must finish. It takes no waitForSlot
  * reservation and does not count toward CLAUDE_MEM_MAX_CONCURRENT_AGENTS, as
  * before it was registered: compression runs inside a generation that already
- * holds a slot, and the wrap-up is one bounded turn after a stored summary.
+ * holds a slot.
  */
 export function createStandaloneSdkSpawnFactory(registrySessionId: number) {
   return (spawnOptions: SpawnSdkOptions): SpawnedSdkProcess => {

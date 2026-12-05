@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { WorkerService } from '../../src/services/worker-service.js';
 import * as gracefulShutdown from '../../src/services/infrastructure/GracefulShutdown.js';
-import * as telemetry from '../../src/services/telemetry/telemetry.js';
 
 afterEach(() => mock.restore());
 
@@ -53,7 +52,6 @@ describe('WorkerService pending session resume timer', () => {
     const { worker, timer, clear, interval, routes, tick } = fixture();
     worker.initializationCompleteFlag = true;
     worker.startPendingSessionResume(routes);
-    spyOn(telemetry, 'shutdownTelemetry').mockResolvedValue(undefined);
     const graceful = spyOn(gracefulShutdown, 'performGracefulShutdown').mockImplementation(async () => {
       expect(worker.deepSearchClient.close).toHaveBeenCalledTimes(1);
       expect(clear).toHaveBeenCalledWith(timer);

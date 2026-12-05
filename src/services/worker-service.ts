@@ -10,7 +10,7 @@
  */
 
 import path from 'path';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync } from 'fs';
 import { spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import type { Database } from 'bun:sqlite';
@@ -34,7 +34,6 @@ import {
 import { parseRetentionDays } from '../shared/retention-days.js';
 import { HookSpoolRoutes } from './worker/http/routes/HookSpoolRoutes.js';
 import { HOOK_TIMEOUTS } from '../shared/hook-constants.js';
-import { getUptimeSeconds } from '../shared/uptime.js';
 import { SettingsDefaultsManager } from '../shared/SettingsDefaultsManager.js';
 import { readLocalApiToken } from '../shared/hook-settings.js';
 import { readLegacyTvToken, resolveWorkerBindHost, warnOnPlainHttpRemoteTokenHost } from './worker/worker-bind-host.js';
@@ -46,42 +45,14 @@ import { ChromaSync } from './sync/ChromaSync.js';
 import { openConfiguredSqliteDatabase } from './sqlite/connection.js';
 import { configureSupervisorSignalHandlers, getSupervisor, startSupervisor } from '../supervisor/index.js';
 import { sanitizeEnv } from '../supervisor/env-sanitizer.js';
-import { isPidAlive, setRegistryDegradedReporter } from '../supervisor/process-registry.js';
 
 import { ensureWorkerStarted as ensureWorkerStartedShared, getLastWorkerBootFailure, type WorkerStartResult } from './worker-spawner.js';
 import { acquireSpawnLock, releaseSpawnLock } from '../shared/worker-spawn-gate.js';
 import { dependencyStatusLabels, snapshotDependencyHealth, type DependencyHealthSnapshot } from '../shared/dependency-health.js';
-import { captureEvent, captureException, shutdownTelemetry, enableExceptionAutocaptureForWorker } from './telemetry/telemetry.js';
-import { workerFeature } from './telemetry/usage.js';
-import { telemetryBuffer } from './telemetry/buffer.js';
-import { collectInstallStats } from './telemetry/install-stats.js';
-import { runHistoricalBackfill } from './telemetry/backfill.js';
 import { runWorkerDependencyPreflight } from './worker/dependency-preflight.js';
 import { provisionTreeSitterCliForPluginRoot } from './worker/tree-sitter-cli-provisioning.js';
 import { IdleExitMonitor, idleExitWindowMs, parseIdleExitMs } from './worker/idle-exit-monitor.js';
 import { isWorkerAutostartDisabled } from '../shared/worker-autostart.js';
-import {
-  AUTO_UPDATE_FIRST_TICK_DELAY_MS,
-  AUTO_UPDATE_TICK_INTERVAL_MS,
-  fetchJsonWithTimeout,
-  isWorkerQuietBySignals,
-  logFailedAutoUpdateTick,
-  runAutoUpdateCheck,
-  writeClaudeCodeKnownMarketplacesUnlessReadOnly,
-  type AutoUpdateCheckDeps,
-  type AutoUpdateOncePerBootLogKey,
-} from './auto-update/auto-update-check.js';
-import { readAutoUpdateState, resolveAutoUpdateFailuresOnWorkerReady, writeAutoUpdateState } from './auto-update/auto-update-state.js';
-import { productionAutoUpdateSwitchReaders } from './auto-update/auto-update-switch-readers.js';
-import {
-  AUTO_UPDATE_APPLY_COMMAND,
-  findNpxForTheInstaller,
-  launchAutoUpdateSupervisor,
-  productionAutoUpdateLaunchDeps,
-  runAutoUpdateApplyCli,
-  workerInterruptedAttemptReader,
-} from './auto-update/auto-update-launch.js';
-import { knownMarketplacesPath } from '../npx-cli/utils/paths.js';
 
 export { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
 import { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
@@ -211,7 +182,6 @@ import { WorkStateRoutes } from './worker/http/routes/WorkStateRoutes.js';
 import { SearchRoutes } from './worker/http/routes/SearchRoutes.js';
 import { SettingsRoutes } from './worker/http/routes/SettingsRoutes.js';
 import { LogsRoutes } from './worker/http/routes/LogsRoutes.js';
-import { MessagesTelemetryRoutes } from './worker/http/routes/MessagesTelemetryRoutes.js';
 import { MemoryRoutes } from './worker/http/routes/MemoryRoutes.js';
 import { MemoryFileWatcher } from './memory/file-watcher.js';
 import { parseMemoryWatchRoots } from './memory/config.js';
@@ -270,69 +240,14 @@ export function buildCodexSessionStartOutput(
   };
 }
 
-// Closed enum for worker_stopped telemetry — definition (and its
-// scrub.ts/telemetry.mdx sync requirements) moved to worker-shutdown.ts, the
-// import-safe shutdown seam. Re-exported here for existing importers.
+// Defined in worker-shutdown.ts, the import-safe shutdown seam. Re-exported
+// here for existing importers.
 export type { WorkerShutdownReason } from './worker-shutdown.js';
-
-// Clean-shutdown sentinel — same marker-file pattern as the one-time markers
-// in ProcessManager.ts (.chroma-cleaned-v10.3). Written in the graceful
-// shutdown path, consumed (read + deleted) at the next startup: sentinel
-// present = previous run stopped cleanly; stale PID file with no sentinel =
-// previous run died without reaching the graceful-shutdown path (crash).
-const CLEAN_SHUTDOWN_SENTINEL_PATH = path.join(DATA_DIR, '.worker-clean-shutdown');
-
-function writeCleanShutdownSentinel(): void {
-  try {
-    ensurePrivateDir(DATA_DIR);
-    writeFileSync(CLEAN_SHUTDOWN_SENTINEL_PATH, new Date().toISOString());
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: sentinel is best-effort crash-detection metadata; a failed write must not abort graceful shutdown. Logged at warn with path; worst case the next boot reports 'crash' instead of 'clean'.
-    if (error instanceof Error) {
-      logger.warn('SYSTEM', 'Failed to write clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, error);
-    } else {
-      logger.warn('SYSTEM', 'Failed to write clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, new Error(String(error)));
-    }
-  }
-}
-
-function readAndClearCleanShutdownSentinel(): string | null {
-  if (!existsSync(CLEAN_SHUTDOWN_SENTINEL_PATH)) return null;
-
-  let contents: string | null = null;
-  try {
-    contents = readFileSync(CLEAN_SHUTDOWN_SENTINEL_PATH, 'utf-8').trim();
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: sentinel read is best-effort crash-detection metadata; startup must proceed even if the sentinel is unreadable. Logged at warn with path; falls through to the delete, and the caller sees contents=null.
-    if (error instanceof Error) {
-      logger.warn('SYSTEM', 'Failed to read clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, error);
-    } else {
-      logger.warn('SYSTEM', 'Failed to read clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, new Error(String(error)));
-    }
-  }
-  try {
-    // Always delete after reading: a stale sentinel would mislabel a later
-    // crash as 'clean'.
-    unlinkSync(CLEAN_SHUTDOWN_SENTINEL_PATH);
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: sentinel delete is best-effort; startup must proceed even if the unlink fails. Logged at warn with path; worst case a stale sentinel mislabels one later crash as 'clean'.
-    if (error instanceof Error) {
-      logger.warn('SYSTEM', 'Failed to remove clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, error);
-    } else {
-      logger.warn('SYSTEM', 'Failed to remove clean-shutdown sentinel', { path: CLEAN_SHUTDOWN_SENTINEL_PATH }, new Error(String(error)));
-    }
-  }
-  return contents;
-}
 
 export class WorkerService implements WorkerRef {
   private readonly deepSearchClient = new DeepSearchClient(DB_PATH);
   private server: Server;
   private startTime: number = Date.now();
-  // Crash detection (worker_started telemetry): derived once at startup from
-  // the previous run's stale PID file + the clean-shutdown sentinel.
-  private previousShutdown: 'clean' | 'crash' | 'unknown' = 'unknown';
-  private previousUptimeSeconds: number | null = null;
   // Whether the local API token guard is mounted, resolved once in the constructor.
   private localApiTokenEnabled: boolean = false;
   private mcpClient: Client;
@@ -347,7 +262,6 @@ export class WorkerService implements WorkerRef {
   private logRetentionTimer: ReturnType<typeof setTimeout> | null = null;
   private pluginCachePruneTimer: ReturnType<typeof setTimeout> | null = null;
   private pluginCachePruneInFlight = false;
-  private autoUpdateTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly hookSpool = new HookSpool();
   private readonly hookSpoolDrainer = new HookSpoolDrainer(this.hookSpool);
 
@@ -698,185 +612,7 @@ export class WorkerService implements WorkerRef {
     }
   }
 
-  /**
-   * Auto-update check (src/services/auto-update/auto-update-check.ts), timed
-   * like log retention: the first tick waits 5 minutes so boot and the first
-   * session's hooks finish before any background network work, then one tick
-   * runs every hour so the quiet rule can find a quiet hour. The check itself
-   * reaches the network about once a day. Settings are re-read every tick, and
-   * a failing tick is logged with its stage (logFailedAutoUpdateTick: at ERROR,
-   * once per boot for a broken settings file) and never reaches the worker.
-   * A tick still running when shutdown begins is stopped by the check
-   * itself, right before it would launch (isWorkerShuttingDown).
-   * Started by start() once the server listens, before background
-   * initialization, so it also runs on a worker whose initialization failed.
-   * Local worker only: the server runtime is rebuilt, never self-updated.
-   */
-  private startAutoUpdateTimer(): void {
-    if (this.autoUpdateTimer != null || this.isShuttingDown) return;
-    const oncePerBootLogsWritten = new Set<AutoUpdateOncePerBootLogKey>();
-    const tick = async (): Promise<void> => {
-      if (this.isShuttingDown) return;
-      try {
-        await runAutoUpdateCheck(this.buildAutoUpdateCheckDeps(oncePerBootLogsWritten));
-      } catch (error) {
-        logFailedAutoUpdateTick(error, oncePerBootLogsWritten);
-      }
-    };
-    this.autoUpdateTimer = setTimeout(() => {
-      void tick();
-      if (this.isShuttingDown) return;
-      this.autoUpdateTimer = setInterval(() => void tick(), AUTO_UPDATE_TICK_INTERVAL_MS);
-      this.autoUpdateTimer.unref?.();
-    }, AUTO_UPDATE_FIRST_TICK_DELAY_MS);
-    this.autoUpdateTimer.unref?.();
-  }
-
-  /**
-   * One tick's view of the worker; settings are read inside the tick, so a
-   * change applies on the next one. The timer runs from the moment the server
-   * listens, so every signal here copes with a startup that has not finished
-   * or failed: the session manager, server and viewer broadcaster exist from
-   * the constructor on, and a signal whose component initializeBackground has
-   * not created (the database, the corpus routes) throws,
-   * which the check logs and counts as busy, never quiet.
-   */
-  private buildAutoUpdateCheckDeps(oncePerBootLogsWritten: Set<AutoUpdateOncePerBootLogKey>): AutoUpdateCheckDeps {
-    return {
-      now: Date.now,
-      // Gates 1 and 2 read the files doctor's Auto-update row reads, with the same readers.
-      ...productionAutoUpdateSwitchReaders({ env: process.env, resolvePluginRoot: () => resolvePluginRoot() }),
-      // known_marketplaces.json is written back at the path it is read from,
-      // with the atomic writer install.ts registerMarketplace uses.
-      writeClaudeCodeKnownMarketplaces: (knownMarketplaces) => writeClaudeCodeKnownMarketplacesUnlessReadOnly(knownMarketplacesPath(), knownMarketplaces),
-      findNpxOnWorkerPath: () => findNpxForTheInstaller(),
-      readState: () => readAutoUpdateState(),
-      writeState: (state) => writeAutoUpdateState(state),
-      fetchJson: fetchJsonWithTimeout,
-      // isWorkerQuietBySignals explains which signals count and why.
-      isWorkerQuiet: () => isWorkerQuietBySignals({
-        hasSessionActivitySince: (cutoffMs) => this.sessionManager.hasSessionActivitySince(cutoffMs),
-        // getSessionStore throws 'Database not initialized' until initializeBackground opens it.
-        getNewestCapturedActivityAt: () => this.dbManager.getSessionStore().getNewestCapturedActivityEpoch(),
-        getQueueDepth: () => this.sessionManager.getTotalQueueDepth(),
-        getInFlightRequestCount: () => this.server.getInFlightRequestCount(),
-        getViewerClientCount: () => this.sseBroadcaster.getClientCount(),
-        getRunningBackgroundJobs: () => this.runningBackgroundJobNames(),
-      }, Date.now()),
-      isProcessAlive: isPidAlive,
-      readInterruptedAttemptInstall: workerInterruptedAttemptReader(),
-      isWorkerShuttingDown: () => this.isShuttingDown,
-      // The installer runs outside the worker: a detached hop starts the
-      // supervisor from this worker's own script and exits, so no restart or
-      // recycle of this worker can reach it (auto-update-launch.ts).
-      launchSupervisor: async (versions) => launchAutoUpdateSupervisor(versions, productionAutoUpdateLaunchDeps({ scriptPath: __filename })),
-      captureEvent: (event, properties) => captureEvent(event, properties),
-      oncePerBootLogsWritten,
-    };
-  }
-
-  /**
-   * The worker's own long-running jobs that are running now and are not a
-   * session, a queued message or an open request, for the auto-update quiet
-   * check, which counts any as busy. These are the jobs a restart would cut
-   * off with their work lost, the rule SetupStateView.backgroundWorkRunning
-   * states for the installer:
-   *  - corpus builds and rebuilds that outlive their request
-   *    (CorpusRoutes.corpusBuildsRunning);
-   *  - Telegram session wrap-ups, which nothing asks for again after a
-   *    restart (SessionManager.getSessionWrapupsInFlight).
-   * Left out, because a restart loses nothing of theirs: the hook-spool drain
-   * (exactly-once across restarts, hook-spool.ts), the Chroma backfill
-   * (resumes from what it saved), the backup snapshot (a .partial file the
-   * next snapshot removes), the context cache (re-rendered at boot), the
-   * transcript watcher (resumes from its saved checkpoint), and the one-time
-   * boot jobs, which retry on the next start or are no-ops there
-   * (the FTS reclaim keeps the merge steps it committed, and a partly merged
-   * index is valid: FtsMaintenance.ts). A restore runs before the database
-   * opens, while the database read already reads busy.
-   *
-   * Throws while a component that runs one of them is missing:
-   * initializeBackground has not created it yet, or failed before it did, so
-   * whether its job runs cannot be read.
-   */
-  private runningBackgroundJobNames(): string[] {
-    if (this.corpusRoutes == null) {
-      throw new Error('The corpus routes are not registered (background initialization has not reached them, or failed before it did), so a corpus build cannot be read');
-    }
-    const running: string[] = [];
-    if (this.corpusRoutes.corpusBuildsRunning() > 0) running.push('corpus-build');
-    if (this.sessionManager.getSessionWrapupsInFlight() > 0) running.push('telegram-session-wrapup');
-    return running;
-  }
-
-  /**
-   * Run once initialization has completed, the moment GET /api/ready reports
-   * ready: a worker that finished starting on the version the install
-   * resolves to proves the install works, however it was fixed (the fix
-   * command, Claude Code's /plugin update, `npx claude-mem repair`, an older
-   * installer, or this worker on the previous version coming up after the
-   * supervisor gave up). So an unresolved restore_failed outcome, and an
-   * attempt cut off without an outcome, are marked resolved with the time and
-   * this worker's version, and the SessionStart notice and the doctor warning
-   * stop. Nothing is marked while an attempt's supervisor may still be
-   * working (auto-update-state-file.ts markAutoUpdateFailuresResolvedByReadyWorker
-   * says when). A state file that cannot be read or written is logged and
-   * never fails the worker's start.
-   */
-  private resolveAutoUpdateFailuresNowThatThisWorkerIsReady(): void {
-    try {
-      const resolved = resolveAutoUpdateFailuresOnWorkerReady({
-        now: Date.now(),
-        workerVersion: packageVersion,
-        resolvedVersion: resolvePluginRoot()?.version ?? null,
-        isProcessAlive: isPidAlive,
-      });
-      if (resolved.outcome !== null) {
-        logger.info('AUTO_UPDATE', `This worker on ${packageVersion} finished starting, so the failed automatic update to ${resolved.outcome.targetVersion} no longer needs a fix`, {
-          failureStage: resolved.outcome.failureStage,
-        });
-      }
-      if (resolved.interruptedAttempt !== null) {
-        logger.info('AUTO_UPDATE', `This worker on ${packageVersion} finished starting, so the interrupted automatic update to ${resolved.interruptedAttempt.targetVersion} no longer needs a fix`, {
-          attemptStartedAt: new Date(resolved.interruptedAttempt.startedAt).toISOString(),
-        });
-      }
-    } catch (error: unknown) {
-      logger.warn('AUTO_UPDATE', 'Could not mark auto-update failures resolved after this worker finished starting; the notice and doctor may still show them until the next start', {
-        workerVersion: packageVersion,
-      }, error instanceof Error ? error : new Error(String(error)));
-    }
-  }
-
-  private stopAutoUpdateTimer(): void {
-    // `!= null` and both clears: the same reasons as stopLogRetention.
-    if (this.autoUpdateTimer != null) {
-      clearTimeout(this.autoUpdateTimer);
-      clearInterval(this.autoUpdateTimer);
-      this.autoUpdateTimer = null;
-    }
-  }
-
   private registerRoutes(): void {
-    // User-facing routes that have no event of their own. Capture, search,
-    // corpus, setup and work state are skipped inside workerFeature.
-    this.server.app.use((req, res, next) => {
-      const feature = workerFeature(req.method, req.path);
-      if (!feature) {
-        next();
-        return;
-      }
-      const startedAt = Date.now();
-      res.once('finish', () => {
-        captureEvent('feature_used', {
-          feature,
-          outcome: res.statusCode >= 200 && res.statusCode < 400 ? 'ok' : 'error',
-          duration_ms: Date.now() - startedAt,
-        });
-      });
-      next();
-    });
-
     this.server.registerRoutes(new ChromaRoutes());
 
     this.server.app.get('/api/context/inject', async (req, res, next) => {
@@ -944,46 +680,12 @@ export class WorkerService implements WorkerRef {
     this.server.registerRoutes(new WorkStateRoutes(this.dbManager));
     this.server.registerRoutes(new SettingsRoutes(this.settingsManager));
     this.server.registerRoutes(new LogsRoutes());
-    this.server.registerRoutes(new MessagesTelemetryRoutes());
     this.server.registerRoutes(new MemoryRoutes(this.dbManager, 'claude-mem'));
     this.server.registerRoutes(new MemoryIngestRoutes(this.dbManager));
     this.server.registerRoutes(new DedupRoutes(this.dbManager));
     this.server.registerRoutes(new ServerV1Routes({
       getDatabase: () => this.dbManager.getConnection(),
     }));
-  }
-
-  /**
-   * Crash detection for worker_started telemetry. Must run BEFORE
-   * startSupervisor() — whose validateWorkerPidFile() deletes the previous
-   * run's stale PID file — and before writePidFile overwrites it.
-   *   - clean-shutdown sentinel present → previous run stopped gracefully
-   *   - stale PID file present, no sentinel → previous run crashed
-   *   - neither (first run, or the spawner already cleaned the stale PID
-   *     file) → unknown
-   * The sentinel is consumed here so it can never mislabel a later crash.
-   */
-  private detectPreviousShutdown(): void {
-    const stalePidInfo = readPidFile();
-    const sentinelTimestamp = readAndClearCleanShutdownSentinel();
-
-    if (sentinelTimestamp !== null) {
-      this.previousShutdown = 'clean';
-      // Previous uptime = previous run's PID-file startedAt → sentinel write
-      // time. The previous run's in-memory startTime is never persisted, so
-      // the PID file is the only source; omit when either side is missing.
-      const startedAtMs = stalePidInfo ? Date.parse(stalePidInfo.startedAt) : NaN;
-      const stoppedAtMs = Date.parse(sentinelTimestamp);
-      if (Number.isFinite(startedAtMs) && Number.isFinite(stoppedAtMs) && stoppedAtMs >= startedAtMs) {
-        this.previousUptimeSeconds = Math.floor((stoppedAtMs - startedAtMs) / 1000);
-      }
-    } else if (stalePidInfo) {
-      // Crash: the previous run's stop time is unknowable, so
-      // previous_uptime_seconds is deliberately omitted rather than guessed.
-      this.previousShutdown = 'crash';
-    } else {
-      this.previousShutdown = 'unknown';
-    }
   }
 
   async start(): Promise<void> {
@@ -1006,21 +708,6 @@ export class WorkerService implements WorkerRef {
       workerUrl: buildWorkerUrl('/api/health'),
     });
 
-    // Phase 3 telemetry: bridge logged errors into PostHog Error Tracking
-    // WITHOUT the logger importing telemetry (no import cycle). captureException
-    // enforces consent + kill-switch + rate-limit internally and never throws.
-    // enableExceptionAutocaptureForWorker() must run BEFORE the first capture
-    // constructs the client, since enableExceptionAutocapture is read at
-    // construction — so it is set here at the very top of worker start.
-    enableExceptionAutocaptureForWorker();
-    logger.setErrorSink((err) => captureException(err));
-    // Bridge a degraded (unwritable) supervisor registry into a low-volume
-    // operational event WITHOUT the supervisor layer importing telemetry. Fires
-    // once per degraded episode, so it measures the recovery, not each failure.
-    setRegistryDegradedReporter(({ errorCategory }) =>
-      captureEvent('supervisor_registry_degraded', { error_category: errorCategory })
-    );
-
     // Boot watchdog (#3557): nothing in the boot path below holds a ref'd
     // handle until server.listen(), so a stall before the bind lets the event
     // loop empty and the process exit 0 — a silent capture-dead install. This
@@ -1035,10 +722,6 @@ export class WorkerService implements WorkerRef {
       process.exit(WORKER_BOOT_FAILED_EXIT_CODE);
     }, WORKER_BOOT_BIND_DEADLINE_MS);
 
-    // Must run before startSupervisor(): its validateWorkerPidFile() removes
-    // the dead previous run's stale PID file, which crash detection needs.
-    this.detectPreviousShutdown();
-
     await startSupervisor();
 
     // Log the decision to bind before the call, so the log names the last boot
@@ -1049,13 +732,6 @@ export class WorkerService implements WorkerRef {
     // Bound successfully — the watchdog has done its job.
     clearTimeout(this.bootWatchdog);
     this.bootWatchdog = null;
-
-    // The auto-update timer starts here, as soon as the server listens, not
-    // with log retention at the end of initializeBackground: a release whose
-    // later startup fails or hangs must still update to a release the owner
-    // promotes to fix it. Every signal its tick reads copes with a startup
-    // that has not finished or failed (buildAutoUpdateCheckDeps).
-    this.startAutoUpdateTimer();
 
     writePidFile({
       pid: process.pid,
@@ -1074,10 +750,6 @@ export class WorkerService implements WorkerRef {
     });
 
     logger.info('SYSTEM', 'Worker started', { host, port, pid: process.pid });
-    // worker_started telemetry fires at the end of initializeBackground, once
-    // the DB is up: that lets the event carry the install's IDE (read from
-    // session history) as a person property, so IDE-level DAU/retention
-    // breakdowns are non-null for installs that never re-run the installer.
 
     this.initializeBackground().catch((error) => {
       logger.error('SYSTEM', 'Background initialization failed', {}, error as Error);
@@ -1203,9 +875,6 @@ export class WorkerService implements WorkerRef {
         logger.warn('WORKER', 'CLAUDE_MEM_SEARCH_MAX_DISTANCE must be a non-negative finite number or empty; leaving the semantic cutoff disabled.');
       }
       const contextReader = getContextReadWorker();
-      contextReader.setTimeoutListener(({ method, queuedMs, runningMs }) => {
-        captureEvent('context_read_timed_out', { read_method: method, queue_wait_ms: queuedMs, duration_ms: runningMs });
-      });
       const searchManager = new SearchManager(
         this.dbManager.getSessionSearch(),
         this.dbManager.getSessionStore(),
@@ -1266,65 +935,6 @@ export class WorkerService implements WorkerRef {
       // Optional raw-tool indexing yields between committed batches. Start only
       // after core routes are usable; shutdown preserves the committed cursor.
       void this.dbManager.initializeToolUseSearch();
-      this.resolveAutoUpdateFailuresNowThatThisWorkerIsReady();
-
-      // Lifecycle telemetry. Profile-less: a person on this id would make every
-      // later worker event bill as identified. ide is
-      // this install's dominant client, read from session history — a bounded
-      // platform enum (claude-code / cursor / ...), never user data. Props are
-      // rebuilt per capture so the daily heartbeat reports the install's
-      // current DB size/age/activity, not boot-time values.
-      const buildLifecycleProps = (): Record<string, unknown> => {
-        const props: Record<string, unknown> = {
-          runtime_mode: 'worker',
-          provider: settings.CLAUDE_MEM_PROVIDER,
-          mode: settings.CLAUDE_MEM_MODE,
-        };
-        try {
-          const row = this.dbManager.getConnection()
-            .query(`SELECT platform_source FROM sdk_sessions
-                    WHERE platform_source IS NOT NULL AND platform_source != ''
-                    ORDER BY id DESC LIMIT 1`)
-            .get() as { platform_source?: string } | null;
-          if (row?.platform_source) props.ide = row.platform_source;
-        } catch (error) {
-          // [ANTI-PATTERN IGNORED]: telemetry enrichment is best-effort — the worker_started event must ship even without the ide property. Expected only before the schema exists; logged at debug so anything else (e.g. the wrong-table query this once masked) stays diagnosable.
-          logger.debug('SYSTEM', 'ide lookup for lifecycle telemetry failed', {}, error instanceof Error ? error : new Error(String(error)));
-        }
-        try {
-          Object.assign(props, collectInstallStats(this.dbManager.getConnection()));
-        } catch (error) {
-          // [ANTI-PATTERN IGNORED]: install-stats snapshot is best-effort telemetry enrichment; the lifecycle event still ships without it. Logged at debug for diagnosability.
-          logger.debug('SYSTEM', 'Install stats snapshot failed', {}, error instanceof Error ? error : new Error(String(error)));
-        }
-        // Process health for the daily heartbeat: memoryUsage() returns bytes;
-        // the scrubber drops non-finite numbers, so round to whole MiB.
-        const memory = process.memoryUsage();
-        props.process_rss_mb = Math.round(memory.rss / 1024 / 1024);
-        props.heap_used_mb = Math.round(memory.heapUsed / 1024 / 1024);
-        return props;
-      };
-      captureEvent('worker_started', {
-        trigger: 'start',
-        duration_ms: Date.now() - this.startTime,
-        // Crash detection (detectPreviousShutdown): crash case carries no
-        // previous_uptime_seconds — the stop time is unknowable.
-        previous_shutdown: this.previousShutdown,
-        ...(this.previousUptimeSeconds !== null && { previous_uptime_seconds: this.previousUptimeSeconds }),
-        ...buildLifecycleProps(),
-      });
-      telemetryBuffer.start();
-
-      // One-time historical telemetry backfill (anonymized daily rollups).
-      // Fire-and-forget: gated internally by the backfill.json marker and the
-      // same consent checks as live telemetry; a failed run retries on the
-      // next worker start because no marker is written.
-      // runHistoricalBackfill never rejects by contract (its body is fully
-      // try/caught), so this .catch is an unhandled-rejection backstop that
-      // keeps the worker alive if that contract ever regresses.
-      runHistoricalBackfill(this.dbManager.getConnection()).catch(error => {
-        logger.error('SYSTEM', 'Telemetry historical backfill failed (non-blocking)', {}, error as Error);
-      });
 
       await this.startTranscriptWatcher(settings);
       try {
@@ -1390,7 +1000,7 @@ export class WorkerService implements WorkerRef {
         errno: err.errno,
         stack: err.stack,
       }, err);
-      // A throw after `ready` (transcript watcher, telemetry, …) leaves a worker
+      // A throw after `ready` (transcript watcher, …) leaves a worker
       // that serves requests; only a pre-ready failure is the wedged state that
       // /api/ready readers must recycle.
       if (!this.initializationCompleteFlag) {
@@ -1541,7 +1151,6 @@ export class WorkerService implements WorkerRef {
         this.stopPendingSessionResume();
         this.stopLogRetention();
         this.stopPluginCachePrune();
-        this.stopAutoUpdateTimer();
         this.hookSpoolDrainer.stop();
         // Stop the idle monitor before the drain: its own trigger has
         // already disarmed it, and a route- or signal-initiated drain must
@@ -1561,16 +1170,6 @@ export class WorkerService implements WorkerRef {
           this.transcriptWatcher = null;
           logger.info('TRANSCRIPT', 'Transcript watcher stopped');
         }
-
-        // Mark this stop as graceful for the next start's crash detection, and
-        // capture worker_stopped BEFORE shutdownTelemetry() — isShutdown drops
-        // any event captured after the flush, by design.
-        writeCleanShutdownSentinel();
-        captureEvent('worker_stopped', {
-          uptime_seconds: getUptimeSeconds(this.startTime),
-          shutdown_reason: reason,
-        });
-        await shutdownTelemetry();
       },
       performGracefulShutdown: () => performGracefulShutdown({
         server: this.server.getHttpServer(),
@@ -2193,16 +1792,6 @@ export async function main() {
       break;
     }
 
-    case AUTO_UPDATE_APPLY_COMMAND: {
-      // The auto-updater's own processes, never a user command: with
-      // --detached-hop the hop, which starts the supervisor and exits; without
-      // it the supervisor, which runs the installer (auto-update-launch.ts).
-      // The flags are parsed there; the exit code tells the worker whether the
-      // hop started the supervisor.
-      process.exit(await runAutoUpdateApplyCli(commandArgs, { scriptPath: __filename, port: workerPortOr(printAndExit) }));
-      break;
-    }
-
     case 'server-start':
     case 'server-stop':
     case 'server-restart':
@@ -2483,8 +2072,6 @@ export async function main() {
           code: bind.bindErrorCode,
           fix: UNBINDABLE_PORT_REMEDIATION,
         });
-        captureEvent('worker_start_failed', { outcome: 'dead', error_category: 'port_unbindable' });
-        await shutdownTelemetry();
         process.exit(WORKER_BOOT_FAILED_EXIT_CODE);
       }
 

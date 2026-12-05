@@ -62,9 +62,6 @@ jobs:
       - name: Build (includes bundle-size guardrails)
         run: npm run build
 
-      - name: Provider import CLI and real-worker smoke
-        run: python3 tests/fixtures/import-provider-smoke.py
-
       # The in-process server-runtime smoke test (tests/server/server-runtime-smoke.test.ts,
       # #2550) runs here with no Docker: it boots the server HTTP surface in
       # process, loads a mode, creates a key, makes an authed request, and
@@ -123,14 +120,6 @@ jobs:
           CLAUDE_MEM_TEST_HOOKS_MODULE_ENGINE: '1'
           CLAUDE_MEM_TEST_HOOKS_MODULE_OLDER_CLAUDE: ${{ runner.temp }}/claude-code-2.1.287/node_modules/.bin/claude
         run: bun scripts/test-lanes.ts integration
-
-      # The cowork plugin's suite lives outside tests/ (cowork/test), so the
-      # scoped lane check above never reaches it — run it explicitly.
-      - name: Test (cowork)
-        run: bun test ./cowork/test
-
-      - name: Test (cowork standalone hooks)
-        run: node cowork/test/run-tests.mjs
 
       - name: Test (agent cost report, Python)
         run: python3 -B -m unittest discover -s plugin/skills/agent-cost-report/scripts/tests -v
@@ -348,21 +337,6 @@ jobs:
       - name: Clean-room dependency closure smoke
         run: npm run smoke:clean-room
 
-      # The build job runs the provider import smoke on the build tree. This runs
-      # it on the packed npm package instead, installed outside the checkout so
-      # nothing resolves from the repo: the CLI and worker `npx claude-mem`
-      # installs, against synthetic vendor APIs. `npx --no` runs the packed bin
-      # or fails; it never fetches claude-mem from the registry.
-      - name: Provider import smoke from the packed package
-        run: |
-          set -euo pipefail
-          package_dir="$RUNNER_TEMP/import-package"
-          mkdir -p "$package_dir/install"
-          tarball="$(npm pack --silent --pack-destination "$package_dir" | tail -n 1)"
-          npm install "$package_dir/$tarball" --prefix "$package_dir/install" --ignore-scripts --no-audit --no-fund
-          (cd "$package_dir/install" && npx --no claude-mem import --help | grep -F -- '--from mem0')
-          CLAUDE_MEM_IMPORT_TEST_PACKAGE="$package_dir/install/node_modules/claude-mem" python3 tests/fixtures/import-provider-smoke.py
-
   server-runtime-e2e-docker:
     name: server-runtime e2e (docker · pg + valkey)
     runs-on: ubuntu-latest
@@ -393,41 +367,3 @@ jobs:
 
       - name: Server-runtime Docker e2e
         run: npm run e2e:server:docker
-
-  eve-provider:
-    name: eve memory provider (claude-mem/eve)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: integrations/eve/provider
-    steps:
-      - uses: actions/checkout@v4
-
-      # eve requires Node.js 24.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
-      - name: Install eve for typecheck and tests
-        run: npm install --no-audit --no-fund
-
-      - name: Typecheck against eve
-        run: npm run typecheck
-
-      - name: Published types match the source
-        run: npm run check:types
-
-      - name: Provider tests
-        run: npm test
-
-      # The peer range covers eve 0.84.0 and the 1.0 release candidates, so the
-      # newest verified candidate is checked too, without changing the lockfile.
-      - name: Install eve 1.0.0-rc.9
-        run: npm install --no-save --no-audit --no-fund eve@1.0.0-rc.9
-
-      - name: Typecheck against eve 1.0.0-rc.9
-        run: npm run typecheck
-
-      - name: Provider tests against eve 1.0.0-rc.9
-        run: npm test

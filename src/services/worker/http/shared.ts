@@ -13,11 +13,7 @@ import { USER_SETTINGS_PATH } from '../../../shared/paths.js';
 import { getProjectContext } from '../../../utils/project-name.js';
 import { normalizePlatformSource } from '../../../shared/platform-source.js';
 import { PrivacyCheckValidator } from '../validation/PrivacyCheckValidator.js';
-import { captureEvent } from '../../telemetry/telemetry.js';
-import { classifySkillId, skillNameFromToolInput } from '../../telemetry/skill-id.js';
 import { isRecursiveMemoryTool, isExplicitMemoryWrite } from '../../../shared/memory-retrieval-tools.js';
-import { workStateTool } from '../../../shared/work-state-telemetry.js';
-import { recordWorkStateTool, isPublicWorkStateTurn } from '../../telemetry/work-state.js';
 import { committedMediaEventResult } from '../../media/linkage.js';
 import { captureObservationMedia } from '../../media/capture.js';
 import type { MediaEventIdentity } from '../../../shared/media-contract.js';
@@ -199,9 +195,6 @@ export interface ObservationPayload {
   toolResponse?: unknown;
   cwd?: string;
   platformSource?: string;
-  telemetryPlatformSource?: string;
-  /** Direct live callbacks retain their original time without changing memory prompt lookup. */
-  telemetryToolEpochMs?: number;
   agentId?: string;
   agentType?: string;
   toolUseId?: string;
@@ -250,44 +243,10 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
     return { ok: true, status: 'skipped', reason: 'project_excluded' };
   }
 
-  // Native todo tools are normally excluded from memory generation. Count
-  // their bounded identity before that filter, but after project, agent and
-  // prompt privacy checks. Do not store their contents or buy an observation.
-  const trackedTool = workStateTool(payload.toolName);
-  const telemetryAttribution = {
-    ...payload,
-    platformSource: payload.telemetryPlatformSource ?? payload.platformSource,
-    enqueuedAtEpochMs: payload.telemetryToolEpochMs ?? payload.enqueuedAtEpochMs,
-  };
-  if (trackedTool && !shouldSkipAgentObservation(payload.agentId, payload.agentType, settings).skip) {
-    try {
-      const telemetryStore = dbManager.getSessionStore();
-      const knownSession = telemetryStore.findSessionDbIdByContentSessionId(payload.contentSessionId, platformSource);
-      const promptNumber = telemetryStore.getPromptNumberFromUserPrompts(payload.contentSessionId, knownSession ?? undefined, payload.enqueuedAtEpochMs);
-      // Missing prompt capture is not evidence that this turn is public.
-      const publicPrompt = knownSession === null ? null
-        : telemetryStore.getUserPrompt(payload.contentSessionId, promptNumber, knownSession);
-      if (publicPrompt?.trim() && isPublicWorkStateTurn(telemetryStore.db, telemetryAttribution)) {
-        recordWorkStateTool(telemetryStore.db, telemetryAttribution, payload.toolUseId, payload.toolName, payload.toolResponse);
-      }
-    } catch { /* A telemetry lookup must not turn a skipped tool into an error. */ }
-  }
-
   const filterToolName = platformSource === 'hermes'
     ? HERMES_FILTER_TOOL_NAMES.get(payload.toolName) ?? payload.toolName : payload.toolName;
   if (isToolSkipped(payload.toolName, settings.CLAUDE_MEM_SKIP_TOOLS, payload.nativeToolName)
     || isToolSkipped(filterToolName, settings.CLAUDE_MEM_SKIP_TOOLS)) {
-    if (payload.toolName === 'Skill') {
-      const { skill_id, skill_source } = classifySkillId(
-        skillNameFromToolInput(payload.toolName, payload.toolInput),
-      );
-      captureEvent('skill_invoked', {
-        skill_id,
-        skill_source,
-        skill_trigger: 'tool',
-        ide: platformSource,
-      });
-    }
     return { ok: true, status: 'skipped', reason: 'tool_excluded' };
   }
   if (platformSource === 'kimi' && KIMI_BOOKKEEPING_TOOLS.has(payload.toolName)) {
@@ -360,10 +319,6 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
   );
   if (!privacy.allow) {
     return { ok: true, status: 'skipped', reason: 'private' };
-  }
-
-  if (!trackedTool && privacy.prompt.trim() && isPublicWorkStateTurn(store.db, telemetryAttribution)) {
-    recordWorkStateTool(store.db, telemetryAttribution, payload.toolUseId, payload.toolName, payload.toolResponse);
   }
 
   // Media capture runs only after every tracking/privacy/subagent gate above
@@ -768,8 +723,7 @@ export async function ingestSessionEnd(
     return { status: 'unknown_session' };
   }
 
-  await deps.sessionManager.requestSessionWrapup(sessionDbId);
-  // Wrap-up requested (no provider-bound work follows here).
+  // No provider-bound work follows a session end.
   handoff.markHandedOff?.();
   return { status: 'accepted' };
 }

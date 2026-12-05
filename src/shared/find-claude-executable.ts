@@ -390,9 +390,8 @@ async function discoverCandidates(): Promise<string[]> {
 /**
  * Describe a configured CLAUDE_CODE_PATH for an error message without ambiguity.
  *
- * Telemetry scrubbing rewrites the home directory to `~` before an error
- * reaches error tracking (see redactHomeDir in
- * src/services/telemetry/error-scrub.ts), so a real absolute path such as
+ * Telemetry scrubbing used to rewrite the home directory to `~` before an
+ * error reached error tracking, so a real absolute path such as
  * /home/user/.local/bin/claude arrives tildified and looks exactly like a
  * literal `~` the user typed into settings — the tilde bug already fixed in
  * find-claude-executable (expandTilde below). Stating whether the value is the

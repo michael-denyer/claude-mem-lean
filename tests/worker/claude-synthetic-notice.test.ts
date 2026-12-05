@@ -1,7 +1,6 @@
 // #6503: the Claude Code CLI writes its own notices (an API error, an
 // output-cap message) as assistant messages from the '<synthetic>' model.
-// runStandaloneObserverPrompt must never take one as model text: not as
-// condensed field text, and not as the Telegram wrap-up.
+// runStandaloneObserverPrompt must never take one as condensed field text.
 import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { SettingsDefaultsManager } from '../../src/shared/SettingsDefaultsManager.js';
 import type { ActiveSession } from '../../src/services/worker-types.js';
@@ -59,17 +58,6 @@ function compress(): Promise<{ text: string; truncated: boolean } | null> {
   return provider.compressField('x'.repeat(20_000), 6_400, makeSession(), 'haiku', '/mock/claude', new AbortController().signal);
 }
 
-function wrapup(): Promise<string> {
-  const provider = new ClaudeProvider({} as never, {} as never);
-  return provider.formatTelegramWrapup({
-    sessionDbId: 7,
-    contentSessionId: 'synthetic-notice-session',
-    project: 'test-project',
-    platformSource: 'claude',
-    summaryText: 'summary',
-  }, 'haiku');
-}
-
 beforeEach(() => {
   sdkQuery.mockClear();
   withNotice = true;
@@ -91,13 +79,4 @@ describe("Claude standalone prompt ignores the CLI's <synthetic> notices (#6503)
     await expect(compress()).resolves.toEqual({ text: 'condensed reply', truncated: false });
   });
 
-  it('never sends a CLI notice as the Telegram wrap-up', async () => {
-    await expect(wrapup()).rejects.toThrow('no text');
-  });
-
-  it('still returns model text when no notice comes', async () => {
-    withNotice = false;
-    modelText = 'wrap-up text';
-    await expect(wrapup()).resolves.toBe('wrap-up text');
-  });
 });

@@ -1,10 +1,10 @@
 /**
  * Shared shapes for the iMessage group chat observer.
  *
- * A source (Photon, or a replayed JSONL feed) turns its own events into these
- * normalized events. Everything after the source is transport-independent, so
- * the batching, transcript and worker handoff can be tested without a Mac or
- * a Photon line.
+ * A source (this Mac's chat.db, or a replayed JSONL feed in tests) turns its
+ * own events into these normalized events. Everything after the source is
+ * transport-independent, so the batching, transcript and worker handoff can be
+ * tested without a Mac.
  */
 
 /** One person in a chat, as the source reports them. */

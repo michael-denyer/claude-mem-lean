@@ -1,6 +1,5 @@
 /**
- * The one JS definition of the mixed-unit epoch rule, the twin of the SQL `asMs()` fragment
- * (services/telemetry/common.ts). It imports nothing, so the worker (root tsconfig) and the viewer (rootDir src/ui)
+ * The one JS definition of the mixed-unit epoch rule. It imports nothing, so the worker (root tsconfig) and the viewer (rootDir src/ui)
  * both compile it, the way context-preview-note.ts is shared.
  *
  * The epoch columns on the local database hold mixed units historically: a few hundred legacy rows were written in

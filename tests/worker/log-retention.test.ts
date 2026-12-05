@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'fs';
-import { basename, join } from 'path';
-import { autoUpdateAttemptLogPath } from '../../src/services/auto-update/auto-update-launch.js';
+import { join } from 'path';
 import { pruneOldLogs } from '../../src/services/worker/log-retention.js';
 
 // Project-local scratch (gitignored), never the system temp folder.
@@ -124,9 +123,9 @@ describe('pruneOldLogs', () => {
   });
 
   it('prunes auto-update attempt logs by the same window, dated by the day their attempt started', async () => {
-    // Named exactly as the supervisor names them.
+    // Named as upstream's auto-update supervisor named them.
     const attemptLog = (daysAgo: number, mtimeDaysAgo = daysAgo): string =>
-      seedLog(basename(autoUpdateAttemptLogPath(NOW - daysAgo * DAY_MS, dir)), mtimeDaysAgo);
+      seedLog(`auto-update-${NOW - daysAgo * DAY_MS}.log`, mtimeDaysAgo);
     const old = [attemptLog(31), attemptLog(200)];
     const kept = [attemptLog(0), attemptLog(1), attemptLog(30)];
     // An attempt that started long ago but whose log is still being appended to.
@@ -144,7 +143,7 @@ describe('pruneOldLogs', () => {
       seedLog('auto-update-state.json', 400),
       seedLog('auto-update-.log', 400),
       seedLog('auto-update-12ab.log', 400),
-      seedLog(`${basename(autoUpdateAttemptLogPath(NOW - 400 * DAY_MS, dir))}.bak`, 400),
+      seedLog(`auto-update-${NOW - 400 * DAY_MS}.log.bak`, 400),
     ];
 
     expect(await pruneOldLogs(dir, 30, NOW)).toEqual({ removed: [], bytes: 0 });

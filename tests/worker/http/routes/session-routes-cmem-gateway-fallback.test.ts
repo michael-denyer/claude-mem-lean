@@ -94,7 +94,6 @@ import { PaidSendBudget } from '../../../../src/services/worker/paid-send-budget
 import { PRO_FALLBACK_NOTICE_MARKER } from '../../../../src/shared/cmem-gateway.js';
 import { clearDependencyStatus } from '../../../../src/shared/dependency-health.js';
 import { __resetContextWindowCacheForTests } from '../../../../src/services/worker/context-window.js';
-import { telemetryBuffer } from '../../../../src/services/telemetry/buffer.js';
 import { getProcessRegistry, isSessionParkedForSlot, waitForSlot } from '../../../../src/supervisor/process-registry.js';
 import { guardSharedQuotaCooldownSingleton } from '../../../shared/quota-cooldown-singleton-guard.js';
 import { guardSharedProcessRegistrySingleton } from '../../../supervisor/process-registry-singleton-guard.js';
@@ -819,46 +818,37 @@ describe('SessionRoutes — cmem gateway integrity', () => {
         CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-v1-revoked-test-key',
       });
       respond = async () => new Response(JSON.stringify({ error: { message: 'User not found.', code: 401 } }), { status: 401 });
-      const telemetrySpy = spyOn(telemetryBuffer, 'record');
-      try {
-        const { routes, discards, captureFreshWork } = makeHarness([id]);
-        const openRouterRequests = () => requests.filter(request => request.url.startsWith('https://openrouter.ai/'));
+      const { routes, discards, captureFreshWork } = makeHarness([id]);
+      const openRouterRequests = () => requests.filter(request => request.url.startsWith('https://openrouter.ai/'));
 
-        await routes.ensureGeneratorRunning(id, 'observation');
-        await settle(id);
-        // The refused work is discarded, not kept for a later login.
-        expect(discards.map(d => d.sessionDbId)).toEqual([id]);
+      await routes.ensureGeneratorRunning(id, 'observation');
+      await settle(id);
+      // The refused work is discarded, not kept for a later login.
+      expect(discards.map(d => d.sessionDbId)).toEqual([id]);
 
-        // Not the cmem gateway, so never the fallback.
-        expect(persistedFallbackAt()).toBe('');
-        const health = readObserverHealth();
-        expect(health?.lastErrorKind).toBe('auth_invalid');
-        expect(health?.lastErrorMessage).toContain('User not found.');
+      // Not the cmem gateway, so never the fallback.
+      expect(persistedFallbackAt()).toBe('');
+      const health = readObserverHealth();
+      expect(health?.lastErrorKind).toBe('auth_invalid');
+      expect(health?.lastErrorMessage).toContain('User not found.');
 
-        // The very next SessionStart shows it, with the key remedy and no
-        // restart advice — a restart cannot fix a refused key.
-        const notice = observerHealthWarning();
-        expect(notice).toContain('User not found.');
-        expect(notice).toContain('~/.claude-mem/settings.json');
-        expect(notice).not.toContain('npx claude-mem restart');
+      // The very next SessionStart shows it, with the key remedy and no
+      // restart advice — a restart cannot fix a refused key.
+      const notice = observerHealthWarning();
+      expect(notice).toContain('User not found.');
+      expect(notice).toContain('~/.claude-mem/settings.json');
+      expect(notice).not.toContain('npx claude-mem restart');
 
-        // A cooldown, so the next captured event does not buy the same refusal
-        // — and it is an auth cooldown, never presented as a quota one.
-        expect(getQuotaCooldown('openrouter')).not.toBeNull();
-        expect(readObserverHealth()?.quotaCooldown ?? null).toBeNull();
-        captureFreshWork(id);
-        await routes.ensureGeneratorRunning(id, 'observation');
-        await settle(id);
-        expect(openRouterRequests()).toHaveLength(1);
-        // Withheld fresh work is skipped too, never held for the cooldown's end.
-        expect(discards.map(d => d.sessionDbId)).toEqual([id, id]);
-
-        const aborted = telemetrySpy.mock.calls.find(([event, sessionId, props]) =>
-          event === 'session_compressed' && sessionId === id && (props as { outcome?: string })?.outcome === 'aborted');
-        expect((aborted?.[2] as { abort_reason?: string } | undefined)?.abort_reason).toBe('auth');
-      } finally {
-        telemetrySpy.mockRestore();
-      }
+      // A cooldown, so the next captured event does not buy the same refusal
+      // — and it is an auth cooldown, never presented as a quota one.
+      expect(getQuotaCooldown('openrouter')).not.toBeNull();
+      expect(readObserverHealth()?.quotaCooldown ?? null).toBeNull();
+      captureFreshWork(id);
+      await routes.ensureGeneratorRunning(id, 'observation');
+      await settle(id);
+      expect(openRouterRequests()).toHaveLength(1);
+      // Withheld fresh work is skipped too, never held for the cooldown's end.
+      expect(discards.map(d => d.sessionDbId)).toEqual([id, id]);
     });
 
     it('a moderation 403 on one flagged input is booked for that input only: no cooldown, no "credentials refused"', async () => {
@@ -1030,30 +1020,21 @@ describe('SessionRoutes — cmem gateway integrity', () => {
         await held;
         return gatewayRejection('bad_request');
       };
-      const telemetrySpy = spyOn(telemetryBuffer, 'record');
-      try {
-        const { routes } = makeHarness([id]);
+      const { routes } = makeHarness([id]);
 
-        await routes.ensureGeneratorRunning(id, 'observation');
-        await settle(id);
+      await routes.ensureGeneratorRunning(id, 'observation');
+      await settle(id);
 
-        // Retry-After 0: the resume may already be on the wire.
-        expect(gatewayRequests().length).toBeGreaterThanOrEqual(3);
-        expect(getQuotaCooldown('openrouter')).toBeNull();
-        const health = readObserverHealth();
-        expect(health?.lastErrorKind).toBe('rate_limit');
-        expect(health?.lastErrorCode).toBe('rate_limited');
+      // Retry-After 0: the resume may already be on the wire.
+      expect(gatewayRequests().length).toBeGreaterThanOrEqual(3);
+      expect(getQuotaCooldown('openrouter')).toBeNull();
+      const health = readObserverHealth();
+      expect(health?.lastErrorKind).toBe('rate_limit');
+      expect(health?.lastErrorCode).toBe('rate_limited');
 
-        // Telemetry names the pause a rate limit, not a spent allowance.
-        const aborted = telemetrySpy.mock.calls.find(([event, sessionId, props]) =>
-          event === 'session_compressed' && sessionId === id && (props as { outcome?: string })?.outcome === 'aborted');
-        expect((aborted?.[2] as { abort_reason?: string } | undefined)?.abort_reason).toBe('rate_limit');
 
-        // Retry-After has passed: the paused session tries again on its own.
-        await waitFor(() => gatewayRequests().length === 4, 'the resumed request');
-      } finally {
-        telemetrySpy.mockRestore();
-      }
+      // Retry-After has passed: the paused session tries again on its own.
+      await waitFor(() => gatewayRequests().length === 4, 'the resumed request');
     });
   });
 
@@ -1272,25 +1253,6 @@ describe('SessionRoutes — cmem gateway integrity', () => {
       expect(gatewayProbeClaim()).toBeNull();
     });
 
-    it('a Telegram wrap-up that holds the probe claim re-stamps the marker when it fails', async () => {
-      const elapsed = elapsedFallbackAt();
-      seedSettings({ CLAUDE_MEM_PRO_FALLBACK_AT: elapsed });
-      respond = async () => gatewayRejection('bad_request');
-      // No active session for the wrap-up, so dispatch takes the probe claim.
-      const { routes } = makeHarness([]);
-
-      await expect((routes as any).formatTelegramWrapup({
-        sessionDbId: 921201,
-        contentSessionId: 'content-921201',
-        project: 'cmem-fallback-test',
-        platformSource: 'claude',
-        summaryText: 'request\ninvestigated\ncompleted',
-      })).rejects.toThrow();
-
-      expect(gatewayRequests()).toHaveLength(1);
-      expect(Date.parse(persistedFallbackAt())).toBeGreaterThan(Date.parse(elapsed));
-      expect(gatewayProbeClaim()).toBeNull();
-    });
   });
 
   describe('claims never outlive a run that did not start', () => {

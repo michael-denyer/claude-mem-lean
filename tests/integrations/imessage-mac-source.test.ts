@@ -519,10 +519,10 @@ describe('Mac observer end to end', () => {
     });
   }
 
-  it('keeps the Photon line prompt unchanged and names a direct chat as a conversation', () => {
+  it('keeps the note-taking line prompt unchanged and names a direct chat as a conversation', () => {
     const chat = { guid: GROUP, displayName: 'Tahoe trip', isGroup: true, participants: [{ address: ANA }] };
-    const photon = conversationPrompt(chat, { names: { '5551230001': 'Ana' }, meLabel: 'This line' });
-    expect(photon).toBe('Observe the iMessage group chat "Tahoe trip". Members: Ana.'
+    const line = conversationPrompt(chat, { names: { '5551230001': 'Ana' }, meLabel: 'This line' });
+    expect(line).toBe('Observe the iMessage group chat "Tahoe trip". Members: Ana.'
       + ' The account owner added their Claude-Mem note-taking line to this group as a visible member,'
       + ' so the group\'s plans are kept in the owner\'s own memory.'
       + ' This is a group conversation between people, not a coding session.'

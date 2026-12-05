@@ -7,7 +7,7 @@ import { ChromaSync } from '../../../src/services/sync/ChromaSync.js';
 import { ChromaMcpManager } from '../../../src/services/sync/ChromaMcpManager.js';
 import { ChromaSyncState } from '../../../src/services/sync/ChromaSyncState.js';
 import { ChromaCorruptCollectionError, ChromaDeleteOutcomeUnknownError, ChromaUnavailableError, logChromaWriteFailure } from '../../../src/services/worker/search/errors.js';
-import { logger } from '../../../src/utils/logger.js';
+import { captureLoggedErrors } from '../../helpers/logged-errors.js';
 
 // Corrupt-collection coverage (#3202).
 //
@@ -761,16 +761,17 @@ describe('ChromaSync rebuild after a dropped collection (#3202)', () => {
 });
 
 describe('logChromaWriteFailure', () => {
+  let logged: ReturnType<typeof captureLoggedErrors>;
   let sink: Error[] = [];
   beforeEach(() => {
-    sink = [];
-    logger.setErrorSink(error => { sink.push(error); });
+    logged = captureLoggedErrors();
+    sink = logged.errors;
   });
   afterEach(() => {
-    logger.setErrorSink(null);
+    logged.restore();
   });
 
-  it('reports a corrupt-collection drop to the error sink only once', async () => {
+  it('logs a corrupt-collection drop as an error only once', async () => {
     installCallTool(async (tool) => {
       if (tool === 'chroma_add_documents') throw CORRUPT_SEGMENT_ERROR;
       return {};
@@ -787,7 +788,7 @@ describe('logChromaWriteFailure', () => {
     expect(sink.length).toBe(reportedBeforeCaller);
   });
 
-  it('still reports any other write failure to the error sink', () => {
+  it('still logs any other write failure as an error', () => {
     logChromaWriteFailure('CHROMA', 'live write failed', {}, EMBEDDING_RUNTIME_ERROR);
     expect(sink).toEqual([EMBEDDING_RUNTIME_ERROR]);
   });

@@ -8,7 +8,6 @@ import {
 import { claudeCodeAdapter } from '../src/cli/adapters/claude-code.js';
 import { getEventHandler } from '../src/cli/handlers/index.js';
 import { HOOK_EXIT_CODES } from '../src/shared/hook-constants.js';
-import { getActiveHookType, setActiveHookType } from '../src/shared/worker-utils.js';
 import { SAFETY_TIMEOUT_MS } from '../src/cli/stdin-reader.js';
 import { HookStdoutError } from '../src/shared/hook-io.js';
 import * as spoolHookEventModule from '../src/cli/spool-hook-event.js';
@@ -30,16 +29,7 @@ function captureStdout(chunks: string[] = []): void {
 afterEach(() => {
   restoreStdin();
   process.stdout.write = realStdoutWrite;
-  setActiveHookType('');
   resetHookSettingsCacheForTesting();
-});
-
-describe('hook_failed telemetry type', () => {
-  it('classifies SessionEnd as a closed hook_type value', () => {
-    setActiveHookType('session-end');
-
-    expect(getActiveHookType()).toBe('session-end');
-  });
 });
 
 describe('buildNoOpResult', () => {
@@ -182,19 +172,10 @@ describe('isNonBlockingHookInputError', () => {
 });
 
 describe('hookCommand catch-all never blocks (#3161, plan-17 step 2)', () => {
-  const originalTelemetry = process.env.CLAUDE_MEM_TELEMETRY;
-
-  afterEach(() => {
-    if (originalTelemetry === undefined) delete process.env.CLAUDE_MEM_TELEMETRY;
-    else process.env.CLAUDE_MEM_TELEMETRY = originalTelemetry;
-  });
-
   // Exit 2 used to answer these: UserPromptSubmit dropped the prompt,
   // PreToolUse denied the tool, and Stop re-woke the agent in a loop.
   for (const event of ['context', 'session-init', 'observation', 'file-context', 'summarize', 'session-end']) {
     it(`answers an unexpected ${event} handler error with the no-op envelope and exit 0`, async () => {
-      // The catch-all awaits hook_failed telemetry; keep it off the network.
-      process.env.CLAUDE_MEM_TELEMETRY = '0';
       const executeSpy = spyOn(getEventHandler(event), 'execute').mockImplementation(async () => {
         throw new TypeError('unexpected handler bug');
       });

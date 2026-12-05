@@ -100,13 +100,8 @@ export abstract class BaseRouteHandler {
   protected handleError(res: Response, error: Error, context?: string): void {
     const statusCode = this.errorStatusCode(error);
     // Client errors (4xx AppErrors) are routine bad input, not server faults, so
-    // they log at WARN and are NOT routed to the error sink — surfacing a
-    // validation rejection like a bad corpus name as a captured $exception just
-    // pollutes error tracking with noise. Only true server faults (5xx, or any
-    // non-AppError, which maps to 500) go through logger.failure, whose Error
-    // payload routes through logger.error → the error sink → captureException
-    // (Phase 3): a REDACTED $exception to PostHog Error Tracking, consent-gated,
-    // kill-switch-gated, and rate-limited.
+    // they log at WARN. Only true server faults (5xx, or any non-AppError, which
+    // maps to 500) go through logger.failure.
     const isClientError = statusCode >= 400 && statusCode < 500;
     if (isClientError) {
       logger.warn('WORKER', context || 'Request rejected', { statusCode }, error);

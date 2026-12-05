@@ -16,7 +16,7 @@ import { OpenRouterProvider } from '../../OpenRouterProvider.js';
 import { OpenAICompatProvider } from '../../OpenAICompatProvider.js';
 import type { CodexProvider } from '../../CodexProvider.js';
 import { claudeQuotaStandIn } from '../../../../shared/claude-fallback-readiness.js';
-import { getSelectedProvider, recordCmemFallbackIfEligible, releaseCmemGatewayProbe, selectProviderForGenerator, type SelectableProvider } from '../../provider-dispatch.js';
+import { getSelectedProvider, releaseCmemGatewayProbe, selectProviderForGenerator, type SelectableProvider } from '../../provider-dispatch.js';
 import type { WorkerService } from '../../../worker-service.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
 import { SessionEventBroadcaster } from '../../events/SessionEventBroadcaster.js';
@@ -28,9 +28,6 @@ import { USER_SETTINGS_PATH, ensureObserverSessionsDir } from '../../../../share
 import { getProjectContext, isProjectKeySource } from '../../../../utils/project-name.js';
 import { isProjectExcluded } from '../../../../utils/project-filter.js';
 import { startGeneratorWithProvider } from '../../session/GeneratorRunner.js';
-import { captureEvent } from '../../../telemetry/telemetry.js';
-import { recordWorkStatePrompt, recordWorkStatePrivacy } from '../../../telemetry/work-state.js';
-import { firstPartySkillFromSlashPrompt } from '../../../telemetry/skill-id.js';
 import { SessionCompletionHandler } from '../../session/SessionCompletionHandler.js';
 import { isSimpleTierMessage, namesSameClaudeModel } from '../../session/tier-routing.js';
 import { resolveTierAlias } from '../../model-aliases.js';
@@ -63,7 +60,6 @@ import {
   claudeCliSelfHealAttemptsInWindow,
   SELF_HEAL_MAX_ATTEMPTS,
 } from '../../stale-spawn-recovery.js';
-import type { TelegramWrapupFormatterInput } from '../../../integrations/TelegramWrapupNotifier.js';
 
 export const MAX_USER_PROMPT_BYTES = 256 * 1024;
 
@@ -131,7 +127,6 @@ export class SessionRoutes extends BaseRouteHandler {
     private openAICompatAgent?: OpenAICompatProvider,
   ) {
     super();
-    this.sessionManager.setTelegramWrapupFormatter?.(this.formatTelegramWrapup);
   }
 
   /**
@@ -179,44 +174,6 @@ export class SessionRoutes extends BaseRouteHandler {
     void this.workerService.shutdown('restart');
     return true;
   }
-
-  private formatTelegramWrapup = async (input: TelegramWrapupFormatterInput): Promise<string> => {
-    const activeSession = this.sessionManager.getSession(input.sessionDbId);
-    const selection = activeSession?.currentProvider
-      ? { provider: activeSession.currentProvider, gatewayProbeClaimId: null }
-      : selectProviderForGenerator(activeSession?.platformSource ?? input.platformSource, activeSession?.observerModel);
-    if (selection.capBlocked) throw new Error('CMEM credits are exhausted and the configured fallback is unavailable');
-    const activeModelId = activeSession?.currentProvider ? activeSession.lastModelId : undefined;
-
-    try {
-      switch (selection.provider) {
-        case 'codex':
-          if (!this.codexAgent) throw new Error('Codex provider is not available');
-          return await this.codexAgent.formatTelegramWrapup(
-            input, activeModelId === 'codex-default' ? undefined : activeModelId,
-          );
-        case 'gemini':
-          return await this.geminiAgent.formatTelegramWrapup(input, activeModelId);
-        case 'openrouter':
-          return await this.openRouterAgent.formatTelegramWrapup(input, activeModelId);
-        case 'openai-compatible':
-          if (!this.openAICompatAgent) throw new Error('OpenAI-compatible provider is not available');
-          return await this.openAICompatAgent.formatTelegramWrapup(input, activeModelId);
-        default:
-          return await this.sdkAgent.formatTelegramWrapup(input, activeModelId);
-      }
-    } catch (error) {
-      // A wrap-up is a gateway request like any other: a terminal rejection
-      // records the fallback, and when this wrap-up holds the post-window
-      // re-probe claim, its failure keeps memory on Claude.
-      if (selection.provider === 'openrouter') {
-        recordCmemFallbackIfEligible(error, selection.gatewayProbeClaimId);
-      }
-      throw error;
-    } finally {
-      releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
-    }
-  };
 
   /** Schedule retries through the normal provider gates and per-session mutex.
    * The count is attempts scheduled, not generators admitted by those gates.
@@ -811,10 +768,7 @@ export class SessionRoutes extends BaseRouteHandler {
       toolResponse: tool_response,
       cwd,
       platformSource,
-      telemetryPlatformSource: typeof req.body.telemetryPlatformSource === 'string'
-        ? req.body.telemetryPlatformSource : SessionRoutes.rawPlatformSourceFromRequest(req) ?? 'unknown',
       enqueuedAtEpochMs: typeof req.body.enqueuedAtEpochMs === 'number' ? req.body.enqueuedAtEpochMs : undefined,
-      telemetryToolEpochMs: typeof req.body.telemetryToolEpochMs === 'number' ? req.body.telemetryToolEpochMs : undefined,
       eventOccurredAtEpochMs: SessionRoutes.eventOccurredAtFromBody(req.body),
       agentId,
       agentType,
@@ -931,16 +885,6 @@ export class SessionRoutes extends BaseRouteHandler {
     const project = req.body.project || checkoutContext?.primary || 'unknown';
     const projectKeySource = checkoutContext ? checkoutContext.keySource : req.body.projectKeySource;
 
-    const slashSkillId = firstPartySkillFromSlashPrompt(rawPrompt);
-    if (slashSkillId) {
-      captureEvent('skill_invoked', {
-        skill_id: slashSkillId,
-        skill_source: 'first_party',
-        skill_trigger: 'prompt',
-        ide: platformSource,
-      });
-    }
-
     // Strip tagged private sections before any length cap: cutting first
     // could sever a </private> closer and leave the rest of the block visible
     // to storage (the stripper keeps unbalanced tags verbatim by design).
@@ -1013,14 +957,7 @@ export class SessionRoutes extends BaseRouteHandler {
     }
 
     const cleanedPrompt = stripMemoryTags(prompt);
-    const telemetryAttribution = {
-      contentSessionId,
-      enqueuedAtEpochMs: typeof req.body.telemetryPromptEpochMs === 'number' ? req.body.telemetryPromptEpochMs : undefined,
-      platformSource: typeof req.body.telemetryPlatformSource === 'string'
-        ? req.body.telemetryPlatformSource : SessionRoutes.rawPlatformSourceFromRequest(req),
-      agentId: typeof req.body.agentId === 'string' ? req.body.agentId : undefined,
-      agentType: typeof req.body.agentType === 'string' ? req.body.agentType : undefined,
-    };
+    const promptEpochMs = typeof req.body.telemetryPromptEpochMs === 'number' ? req.body.telemetryPromptEpochMs : undefined;
 
     if (!cleanedPrompt || cleanedPrompt.trim() === '') {
       // v77: anchor the private turn so tool uses during it resolve to it and
@@ -1029,7 +966,6 @@ export class SessionRoutes extends BaseRouteHandler {
       // text: user_prompts — and every reader of it, from Cloud Sync's drain
       // to /api/prompts and My Work — never sees a private turn.
       const anchoredPromptNumber = store.savePrivatePromptTurn(contentSessionId, sessionDbId, eventOccurredAtEpochMs);
-      recordWorkStatePrivacy(store.db, telemetryAttribution, true);
       logger.debug('HOOK', 'Session init - prompt entirely private', {
         sessionId: sessionDbId,
         promptNumber: anchoredPromptNumber,
@@ -1081,7 +1017,7 @@ export class SessionRoutes extends BaseRouteHandler {
     // after the duplicated row, legacy same-text retry protection is unchanged.
     if (!nativeAnchor && duplicatePrompt
       && store.hasPrivatePromptTurnAfter(sessionDbId, duplicatePrompt.prompt_number)) {
-      const reaskAt = telemetryAttribution.enqueuedAtEpochMs;
+      const reaskAt = promptEpochMs;
       const boundaryAt = store.latestPromptTurnBoundaryAt(sessionDbId);
       if (typeof reaskAt === 'number' && Number.isFinite(reaskAt) && boundaryAt !== null
         && reaskAt > boundaryAt) {
@@ -1091,7 +1027,6 @@ export class SessionRoutes extends BaseRouteHandler {
 
     // A newer public submission reopens coverage even if its text reuses a row.
     // The recorder rejects missing/old timestamps and preserves newer boundaries.
-    recordWorkStatePrivacy(store.db, telemetryAttribution, false);
 
     if (duplicatePrompt) {
       const activeSession = this.sessionManager.getSession(sessionDbId);
@@ -1156,7 +1091,6 @@ export class SessionRoutes extends BaseRouteHandler {
       savedUserPromptId = store.saveUserPrompt(contentSessionId, promptNumber, cleanedPrompt, sessionDbId);
     }
 
-    recordWorkStatePrompt(store.db, telemetryAttribution, savedUserPromptId);
 
     const contextInjected = this.sessionManager.getSession(sessionDbId) !== undefined;
 

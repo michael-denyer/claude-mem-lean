@@ -64,15 +64,6 @@ final class AppModel: ObservableObject {
     // Kept in UserDefaults. Plain @Published so the window updates when they change.
     private let defaults: UserDefaults
     @Published private(set) var source: MessageSource
-    @Published var photonConfigured = false
-    @Published var photonNumbers: [String] = []
-    @Published var connectingPhoton = false
-    @Published private var pendingSource: MessageSource?
-    var selectedSource: MessageSource { pendingSource ?? source }
-    private var photonWasListening: Bool {
-        get { defaults.bool(forKey: "photonWasListening") }
-        set { defaults.set(newValue, forKey: "photonWasListening") }
-    }
     @Published var listenOnLaunch: Bool {
         didSet { defaults.set(listenOnLaunch, forKey: "listenOnLaunch") }
     }
@@ -107,8 +98,8 @@ final class AppModel: ObservableObject {
 
     var needsSetup: Bool { launch == nil || commandProblem != nil || !workerReachable || (source == .mac && access != .granted) }
     var canListen: Bool {
-        guard !isShuttingDown, !needsSetup, workerReachable, pendingSource == nil else { return false }
-        return source == .photon ? photonConfigured && !connectingPhoton : observedCount > 0 && pendingOptOuts.isEmpty
+        guard !isShuttingDown, !needsSetup, workerReachable else { return false }
+        return observedCount > 0 && pendingOptOuts.isEmpty
     }
 
     var visibleChats: [ChatItem] {
@@ -170,36 +161,6 @@ final class AppModel: ObservableObject {
 
     private var refreshGeneration = 0
 
-    func selectSource(_ next: MessageSource) {
-        guard !isShuttingDown else { return }
-        defaults.set(next.rawValue, forKey: "messageSource")
-        guard next != source else {
-            pendingSource = nil
-            return
-        }
-        if running != nil {
-            pendingSource = next
-            stopListening()
-            return
-        }
-        refreshGeneration += 1
-        source = next
-        sourceGeneration += 1
-        chatsGeneration += 1
-        listener = .stopped
-        selection = nil
-        showingHidden = false
-        chats = []
-        sent = 0
-        skipped = 0
-        log = []
-        commandProblem = nil
-        workerReachable = false
-        // Selecting a source explicitly gives the person a chance to inspect it before listening.
-        userStopped = true
-        Task { await refreshAll() }
-    }
-
     func refreshAll() async {
         guard !isShuttingDown else { return }
         refreshGeneration += 1
@@ -225,11 +186,6 @@ final class AppModel: ObservableObject {
                     else if messages.reason == "no-permission" { access = .denied }
                     workerReachable = worker.reachable
                     workerURL = worker.url
-                case let .photon(configured, numbers, worker):
-                    photonConfigured = configured
-                    photonNumbers = numbers
-                    workerReachable = worker.reachable
-                    workerURL = worker.url
                 case let .error(_, message): commandProblem = message
                 default: commandProblem = "The observer returned an unexpected response."
                 }
@@ -249,27 +205,13 @@ final class AppModel: ObservableObject {
                 await loadChats()
             }
             guard generation == refreshGeneration else { return }
-            if listenOnLaunch, canListen, running == nil, !userStopped, source == .mac || photonWasListening {
+            if listenOnLaunch, canListen, running == nil, !userStopped {
                 startListening()
             }
         } catch {
             guard generation == refreshGeneration else { return }
             commandProblem = error.localizedDescription
         }
-    }
-
-    func connectPhoton(projectID: String, secret: String) async {
-        guard source == .photon, !connectingPhoton, running == nil, let runner else { return }
-        connectingPhoton = true
-        defer { connectingPhoton = false }
-        do {
-            let data = try JSONEncoder().encode(["projectId": projectID, "projectSecret": secret])
-            let result = try await runner.run(source.command("connect"), input: data)
-            guard source == .photon else { return }
-            if case let .error(_, message)? = result.events.first { commandProblem = message; return }
-            guard result.status == 0 else { commandProblem = "Photon could not connect to this project."; return }
-            await refreshAll()
-        } catch { commandProblem = error.localizedDescription }
     }
 
     private var runner: CommandRunner? { launch.map(CommandRunner.init(launch:)) }
@@ -484,8 +426,8 @@ final class AppModel: ObservableObject {
 
     /// Saves the address book to contacts.json. `force` saves even when the
     /// book matches the last one saved: the stored digest lives in this app's
-    /// settings, and the file can be gone (data folder reset) or rewritten by
-    /// Photon without it changing. Coming back to the window passes false, so
+    /// settings, and the file can be gone (data folder reset) without it
+    /// changing. Coming back to the window passes false, so
     /// an unchanged book starts no process. An empty read does not wipe names
     /// already saved. Returns true when the saved book changed.
     func writeContactNames(force: Bool, noteIfListening: Bool) async -> Bool {
@@ -537,7 +479,6 @@ final class AppModel: ObservableObject {
         listenerID = id
         userStopped = false
         listener = .starting
-        if source == .photon { photonWasListening = false }
         do {
             running = try runner.stream(
                 source.command("observe"),
@@ -555,7 +496,6 @@ final class AppModel: ObservableObject {
         guard !isShuttingDown else { return }
         userStopped = true
         restartAfterStop = false
-        if source == .photon { photonWasListening = false }
         running?.stop()
     }
 
@@ -567,10 +507,7 @@ final class AppModel: ObservableObject {
         switch event {
         case let .started(observing):
             listener = .listening(observing: observing)
-            if source == .photon {
-                photonWasListening = true
-                append("info", "Listening to groups that include the Photon line.")
-            } else { append("info", "Listening for new messages in \(observing) chat\(observing == 1 ? "" : "s").") }
+            append("info", "Listening for new messages in \(observing) chat\(observing == 1 ? "" : "s").")
         case .reconnecting:
             listener = .starting
         case let .status(observing, sent, skipped):
@@ -594,12 +531,6 @@ final class AppModel: ObservableObject {
     private func listenerExited(_ status: Int32) {
         running = nil
         listenerID = nil
-        if source == .photon { photonWasListening = false }
-        if let next = pendingSource {
-            pendingSource = nil
-            selectSource(next)
-            return
-        }
         if restartAfterStop, !userStopped {
             restartAfterStop = false
             listener = .stopped
@@ -614,7 +545,6 @@ final class AppModel: ObservableObject {
     }
 
     private func listenerFailed(_ message: String) {
-        if source == .photon { photonWasListening = false }
         listener = .failed(message)
     }
 
@@ -627,8 +557,7 @@ final class AppModel: ObservableObject {
         guard !isShuttingDown else { return }
         isShuttingDown = true
         refreshGeneration += 1
-        // The app is quitting. Preserve whether a healthy Photon listener was
-        // active and ignore process events caused by our own teardown.
+        // The app is quitting. Ignore process events caused by our own teardown.
         listenerID = nil
         running?.stop()
         running = nil

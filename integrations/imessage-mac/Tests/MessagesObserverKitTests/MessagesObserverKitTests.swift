@@ -27,16 +27,9 @@ final class CommandEventTests: XCTestCase {
         XCTAssertNil(CommandEvent.parse(Data("npm warn exec The following package was not found".utf8)))
     }
 
-    func testPhotonEventsAndSourceCommands() {
-        let line = #"{"type":"photon","configured":true,"lineNumbers":["Fixture"],"worker":{"reachable":true,"url":"http://127.0.0.1:37777"}}"#
-        guard case let .photon(configured, numbers, worker)? = CommandEvent.parse(Data(line.utf8)) else {
-            return XCTFail("Expected Photon setup status")
-        }
-        XCTAssertTrue(configured)
-        XCTAssertEqual(numbers, ["Fixture"])
-        XCTAssertTrue(worker.reachable)
+    func testSourceCommands() {
         XCTAssertEqual(MessageSource.mac.command("check"), ["imessage", "mac", "check", "--json"])
-        XCTAssertEqual(MessageSource.photon.command("observe"), ["imessage", "photon", "observe", "--json"])
+        XCTAssertEqual(CommandEvent.parse(Data(#"{"type":"photon","configured":true}"#.utf8)), .other(type: "photon"))
     }
 
     func testSkipsLinesThatAreNotEvents() {

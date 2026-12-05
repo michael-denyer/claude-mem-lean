@@ -7,7 +7,6 @@ const source = (path: string) => resolve(import.meta.dir, '../../../src', path);
 const dataDir = process.env.CLAUDE_MEM_DATA_DIR!;
 const projectDir = join(dataDir, 'project');
 
-mock.module(source('services/integrations/TelegramNotifier.ts'), () => ({ notifyTelegram: () => Promise.resolve() }));
 mock.module(source('services/integrations/GrokBotAwarenessPusher.ts'), () => ({ notifyGrokBotAwareness: () => Promise.resolve() }));
 mock.module(source('services/integrations/GrokBotBrainbeat.ts'), () => ({ notifyGrokBotBrainbeat: () => Promise.resolve() }));
 mock.module(source('services/integrations/GrokBotIndexWriter.ts'), () => ({ notifyGrokBotIndex: () => {} }));

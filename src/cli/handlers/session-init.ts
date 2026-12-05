@@ -17,7 +17,6 @@ import { shouldTrackProject as defaultShouldTrackProject } from '../../shared/sh
 import { loadFromFileOnce as defaultLoadFromFileOnce } from '../../shared/hook-settings.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { SEMANTIC_CONTEXT_MIN_QUERY_CHARS } from '../../shared/semantic-context.js';
-import { workStatePlatform } from '../../shared/work-state-telemetry.js';
 import { isCodexInternalPrompt, isGrokBotInternalPrompt, isInternalProtocolPayload } from '../../utils/tag-stripping.js';
 import {
   resolveRuntimeContext as defaultResolveRuntimeContext,
@@ -309,7 +308,6 @@ const sessionInit = {
         project,
         prompt,
         platformSource,
-        telemetryPlatformSource: workStatePlatform(input.platform),
         telemetryPromptEpochMs,
         eventOccurredAtEpochMs,
         agentId: input.agentId,

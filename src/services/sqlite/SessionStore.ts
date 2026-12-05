@@ -68,11 +68,6 @@ import { ensureMediaSchema } from './media.js';
 import { OBSERVATIONS_FTS_TRIGGERS_SQL, SESSION_SUMMARIES_FTS_TRIGGERS_SQL } from './SessionSearch.js';
 import { CONCEPT_ARRAY_JSON_SQL } from './concept-array-sql.js';
 
-// A Telegram send normally completes in seconds. A five-minute lease absorbs
-// a slow request while allowing a later SessionEnd delivery to recover work
-// abandoned by a process crash between claiming and marking the row sent.
-export const TELEGRAM_WRAPUP_CLAIM_STALE_AFTER_MS = 5 * 60_000;
-
 /**
  * Coerce a value to something bun:sqlite can bind. The export shape carries
  * columns like facts/concepts/files_read as real arrays, but locally they are
@@ -2078,7 +2073,8 @@ export class SessionStore {
     this.db.prepare('DELETE FROM hook_spool_consumed WHERE consumed_at_epoch_ms < ?').run(epochMs);
   }
 
-  // v52 — durable claim ledger for one Telegram session wrap-up per route.
+  // v52 — claim ledger for upstream's Telegram session wrap-ups. This fork
+  // sends none; the table stays so the schema ledger matches upstream.
   // The DDL is intentionally idempotent so fresh installs and existing DBs
   // converge even if a fixture has an incomplete schema_versions ledger.
   private ensureTelegramWrapupsTable(): void {
@@ -3154,116 +3150,6 @@ export class SessionStore {
     return row?.id ?? null;
   }
 
-  claimTelegramWrapup({
-    platformSource,
-    contentSessionId,
-    project,
-    routeKey,
-    summaryCreatedAtEpoch,
-  }: {
-    platformSource: string;
-    contentSessionId: string;
-    project: string;
-    routeKey: string;
-    summaryCreatedAtEpoch: number;
-  }): boolean {
-    const claimedAtEpoch = Date.now();
-    const result = this.db.prepare(`
-      INSERT OR IGNORE INTO telegram_wrapups
-      (platform_source, content_session_id, project, route_key, summary_created_at_epoch, status, claimed_at_epoch, sent_at_epoch)
-      VALUES (?, ?, ?, ?, ?, 'claimed', ?, NULL)
-    `).run(
-      normalizePlatformSource(platformSource),
-      contentSessionId,
-      project,
-      routeKey,
-      summaryCreatedAtEpoch,
-      claimedAtEpoch,
-    );
-
-    if (result.changes === 1) return true;
-
-    // A process can die after recording its claim but before it attempts the
-    // Telegram POST (or before it marks the result sent). Treat a long-held
-    // claim as an abandoned lease, while sent rows remain permanent dedupe
-    // records. The compare-and-set predicate lets only one racing recovery
-    // caller reclaim the row.
-    const reclaim = this.db.prepare(`
-      UPDATE telegram_wrapups
-      SET summary_created_at_epoch = ?, claimed_at_epoch = ?, sent_at_epoch = NULL
-      WHERE platform_source = ?
-        AND content_session_id = ?
-        AND project = ?
-        AND route_key = ?
-        AND status = 'claimed'
-        AND claimed_at_epoch <= ?
-    `).run(
-      summaryCreatedAtEpoch,
-      claimedAtEpoch,
-      normalizePlatformSource(platformSource),
-      contentSessionId,
-      project,
-      routeKey,
-      claimedAtEpoch - TELEGRAM_WRAPUP_CLAIM_STALE_AFTER_MS,
-    );
-
-    return reclaim.changes === 1;
-  }
-
-  markTelegramWrapupSent({
-    platformSource,
-    contentSessionId,
-    project,
-    routeKey,
-  }: {
-    platformSource: string;
-    contentSessionId: string;
-    project: string;
-    routeKey: string;
-  }): void {
-    this.db.prepare(`
-      UPDATE telegram_wrapups
-      SET status = 'sent', sent_at_epoch = ?
-      WHERE platform_source = ?
-        AND content_session_id = ?
-        AND project = ?
-        AND route_key = ?
-        AND status = 'claimed'
-    `).run(
-      Date.now(),
-      normalizePlatformSource(platformSource),
-      contentSessionId,
-      project,
-      routeKey,
-    );
-  }
-
-  releaseTelegramWrapupClaim({
-    platformSource,
-    contentSessionId,
-    project,
-    routeKey,
-  }: {
-    platformSource: string;
-    contentSessionId: string;
-    project: string;
-    routeKey: string;
-  }): void {
-    this.db.prepare(`
-      DELETE FROM telegram_wrapups
-      WHERE platform_source = ?
-        AND content_session_id = ?
-        AND project = ?
-        AND route_key = ?
-        AND status = 'claimed'
-    `).run(
-      normalizePlatformSource(platformSource),
-      contentSessionId,
-      project,
-      routeKey,
-    );
-  }
-
   /**
    * Record the observed IDE session's model id and billing posture (from the
    * Stop hook). Each field only overwrites when supplied, so a turn that could
@@ -3439,30 +3325,6 @@ export class SessionStore {
       LIMIT 1
     `).get(param) as { prompt_text: string } | undefined;
     return result?.prompt_text ?? null;
-  }
-
-  /**
-   * Epoch ms of this device's newest user prompt or captured tool use, or null
-   * when the database holds neither. It is the auto-updater's durable "quiet"
-   * signal (src/services/auto-update/auto-update-check.ts
-   * isWorkerQuietBySignals): every host's prompts are saved to user_prompts
-   * (SessionRoutes) and every captured tool use to tool_uses (the one
-   * choke point in http/shared.ts), and unlike the in-memory session map it
-   * survives a worker restart.
-   *
-   * Each half reads its created_at_epoch index from the newest end
-   * (idx_user_prompts_created, idx_tool_uses_created_at_epoch). The
-   * auto-updater calls it at most twice per hourly tick.
-   */
-  getNewestCapturedActivityEpoch(): number | null {
-    const row = this.db.prepare(`
-      SELECT MAX(newest) AS newest FROM (
-        SELECT MAX(created_at_epoch) AS newest FROM user_prompts
-        UNION ALL
-        SELECT MAX(created_at_epoch) AS newest FROM tool_uses
-      )
-    `).get() as { newest: number | null } | null;
-    return row?.newest ?? null;
   }
 
   createSDKSession(

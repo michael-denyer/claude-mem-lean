@@ -191,26 +191,6 @@ describe('quota fallback in SessionRoutes', () => {
     resetQuotaCooldownsForTesting();
   });
 
-  it('sends a session-less Telegram wrap-up to the provider its input source maps to', async () => {
-    pin({ CLAUDE_MEM_PROVIDER: 'claude', CLAUDE_MEM_PROVIDER_BY_SOURCE: '{"codex":"codex"}' });
-    let formatter: ((input: any) => Promise<string>) | undefined;
-    const wrapupInput = { sessionDbId: 1, contentSessionId: 'c', project: 'p', platformSource: 'codex', summaryText: 's' };
-    new SessionRoutes(
-      { getSession: () => undefined, setTelegramWrapupFormatter: (fn: any) => { formatter = fn; } } as any,
-      {} as any,
-      { formatTelegramWrapup: async () => 'claude' } as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      { formatTelegramWrapup: async () => 'codex' } as any,
-    );
-
-    expect(await formatter!(wrapupInput)).toBe('codex');
-    expect(await formatter!({ ...wrapupInput, platformSource: 'claude' })).toBe('claude');
-  });
-
   it('paces the sweep per session on the provider its source maps to', async () => {
     pin({
       CLAUDE_MEM_PROVIDER: 'gemini',
