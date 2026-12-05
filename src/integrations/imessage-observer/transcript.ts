@@ -107,7 +107,7 @@ export function participantLabels(chat: ChatInfo, book: PeopleBook): string[] {
 export type ChatVia = 'line' | 'mac';
 
 export interface PromptOptions {
-  /** 'line': a Photon line in the group (default). 'mac': read from the owner's own Mac. */
+  /** 'line': a note-taking member of the group (default; only the replay tests use it). 'mac': read from the owner's own Mac. */
   via?: ChatVia;
   /** What the owner asked to watch for in this chat, in their words. */
   focus?: string;

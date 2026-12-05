@@ -69,7 +69,7 @@ export interface ShutdownSequenceOptions {
   /** Reads the owner's shutdown flag (WorkerService.isShuttingDown). */
   isShuttingDown: () => boolean;
   markShuttingDown: () => void;
-  /** Pre-graceful bookkeeping: transcript watcher, heartbeat, sentinel, telemetry flush. */
+  /** Pre-graceful bookkeeping: transcript watcher, heartbeat, sentinel. */
   beforeGracefulShutdown: () => Promise<void>;
   performGracefulShutdown: () => Promise<void>;
   gracefulDeadlineMs: number;
@@ -103,7 +103,7 @@ export async function runShutdownSequence(options: ShutdownSequenceOptions): Pro
   try {
     await options.beforeGracefulShutdown();
   } catch (error: unknown) {
-    // Pre-graceful bookkeeping (watcher/heartbeat/sentinel/telemetry flush)
+    // Pre-graceful bookkeeping (watcher/heartbeat/sentinel)
     // failing must not abort the sequence: graceful shutdown and — for
     // restarts — the successor handoff still have to run. Same "proceed on
     // error, never abort the handoff" policy as performGracefulShutdown below.

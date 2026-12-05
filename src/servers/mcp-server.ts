@@ -1280,16 +1280,12 @@ function createMcpServer(getCwd?: CwdResolver): Server {
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const startedAt = Date.now();
     const toolName = request.params.name;
-    const recordTool = (outcome: 'ok' | 'error') => {
-    };
     const tool = toolName === 'work_state_write'
       ? workStateWriteForm
       : tools.find(t => t.name === toolName);
 
     if (!tool) {
-      recordTool('error');
       throw new Error(`Unknown tool: ${toolName}`);
     }
 
@@ -1298,7 +1294,6 @@ function createMcpServer(getCwd?: CwdResolver): Server {
         content: [{ type: 'text' as const, text: 'Work state is turned off (CLAUDE_MEM_WORK_STATE_ENABLED=false).' }],
         isError: true
       };
-      recordTool('error');
       return result;
     }
 
@@ -1306,10 +1301,8 @@ function createMcpServer(getCwd?: CwdResolver): Server {
       const args = request.params.arguments || {};
       const cwd = getCwd ? getCwd(extra) : await stdioCwd!.resolve();
       const result = await runWithCwd(cwd, () => tool.handler(args));
-      recordTool(result?.isError ? 'error' : 'ok');
       return result;
     } catch (error: unknown) {
-      recordTool('error');
       logger.error('SYSTEM', 'Tool execution failed', { tool: request.params.name }, error instanceof Error ? error : new Error(String(error)));
       const result = {
         content: [{

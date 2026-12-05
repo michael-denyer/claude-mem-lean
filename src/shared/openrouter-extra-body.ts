@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { isCmemGatewayUrl } from './cmem-gateway.js';
 /**
  * CLAUDE_MEM_OPENROUTER_EXTRA_BODY: provider-specific request fields merged
  * into every OpenRouter-provider request, such as `{"reasoning":{"enabled":false}}`
@@ -18,6 +17,7 @@ import { isCmemGatewayUrl } from './cmem-gateway.js';
  *    on traffic it pays for.
  */
 
+import { isCmemGatewayUrl } from './cmem-gateway.js';
 
 /**
  * Fields the extra body can never set. `max_tokens` is the observer output cap
@@ -35,7 +35,7 @@ export const PROTECTED_EXTRA_BODY_KEYS: readonly string[] = [
   'max_completion_tokens',
 ];
 
-/** A Telegram wrap-up's own output controls, which the extra body never overrides. */
+/** A plain-text request's own output controls, which the extra body never overrides. */
 const PLAIN_TEXT_KEYS: readonly string[] = ['reasoning', 'response_format'];
 
 export interface ParsedExtraBody {
@@ -79,8 +79,8 @@ export function parseOpenRouterExtraBody(raw: unknown, setting: string = 'CLAUDE
 /**
  * The request body with the extra fields merged over it: they may override
  * ordinary fields such as `temperature` or add vendor ones, but never a
- * protected field, never a wrap-up's output controls, and never on the way to
- * the cmem gateway.
+ * protected field, never a plain-text request's output controls, and never on
+ * the way to the cmem gateway.
  */
 export function withOpenRouterExtraBody(
   body: Record<string, unknown>,

@@ -1,8 +1,3 @@
-<p align="center">
-  <a href="https://cmem.ai">
-    <img src="../public/cloud-sync-bees.gif" alt="Herkese Bulut Eşitleme! Claude-Mem ana sayfasını ziyaret edin." width="480">
-  </a>
-</p>
 
 <h1 align="center">
   <br>

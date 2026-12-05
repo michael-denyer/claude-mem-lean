@@ -924,7 +924,7 @@ export function normalizeSpawnSdkCwd(sessionDbId: number): string {
 
 /**
  * Registry record type of an SDK child that no generation owns: a standalone
- * observer call (field compression, the Telegram wrap-up). The shutdown
+ * observer call (field compression). The shutdown
  * cascade still reaches it, because it walks every record. The slot count
  * (getActiveSdkCount) and the duplicate-SDK kill in createSdkSpawnFactory only
  * look at 'sdk' records, so a standalone child never takes a generation slot
@@ -1140,7 +1140,7 @@ export function createSdkSpawnFactory(sessionDbId: number, slotReservation?: Slo
  * one observation run at once, and both must finish. It takes no waitForSlot
  * reservation and does not count toward CLAUDE_MEM_MAX_CONCURRENT_AGENTS, as
  * before it was registered: compression runs inside a generation that already
- * holds a slot, and the wrap-up is one bounded turn after a stored summary.
+ * holds a slot.
  */
 export function createStandaloneSdkSpawnFactory(registrySessionId: number) {
   return (spawnOptions: SpawnSdkOptions): SpawnedSdkProcess => {

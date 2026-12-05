@@ -1,6 +1,6 @@
 # Claude-Mem Messages for Mac
 
-Choose **Messages on this Mac** to take notes on chats you pick, or **Photon line** to listen to groups that include your dedicated Photon number. Each chat has its own Claude-Mem project. Both sources start with new messages.
+Take notes on the iMessage chats you pick, read from Messages on this Mac. Each chat has its own Claude-Mem project. Observing starts with new messages.
 
 ## Install and open the app
 
@@ -13,7 +13,6 @@ Choose **Messages on this Mac** to take notes on chats you pick, or **Photon lin
 
 2. Download and unzip the release, move **Claude-Mem Messages.app** to Applications, and open it. The universal app supports macOS 14 and later on Apple silicon and Intel Macs. [Download Claude-Mem Messages for macOS](https://github.com/thedotmack/claude-mem/releases/latest/download/Claude-Mem-Messages.zip)
 3. The current release is ad-hoc signed. If macOS blocks first open, use **System Settings → Privacy & Security → Open Anyway** for the official download. [Apple's first-open instructions](https://support.apple.com/en-us/102445)
-4. Choose the source at the top of the window. Switching sources stops the current listener before the other starts.
 
 ## Messages on this Mac
 
@@ -56,21 +55,14 @@ Click **Listen** in the toolbar (it starts by itself once you tick a chat).
 Closing the window keeps it listening from the menu bar; **Quit** there stops
 it. **Open at login** is on the overview.
 
-## Photon line
-
-1. Choose **Photon line**. An existing `claude-mem imessage setup` configuration appears automatically. To connect a project in the app, enter the project ID and secret from Photon project settings and click **Connect Project**. The app verifies the project has a dedicated line before saving credentials to the same private configuration the CLI uses.
-2. Add the line to each group you want observed. The other members can see it. Photon observation uses the line's group memberships and honors the CLI's configured chat allowlist. Direct messages are excluded.
-3. Click **Listen**. The status and Activity log show the listener and worker handoffs. Use **Stop** in the window or menu bar. Closing the window keeps the active listener running. Full Disk Access and a local Apple Messages history are required only for the Mac Messages source.
-
 ## Packaged observer
 
-The app verifies its signed bundle and invokes the observer shipped for the Mac's processor. Its runtime and Photon client are inside the app. The separately installed Claude-Mem worker receives observations over its configured API. Start the worker from Terminal or your usual agent.
+The app verifies its signed bundle and invokes the observer shipped for the Mac's processor. Its runtime is inside the app. The separately installed Claude-Mem worker receives observations over its configured API. Start the worker from Terminal or your usual agent.
 
 To build from the repository, use Xcode 15 or later and Bun 1.4.4.
 
 ```sh
 npm install --ignore-scripts
-npm ci --ignore-scripts --prefix integrations/imessage-mac/observer
 cd integrations/imessage-mac
 scripts/build-app.sh
 open build
@@ -84,7 +76,7 @@ title, notes, and attached ZIP.
 
 ## How messages become memory
 
-The same as the [group chat observer](imessage-group-observer.md#how-messages-become-memory):
+How the observer turns messages into notes:
 
 - Messages are collected while people are talking and sent to Claude-Mem when
   the chat goes quiet for 10 minutes, reaches 50 messages, or is an hour old.

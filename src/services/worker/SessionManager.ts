@@ -564,11 +564,6 @@ export class SessionManager {
       this.clearTransportResume(sessionDbId);
       dispositionEpoch = this.transportResumeDispositionEpochs.get(session);
 
-      // Phase 2: emit this session's single observer_turn_rollup at session end,
-      // while the session still exists. flushSession removes the bucket, so the
-      // matching call in removeSessionImmediate (or a re-entry here) is a safe
-      // no-op. Never throws — telemetry is fire-and-forget.
-
       const sessionDuration = Date.now() - session.startTime;
 
       if (session.respawnTimer) {
@@ -666,10 +661,6 @@ export class SessionManager {
   removeSessionImmediate(sessionDbId: number): void {
     const session = this.sessions.get(sessionDbId);
     if (!session) return;
-
-    // Phase 2: same session-end rollup as deleteSession. Whichever teardown
-    // path runs first flushes; flushSession removes the bucket so the second is
-    // a no-op (guards against the deleteSession/removeSessionImmediate pair).
 
     if (session.respawnTimer) {
       clearTimeout(session.respawnTimer);

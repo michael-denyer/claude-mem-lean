@@ -739,7 +739,7 @@ export async function processAgentResponse(
 
   const parsed = parseAgentXml(text, session.contentSessionId);
 
-  // Provider enum for telemetry, derived once so the invalid-output and
+  // Provider enum, derived once so the invalid-output and
   // success paths stamp the same value.
   const providerName =
     session.currentProvider ??
@@ -1186,7 +1186,7 @@ export async function processAgentResponse(
   }
 
   // Storage is the irreversible step: confirm the batch at once, before the
-  // telemetry and integration side effects below, so an exception in any of
+  // integration side effects below, so an exception in any of
   // them cannot replay an already-stored batch as duplicate observations.
   await sessionManager.confirmClaimedMessages(session.sessionDbId);
   session.earliestPendingTimestamp = null;
@@ -1249,7 +1249,6 @@ export async function processAgentResponse(
   }
 
   session.lastUsage = null;
-  session.lastPromptSentAt = null;
 
   // Alerts fire for newly stored observations only; a Tier-0 merge (#3038)
   // re-confirms a row that already alerted.

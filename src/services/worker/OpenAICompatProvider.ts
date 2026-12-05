@@ -977,7 +977,7 @@ function mapEndpointModel(endpoint: OpenAICompatSessionEndpoint | undefined, id:
  * The host's observer and summary models, endpoint-ready (#6485).
  *
  * Read only when the operator opted in and the caller supplied host options.
- * Status, availability and wrap-up callers pass none and keep the pinned
+ * Status and availability callers pass none and keep the pinned
  * config. The shared diagnosis reads only model, smallModel and provider; no
  * tool, plugin, MCP or permission setting crosses into the worker. The fourth
  * parameter only words the diagnosis line; it never changes which id wins.
@@ -1233,7 +1233,7 @@ export class OpenAICompatProvider extends OpenAICompatibleProvider<OpenAICompatC
    * summary id, and, when the session id is refused, the fallback id it names;
    * it is never a source of availability or credentials.
    *
-   * Only model and endpoint fields are touched. Init, availability, wrap-up,
+   * Only model and endpoint fields are touched. Init, availability,
    * WorkView and api-agent resolve without host options and keep the pinned
    * config.
    */
@@ -1432,8 +1432,7 @@ export class OpenAICompatProvider extends OpenAICompatibleProvider<OpenAICompatC
   }
 
   protected prepareSessionExtras(session: ActiveSession, _config: OpenAICompatConfig): void {
-    // Telemetry already segments openrouter.ai from 'custom'; every endpoint
-    // reached through this provider is by definition the latter.
+    // Every endpoint reached through this provider is by definition 'custom'.
     session.endpointClass = 'custom';
   }
 
@@ -1513,8 +1512,8 @@ export class OpenAICompatProvider extends OpenAICompatibleProvider<OpenAICompatC
       // Only a completed request proves the endpoint serves this id. Keep the
       // id, never the prompt: a later turn may reuse it when the host and
       // preset choices are both unavailable, without replaying old input.
-      // Only the observer's own turns name its model: summaries, field
-      // condensation and the Telegram wrap-up run on a different tier's id,
+      // Only the observer's own turns name its model: summaries and field
+      // condensation run on a different tier's id,
       // which must never replace the observer model's fallback. An unlabelled
       // call is an observer turn (the superclass always supplies a label).
       const kind = label?.kind ?? 'observation';

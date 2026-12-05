@@ -36,7 +36,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { buildHardenedSdkOptions, resolveObserverThinkingOption } from '../../sdk/hardened-options.js';
 import { describeObserverOutputShape, formatEmptyOutputReason } from '../../sdk/output-classifier.js';
 import { ClassifiedProviderError, isClassified } from './provider-errors.js';
-import { resolveSummaryTierModel, resolveTierAlias } from './model-aliases.js';
+import { resolveTierAlias } from './model-aliases.js';
 import { accumulateClaudeUsage, observerUsageLogFields } from './observer-usage.js';
 import {
   shouldRecycleConversation,
@@ -427,9 +427,6 @@ export class ClaudeProvider {
     // Resolved once per generation: the generation budget and the per-field
     // cap both scale with the model's window (#3625).
     session.observerContextWindowTokens = await resolveContextWindowTokens('claude', String(modelId ?? ''));
-    // Each query() starts a fresh SDK process, so its total_cost_usd
-    // accumulator starts from zero — reset the per-turn cost baseline with it.
-    session.lastResultTotalCostUsd = null;
 
     const activeResponseContext = { current: snapshotResponseContext(session) };
     const compressField: FieldCompressor = (text, budgetChars, signal) =>
@@ -607,7 +604,7 @@ export class ClaudeProvider {
         if (info) {
           // The observer runs on the same account as the observed session,
           // so a `rejected` snapshot here means the user's own Claude Code
-          // session is out of usage too. set() dedupes: one event per
+          // session is out of usage too. set() dedupes: one warning per
           // exhausted window, not one per observer request against the wall.
           if (globalRateLimitStore.set({ ...info, profile: observerProfile })) {
             logger.warn('SDK', 'Subscription usage limit hit', {
@@ -697,8 +694,8 @@ export class ClaudeProvider {
             accumulateClaudeUsage(session, usage);
             if (computeFullContextTokens(usage) > 0) turnReportedInput = true;
 
-            // Real per-response usage for telemetry (tokens_input includes the
-            // full context the model read: fresh + cache writes + cache reads).
+            // Real per-response usage (input includes the full context the
+            // model read: fresh + cache writes + cache reads).
             session.lastUsage = {
               input: computeFullContextTokens(usage),
               output: usage.output_tokens || 0,
@@ -801,11 +798,9 @@ export class ClaudeProvider {
         if (message.type === 'result') {
           turnServed = false;
           // The result message carries the turn's finalized usage (per-turn,
-          // not cumulative — verified empirically against the SDK) plus a
-          // CUMULATIVE total_cost_usd; per-compression cost is the delta
-          // between consecutive results. The assistant message's
-          // usage.output_tokens is an early-streaming placeholder and must
-          // never feed telemetry.
+          // not cumulative — verified empirically against the SDK). The
+          // assistant message's usage.output_tokens is an early-streaming
+          // placeholder.
           const resultUsage = (message as any).usage as {
             input_tokens?: number;
             cache_creation_input_tokens?: number;
@@ -848,16 +843,6 @@ export class ClaudeProvider {
           turnReportedInput = false;
           turnInsertedObservationIds = [];
           turnSummaryId = null;
-
-          const totalCostUsd = (message as any).total_cost_usd as number | undefined;
-          let turnCostUsd: number | undefined;
-          if (typeof totalCostUsd === 'number') {
-            const prior = session.lastResultTotalCostUsd ?? 0;
-            // A total below the prior baseline means the SDK session restarted
-            // and its accumulator reset — the new total IS the turn's cost.
-            turnCostUsd = totalCostUsd >= prior ? totalCostUsd - prior : totalCostUsd;
-            session.lastResultTotalCostUsd = totalCostUsd;
-          }
 
           const resultSubtype = (message as any).subtype as string | undefined;
           const resultIsError = (message as any).is_error === true || resultSubtype !== 'success';
@@ -1229,7 +1214,7 @@ export class ClaudeProvider {
           }
           if (message.type === 'assistant') {
             // The CLI's own notices come as assistant messages from the '<synthetic>'
-            // model. They are never model text: not condensed text, not a wrap-up.
+            // model. They are never model text, so never condensed text.
             if ((message as any).message.model === SYNTHETIC_ASSISTANT_MODEL) continue;
             const content = (message as any).message.content;
             out += Array.isArray(content)
@@ -1238,7 +1223,7 @@ export class ClaudeProvider {
           }
           if (message.type === 'result') {
             // Assistant text can be an API error or a partial answer. Only the
-            // terminal result makes it a usable compression/wrap-up response.
+            // terminal result makes it a usable compression response.
             if (message.is_error || message.subtype !== 'success') {
               const details = message.subtype === 'success' ? message.result : message.errors.join('\n');
               throw new Error(`Claude standalone prompt failed (${message.subtype}): ${details}`);
@@ -1379,7 +1364,6 @@ export class ClaudeProvider {
     let answeredBeforeSend: number;
     if (observeBarePrompt) {
       if (await stopIfCaptureDisabled()) return;
-      session.lastPromptSentAt = Date.now();
       session.lastGeneratorSource = 'init';
       answeredBeforeSend = pacer.mark();
       yield {
@@ -1463,7 +1447,6 @@ export class ClaudeProvider {
 
         session.conversationHistory.push({ role: 'user', content: batchPrompt });
 
-        session.lastPromptSentAt = Date.now();
         session.lastGeneratorSource = 'ingest';
         answeredBeforeSend = pacer.mark();
         yield {
@@ -1493,7 +1476,6 @@ export class ClaudeProvider {
 
         session.conversationHistory.push({ role: 'user', content: summaryPrompt });
 
-        session.lastPromptSentAt = Date.now();
         session.lastGeneratorSource = 'summarize';
         answeredBeforeSend = pacer.mark();
         yield {
@@ -1602,10 +1584,5 @@ export class ClaudeProvider {
     const settings = SettingsDefaultsManager.loadFromFile(settingsPath);
     // Resolve $TIER:<fast|smart|simple|summary> aliases at request time (#2289).
     return resolveTierAlias(settings.CLAUDE_MEM_MODEL, settings);
-  }
-
-  private getSummaryModelId(): string {
-    const settings = SettingsDefaultsManager.loadFromFile(paths.settings());
-    return resolveSummaryTierModel(resolveTierAlias(settings.CLAUDE_MEM_MODEL, settings), settings);
   }
 }

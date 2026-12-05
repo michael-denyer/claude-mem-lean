@@ -15,7 +15,7 @@ import { isProjectExcluded } from '../../utils/project-filter.js';
 import { ChatWindowBatcher, DEFAULT_BATCHER_OPTIONS, type BatcherAction, type BatcherOptions } from './batcher.js';
 import { conversationPrompt, normalizeNames, type ChatVia, type PeopleBook } from './transcript.js';
 import type { ChatInfo, MessageSource, ObserverEvent } from './types.js';
-import { shortHash, WorkerSink, type SinkLog, type WindowUsage, type WorkerPost } from './worker-sink.js';
+import { shortHash, WorkerSink, type SinkLog, type WorkerPost } from './worker-sink.js';
 
 export interface ObserverOptions {
   source: MessageSource;
@@ -51,8 +51,6 @@ export interface ObserverOptions {
   excludedProjects?: string;
   /** Hand-overs allowed to wait for the worker at once; more are skipped. */
   maxQueued?: number;
-  /** Called with the shape of a window after it is sent, skipped, or dropped. */
-  onWindow?: (usage: WindowUsage) => void;
   /**
    * "wall" ticks on a timer (live use). "event" moves the clock with event
    * times (replays and tests), so a recorded day runs in a moment.
@@ -131,7 +129,7 @@ export class GroupChatObserver {
     this.sink = new WorkerSink(options.post, book, options.log, chat => conversationPrompt(chat, book, {
       via: options.via,
       focus: options.focusFor?.(chat.guid),
-    }), options.onWindow);
+    }));
     this.state = existsSync(options.statePath) ? readState(options.statePath) : { chats: {} };
   }
 
@@ -273,13 +271,11 @@ export class GroupChatObserver {
       const stillSelected = () => this.currentPick(action.chatGuid) === action.conversation.selectionId;
       if (action.kind === 'window' && !stillSelected()) {
         this.droppedWindows += 1;
-        this.reportWindow(chat, action.entries, 'dropped');
         this.options.log.info(`Dropped ${action.entries.length} messages from "${chat.displayName}": it is no longer observed.`);
         continue;
       }
       if (action.kind === 'window' && this.queued >= limit) {
         this.droppedWindows += 1;
-        this.reportWindow(chat, action.entries, 'dropped');
         this.options.log.warn(`Skipped ${action.entries.length} messages from "${chat.displayName}": the worker is behind.`);
         continue;
       }
@@ -290,7 +286,6 @@ export class GroupChatObserver {
       this.queue = this.queue.then(async () => {
         if (action.kind === 'window' && !stillSelected()) {
           this.droppedWindows += 1;
-          this.reportWindow(chat, action.entries, 'dropped');
           this.options.log.info(`Dropped ${action.entries.length} messages from "${chat.displayName}": the original selection ended.`);
           return;
         }
@@ -298,18 +293,13 @@ export class GroupChatObserver {
         if (!project) {
           if (action.kind === 'window') {
             this.droppedWindows += 1;
-            this.reportWindow(chat, action.entries, 'dropped');
             this.options.log.warn(`Skipped ${action.entries.length} messages: the chat's details could not be read yet, so its project is not known.`);
           }
           return;
         }
-        if (this.excluded(project, chat)) {
-          if (action.kind === 'window') this.reportWindow(chat, action.entries, 'excluded');
-          return;
-        }
+        if (this.excluded(project, chat)) return;
         if (action.kind === 'window' && !this.eventClock && Date.now() - enqueuedAt > STALE_QUEUE_MS) {
           this.droppedWindows += 1;
-          this.reportWindow(chat, action.entries, 'dropped');
           this.options.log.warn(`Skipped ${action.entries.length} messages from "${chat.displayName}": they waited too long for the worker.`);
           return;
         }
@@ -318,15 +308,6 @@ export class GroupChatObserver {
         this.options.log.warn(`Hand-over failed: ${error instanceof Error ? error.message : String(error)}`);
       }).finally(() => { this.queued -= 1; });
     }
-  }
-
-  /** Usage shape only: counts and a closed outcome. The chat name stays in the log. */
-  private reportWindow(chat: ChatInfo, entries: { kind: string }[], outcome: WindowUsage['outcome']): void {
-    this.options.onWindow?.({
-      outcome,
-      messageCount: entries.filter(entry => entry.kind === 'message').length,
-      isGroup: chat.isGroup,
-    });
   }
 
   private get eventClock(): boolean {

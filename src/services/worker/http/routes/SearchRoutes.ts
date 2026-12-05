@@ -4,7 +4,6 @@ import * as fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { SearchManager } from '../../SearchManager.js';
-import type { SearchTelemetryEnvelope } from '../../SearchManager.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
 import { AppError } from '../../../server/ErrorHandler.js';
 import { resolveDateBound } from '../../../../shared/date-bounds.js';
@@ -193,29 +192,6 @@ export class SearchRoutes extends BaseRouteHandler {
   }
 
   setupRoutes(app: express.Application): void {
-    // One telemetry site for every /api/search* endpoint (unified + dedicated
-    // variants), so search adoption is not undercounted. Properties are the
-    // endpoint name (OUR route segment, bounded to a known enum), outcome, and
-    // latency — never query text (see docs/public/telemetry.mdx).
-    const KNOWN_SEARCH_ENDPOINTS = new Set([
-      'unified', 'observations', 'by-file',
-    ]);
-    app.use('/api/search', (req: Request, res: Response, next: express.NextFunction) => {
-      const searchStartedAt = Date.now();
-      const segment = req.path === '/' ? 'unified' : req.path.slice(1).split('/')[0];
-      const endpoint = KNOWN_SEARCH_ENDPOINTS.has(segment) ? segment : 'other';
-      res.once('finish', () => {
-        // res.locals.searchTelemetry is the retrieval-quality envelope
-        // (result_count, search_strategy, chroma_available, fallback_reason)
-        // populated by SearchManager.search() and stashed by the handler —
-        // counts/booleans/enums only, never response-body introspection.
-      });
-      next();
-    });
-
-    // context_injected is captured inside handleContextInject so the event can
-    // carry the depth/economics stats computed during generation.
-
     app.get('/api/search', this.handleUnifiedSearch.bind(this));
     app.post('/api/dumb-search', this.handleDumbSearch.bind(this));
     app.get('/api/timeline', this.handleUnifiedTimeline.bind(this));
@@ -233,13 +209,7 @@ export class SearchRoutes extends BaseRouteHandler {
   }
 
   private handleUnifiedSearch = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
-    // Mutable telemetry sink: SearchManager.search() fills it with the
-    // retrieval-quality envelope; the /api/search middleware spreads it into
-    // search_performed on response finish. Stashed before the await so the
-    // envelope survives even if response serialization fails afterwards.
-    const searchTelemetry: SearchTelemetryEnvelope = {};
-    res.locals.searchTelemetry = searchTelemetry;
-    const result = await this.searchManager.search(this.searchArgsFromRequest(req), searchTelemetry);
+    const result = await this.searchManager.search(this.searchArgsFromRequest(req));
     res.json(result);
   });
 
@@ -449,7 +419,6 @@ export class SearchRoutes extends BaseRouteHandler {
       return;
     }
 
-    const injectStartedAt = Date.now();
     // A delete that lands while this renders must not see its row written back to the cache.
     const removalGenerationAtRenderStart = this.contextCache?.removalGenerationNow();
     const invalidationGenerationAtStart = this.contextCache?.invalidationGenerationNow?.();
@@ -460,19 +429,9 @@ export class SearchRoutes extends BaseRouteHandler {
       rendered = await this.renderContextInjectBody({ projects, platformSource, forHuman, full, cwd: hostCwd || undefined, sessionId: hostSessionId, includePriorMessage: showLastMessage, reserveChars });
     } catch (error) {
       const normalizedError = error instanceof Error ? error : new Error(String(error));
-      // context_injected is HOOK-level (no sessionDbId in scope) → null key,
-      // routed to the 5-minute time-window rollup, NOT the per-session path.
       if (this.answerContextReadTimeout(res, normalizedError, { projects, platformSource, full })) return;
       logger.error('HTTP', 'Context injection failed', { projects, platformSource, full }, normalizedError);
       throw error;
-    }
-
-    // Stats are counts/enums computed alongside rendering (ContextInjectStats);
-    // mode/provider snapshot the settings the injection ran under. Empty-state
-    // responses (stats === null) injected no memory and are not counted.
-    if (rendered.stats) {
-      const settingsSnapshot = this.getCachedSettings();
-      // Hook-level → null key, time-window rollup (see error branch above).
     }
 
     // Precomputed SessionStart context (liveness plan, Phase 6): this render is

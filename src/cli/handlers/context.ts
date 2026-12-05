@@ -47,8 +47,8 @@ import { CONTEXT_OUTPUT_LIMIT } from '../../services/context/ContextBudget.js';
 import { awaitSessionStartCardSlotForRequest, writeSessionStartCardSlot } from '../session-start-card-slot-writer.js';
 
 /**
- * The user-visible SessionStart `systemMessage`: any worker-outage or first-use
- * telemetry notice, then the terminal preview. Claude Code replaces a field
+ * The user-visible SessionStart `systemMessage`: any worker-outage notice, then
+ * the terminal preview. Claude Code replaces a field
  * over CONTEXT_OUTPUT_LIMIT with a saved-to-disk stub (#5079), and the notice
  * is not bounded by TERMINAL_BANNER_RESERVE_CHARS, so the message is measured
  * whole: when it is over, whole lines are dropped from the preview's oldest end

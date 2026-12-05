@@ -7,22 +7,13 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Message source", selection: Binding(get: { model.selectedSource }, set: model.selectSource)) {
-                ForEach(MessageSource.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 420)
-            .padding(10)
-            Divider()
             if model.source == .mac, !model.pendingOptOuts.isEmpty && model.savingPicks.isEmpty {
                 HStack {
                     Text("Listening is paused until your chat choices are saved.")
                     Button("Retry") { model.retryOptOuts() }
                 }.padding(8)
             }
-            if model.source == .photon {
-                PhotonView()
-            } else if model.needsSetup {
+            if model.needsSetup {
                 SetupView()
             } else {
                 ChatsView()
@@ -112,59 +103,6 @@ struct WorkerConnectionView: View {
             Text("First install: npx claude-mem install").font(.callout).textSelection(.enabled)
             Button("Check Connection") { Task { await model.refreshAll() } }
         }
-    }
-}
-
-struct PhotonView: View {
-    @EnvironmentObject var model: AppModel
-    @State private var projectID = ""
-    @State private var secret = ""
-    @State private var replace = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section("Photon group observer") {
-                    Text("Add your dedicated Photon iMessage line to each group you want Claude-Mem to remember. Listening starts with new group messages.")
-                    if model.photonConfigured {
-                        LabeledContent("Photon project", value: "Connected")
-                        ForEach(model.photonNumbers, id: \.self) { number in
-                            LabeledContent("Add to your groups", value: number).textSelection(.enabled)
-                        }
-                        Button(replace ? "Cancel" : "Change Project") { replace.toggle(); secret = "" }
-                            .disabled(model.listener != .stopped && !listenerFailed)
-                    }
-                    if !model.photonConfigured || replace {
-                        Link("Open Photon project settings", destination: URL(string: "https://app.photon.codes")!)
-                        TextField("Project ID", text: $projectID)
-                        SecureField("Project secret", text: $secret)
-                        Button(model.connectingPhoton ? "Connecting…" : "Connect Project") {
-                            let submitted = secret
-                            secret = ""
-                            Task {
-                                await model.connectPhoton(projectID: projectID, secret: submitted)
-                                if model.commandProblem == nil { replace = false }
-                            }
-                        }
-                        .disabled(model.connectingPhoton || projectID.isEmpty || secret.isEmpty || model.launch == nil)
-                    }
-                    if let problem = model.commandProblem { Text(problem).foregroundStyle(.red) }
-                }
-                Section("Claude-Mem") { WorkerConnectionView() }
-                Section {
-                    HStack { ListenerBadge(); Spacer(); ListenButton() }
-                    Toggle("Start listening when the app opens", isOn: $model.listenOnLaunch)
-                    Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.opensAtLogin = $0 }))
-                }
-            }
-            .formStyle(.grouped)
-            ActivityView().frame(minHeight: 65, maxHeight: 150)
-        }
-    }
-
-    private var listenerFailed: Bool {
-        if case .failed = model.listener { return true }
-        return false
     }
 }
 
@@ -509,7 +447,7 @@ struct ListenerBadge: View {
 
     private var text: String {
         switch model.listener {
-        case let .listening(count): return model.source == .photon ? "Listening to Photon groups" : "Listening to \(count) chat\(count == 1 ? "" : "s")"
+        case let .listening(count): return "Listening to \(count) chat\(count == 1 ? "" : "s")"
         case .starting: return "Starting…"
         case .failed: return "Stopped with a problem"
         case .stopped: return "Not listening"
@@ -559,7 +497,7 @@ struct MenuBarContent: View {
 
     private var statusLine: String {
         switch model.listener {
-        case let .listening(count): return model.source == .photon ? "Listening to Photon groups · \(model.sent) sent" : "Listening to \(count) chat\(count == 1 ? "" : "s") · \(model.sent) sent"
+        case let .listening(count): return "Listening to \(count) chat\(count == 1 ? "" : "s") · \(model.sent) sent"
         case .starting: return "Starting…"
         case let .failed(message): return "Stopped: \(message)"
         case .stopped: return "Not listening"

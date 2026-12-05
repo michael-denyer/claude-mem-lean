@@ -117,7 +117,7 @@ export type RateLimitBucketKey = RateLimitWindow | 'default';
 
 export class RateLimitStore {
   private entries = new Map<RateLimitBucketKey, RateLimitEntry>();
-  // Telemetry deduplication survives display-only unified-window refreshes.
+  // Rejection deduplication survives display-only unified-window refreshes.
   private rejections = new Map<RateLimitBucketKey, RateLimitInfo>();
 
   /**
@@ -343,21 +343,14 @@ export function isNewRejection(
 }
 
 /**
- * Whole minutes until the window resets, floored at 0. Claude Code has been
- * seen writing `resetsAt` as epoch seconds in transcripts while the SDK
- * documents epoch ms, so anything too small to be ms is treated as seconds.
+ * `resetsAt` in epoch ms. Claude Code has been seen writing `resetsAt` as
+ * epoch seconds in transcripts while the SDK documents epoch ms, so anything
+ * too small to be ms is treated as seconds.
  */
-export function minutesUntilReset(resetsAt: number | undefined, now: number = Date.now()): number | undefined {
-  const resetsAtMs = normalizeResetTimeMs(resetsAt);
-  if (resetsAtMs === undefined) return undefined;
-  return Math.max(0, Math.round((resetsAtMs - now) / 60_000));
-}
-
 function normalizeResetTimeMs(resetsAt: number | undefined): number | undefined {
   if (typeof resetsAt !== 'number' || !Number.isFinite(resetsAt)) return undefined;
   return resetsAt < 1e12 ? resetsAt * 1000 : resetsAt;
 }
-
 
 /**
  * Settings that hold the per-window utilization thresholds for subscription
@@ -502,7 +495,7 @@ export function shouldAbortForQuota(
 
   const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
   // Ignore expired snapshots without removing them from the store so a
-  // repeated stale rejection does not look new to set() telemetry.
+  // repeated stale rejection does not look new to set().
   const liveEntry = (window: RateLimitWindow): RateLimitEntry | undefined => {
     const entry = store.get(window);
     if (!entry || isOtherProfile(entry, profile)) return undefined;

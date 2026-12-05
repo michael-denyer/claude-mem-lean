@@ -102,8 +102,7 @@ describe('SearchRoutes platform-source headers', () => {
       await flushAsyncHandlers();
 
       expect(targetMock).toHaveBeenCalledWith(
-        expect.objectContaining({ ...query, platformSource: 'cursor' }),
-        ...(path === '/api/search' ? [expect.any(Object)] : [])
+        expect.objectContaining({ ...query, platformSource: 'cursor' })
       );
     }
 
@@ -139,8 +138,7 @@ describe('SearchRoutes platform-source headers', () => {
         query: 'needle',
         platform_source: 'Codex',
         platformSource: 'codex',
-      }),
-      expect.any(Object)
+      })
     );
   });
 

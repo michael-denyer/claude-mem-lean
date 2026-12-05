@@ -120,8 +120,6 @@ async function chats(args: string[]): Promise<number> {
       focus: selection.file.chats[chat.guid]?.focus ?? '',
       project: projects[chat.guid]?.project ?? null,
     }));
-  // Counts stay off this event: the app lists chats often, and a daily sum of
-  // those counts would not be a number of chats. The observer start carries the size.
   if (out.json) {
     out.event({ type: 'chats', defaultFocus: selection.file.defaultFocus ?? '', chats: list });
     return 0;
@@ -162,10 +160,6 @@ async function pick(args: string[]): Promise<number> {
     writeSelection(path, current);
     return current;
   });
-  const setting = values['default-focus'] !== undefined && !guid
-    ? 'default_focus'
-    : values.off ? 'observe_off' : values.focus !== undefined ? 'focus' : 'observe_on';
-  const choice = guid ? file.chats[guid] : undefined;
   if (values.json) emitter(true).event({ type: 'picked', guid: guid ?? null, choice: guid ? file.chats[guid] : null });
   else if (guid) console.log(`${file.chats[guid]!.observe ? 'Observing' : 'Not observing'} ${guid}${file.chats[guid]!.focus ? ` (watching for: ${file.chats[guid]!.focus})` : ''}`);
   return 0;
@@ -181,7 +175,6 @@ async function observe(args: string[], startIfNeeded: boolean): Promise<number> 
   const { checkChatDbAccess } = await import('../../integrations/imessage-observer/chatdb.js');
   const access = checkChatDbAccess(values.db);
   if (!access.ok) {
-    const worker = await workerStatus();
     out.event({ type: 'error', reason: access.reason, message: access.detail });
     if (!out.json) {
       console.error(access.reason === 'no-permission'
@@ -243,12 +236,8 @@ async function observe(args: string[], startIfNeeded: boolean): Promise<number> 
   process.once('SIGTERM', shutdown);
   // The app closes our stdin when it quits; stop with it rather than linger.
   if (out.json) process.stdin.once('end', shutdown).resume();
-  let outcome: 'ok' | 'error' = 'ok';
   try {
     await observer.run();
-  } catch (error) {
-    outcome = 'error';
-    throw error;
   } finally {
     if (timer) clearInterval(timer);
     // Let go of stdin so the process can exit once the last hand-over is done.
@@ -272,8 +261,7 @@ const MAX_CONTACTS = 20_000;
 /**
  * Names for addresses. The Mac app sends these when the chat list opens, and
  * again from "Use names from Contacts". Only address → name pairs are kept,
- * in the same contacts.json the Photon observer reads. With --replace the
- * file is rewritten; otherwise merged.
+ * in contacts.json. With --replace the file is rewritten; otherwise merged.
  */
 async function contacts(args: string[]): Promise<number> {
   const { values } = parseArgs({ args, options: { replace: { type: 'boolean' }, json: { type: 'boolean' } }, strict: true });

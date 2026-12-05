@@ -184,21 +184,19 @@ export interface ActiveSession {
    */
   providerSwitchPending?: boolean;
   respawnTimer?: ReturnType<typeof setTimeout>;
-  /** When the latest compression prompt was dispatched to the model — telemetry compression_ms. */
-  lastPromptSentAt?: number | null;
-  /** Real token usage and provider-reported cost from the latest model response (never estimated) — telemetry tokens_input/output/cost_usd. */
+  /** Real token usage and provider-reported cost from the latest model response (never estimated). */
   lastUsage?: { input: number; output: number; costUsd?: number } | null;
-  /** What triggered the running generator ('init' | 'ingest' | 'summarize') — telemetry hook. */
+  /** What triggered the running generator ('init' | 'ingest' | 'summarize'). */
   lastGeneratorSource?: string;
-  /** Model id resolved when the generator started — error-path telemetry, where no response model exists. */
+  /** Model id resolved when the generator started. */
   lastModelId?: string;
-  /** Model the OBSERVED IDE session is running (from its transcript) — telemetry observed_model. Not the observer model. */
+  /** Model the OBSERVED IDE session is running (from its transcript). Not the observer model. */
   observedModel?: string;
   /**
    * Endpoint-ready observer model id sent by the host on session-init. Live
    * session state only: never persisted, and optional so a session can exist
    * without a host-supplied id. Not modelOverride (Claude-only tier routing)
-   * and not observedModel (telemetry of the IDE's own model).
+   * and not observedModel (the IDE's own model).
    */
   observerModel?: string;
   /**
@@ -207,9 +205,9 @@ export interface ActiveSession {
    * a credential. Ignored unless the session-model opt-in is on.
    */
   observerProvider?: string;
-  /** Billing posture of the observed Claude Code session (closed enum, see observed-billing.ts) — telemetry observed_billing. */
+  /** Billing posture of the observed Claude Code session (closed enum, see observed-billing.ts). */
   observedBilling?: string;
-  /** Whether the OpenRouter provider targets openrouter.ai or a custom OpenAI-compatible gateway — telemetry endpoint_class. */
+  /** Whether the OpenRouter provider targets openrouter.ai or a custom OpenAI-compatible gateway. */
   endpointClass?: 'openrouter' | 'custom';
   /**
    * The observer model's context window in tokens, resolved once per
@@ -239,8 +237,6 @@ export interface ActiveSession {
    * reply that set it (#3868).
    */
   lastFinishReason?: string | null;
-  /** Cumulative total_cost_usd from the SDK's latest result message — per-compression cost is the delta between results. */
-  lastResultTotalCostUsd?: number | null;
   /**
    * Cumulative cache_read_input_tokens across the session. Kept apart from
    * cumulativeInputTokens because discovery_tokens is the delta of that

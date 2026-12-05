@@ -12,7 +12,7 @@ import { readTomlBooleanInTable } from '../../shared/codex-toml.js';
 import { CODEX_PLUGIN_CONFIG_TABLE } from '../../shared/plugin-state.js';
 import { registerCodexUserHooks } from '../../services/integrations/codex-user-hooks.js';
 import { styleText } from 'node:util';
-import { IS_WINDOWS, installedPluginsPath, marketplaceDirectory, readPluginVersion } from '../utils/paths.js';
+import { IS_WINDOWS, marketplaceDirectory, readPluginVersion } from '../utils/paths.js';
 import { getWorkerBaseUrl, resolvePluginRoot, withWorkerAuth, type PluginRootResolution } from '../../shared/worker-utils.js';
 import { InvalidWorkerUrlError } from '../../shared/worker-url.js';
 import { InvalidWorkerPortError } from '../../shared/install-port.js';

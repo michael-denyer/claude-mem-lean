@@ -85,7 +85,7 @@ export interface ObserverRequestLabel {
   sessionId: string;
   /**
    * session.observerGenerationId when the request belongs to an observer
-   * generation. Absent for the wrap-up, which belongs to none.
+   * generation. Absent for a request that belongs to none.
    */
   generationId?: string;
 }
@@ -201,7 +201,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
    * `perAttemptTimeoutMs` overrides the CLAUDE_MEM_LLM_TIMEOUT_MS per-attempt
    * deadline for callers racing their own, longer deadline (the field pass).
    * `paidSendBudget` is the claimed batch's allowance (absent for an init
-   * turn, a field condensation or a wrap-up, which are not batches); its
+   * turn or a field condensation, which are not batches); its
    * clientAttemptId goes out as `x-client-request-id`. `label` says what the
    * request is (ObserverRequestLabel).
    */
@@ -214,7 +214,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     label?: ObserverRequestLabel,
     /**
      * This observation turn's image side refs. Passed only by the observation
-     * path, never by summary, wrap-up or condensation requests, and never
+     * path, never by summary or condensation requests, and never
      * stored in history. Providers without image support ignore it.
      */
     turnImages?: TurnImageRequest,
@@ -302,7 +302,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
    * go out as the system message instead, and its user-request block (or a
    * fixed kickoff) stays the first user turn, so every request, the init one
    * included, carries at least one user message. A history with no framing
-   * prompt (a standalone field condensation or wrap-up request) is sent as is.
+   * prompt (a standalone field condensation request) is sent as is.
    */
   protected anchorFraming(history: ConversationMessage[]): { system: string | null; turns: ConversationMessage[] } {
     const first = history[0];
@@ -447,7 +447,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     if (observesBarePrompts() && !this.deferInitRequest(config)) {
       if (await this.stopIfCaptureDisabled(session)) return;
       try {
-        session.lastPromptSentAt = Date.now();
         session.lastGeneratorSource = 'init';
         const initResponse = await this.queryObserverTurn(session, config, undefined, 'init');
         this.handleInitResponse(initResponse, session, model);
@@ -528,7 +527,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
         session.observerContextWindowTokens = await this.resolveContextWindow(observationConfig);
         session.abortController.signal.throwIfAborted();
         budgetModel = observationConfig.model;
-        // Wrap-ups, session status and error/cancellation records read
+        // Session status and error/cancellation records read
         // lastModelId rather than the per-turn config. Keep them on the
         // model that actually serves this turn so a switch is not billed
         // (or logged) under the previous one. The host-resolved config is
@@ -661,7 +660,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
     // request preserves the provider's cached prefix. Retire the generation
     // through the existing budget/overflow paths rather than rewriting it.
 
-    session.lastPromptSentAt = Date.now();
     session.lastGeneratorSource = 'ingest';
     let obsResponse: ProviderQueryResult;
     try {
@@ -766,7 +764,6 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
 
     session.conversationHistory.push({ role: 'user', content: summaryPrompt });
 
-    session.lastPromptSentAt = Date.now();
     session.lastGeneratorSource = 'summarize';
     const summaryResponse = await this.queryObserverTurn(session, summaryConfig, paidSendBudgetForClaimedBatch(session), 'summary');
 
@@ -887,7 +884,7 @@ export abstract class OpenAICompatibleProvider<TConfig extends { apiKey: string;
       case 'quota_exhausted':
         return `quota:${error.kind}`;
       // Its own category: a rate limit clears on its own and is not a spent
-      // allowance, so telemetry and the exit path must not count it as one.
+      // allowance, so the exit path must not count it as one.
       case 'rate_limit':
         return `rate_limit:${error.kind}`;
       // Same shape, same list: handleGeneratorExit already honours 'auth', and

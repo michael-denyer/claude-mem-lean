@@ -40,7 +40,7 @@ import { scopeRowIdsFor } from './search/scope-row-ids.js';
 const TIMELINE_MAX_DEPTH = 50;
 
 /**
- * Telemetry envelope for search_performed (see docs/public/telemetry.mdx).
+ * How a search ran: strategy, result count, Chroma availability. Tests read it.
  * Populated by SearchManager.search() via a mutable sink param so response
  * shapes (json and text formats) stay untouched. Privacy: counts, booleans,
  * and closed enums only — never query text, results, or error messages.

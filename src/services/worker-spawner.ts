@@ -116,13 +116,12 @@ const BOOT_FAILURE_DIAGNOSTIC_TEXT: Record<WorkerBootFailureCategory, { headline
  * A worker we spawned is dead and not serving after boot (#3557). This covers
  * both a worker that never bound the port and one that bound, then crashed —
  * this path cannot tell them apart, so the diagnosis stays neutral rather than
- * claiming "never bound". Append the diagnostic to logs/runner-errors.log and
- * emit the telemetry event that closes the measurement hole — every other boot
- * dies silently today. Best-effort: capture must never break because the log
- * line or the event could not be written.
+ * claiming "never bound". Append the diagnostic to logs/runner-errors.log.
+ * Best-effort: capture must never break because the log line could not be
+ * written.
  *
  * `bootFailure` is probeWorkerBootFailure's reproduction of the crash, when it
- * got one; it goes into the local log only (telemetry stays a closed enum).
+ * got one.
  */
 async function recordWorkerBootFailure(
   port: number,
@@ -146,13 +145,6 @@ async function recordWorkerBootFailure(
     appendFileSync(path.join(logsDir, 'runner-errors.log'), diagnostic + '\n\n');
   } catch (error) {
     logger.warn('SYSTEM', 'Failed to persist worker boot-failure diagnostic', {},
-      error instanceof Error ? error : new Error(String(error)));
-  }
-
-  try {
-  } catch (error) {
-    // Telemetry is best-effort and must never turn a diagnosed failure into a throw.
-    logger.debug('SYSTEM', 'worker_start_failed telemetry not sent', {},
       error instanceof Error ? error : new Error(String(error)));
   }
 }

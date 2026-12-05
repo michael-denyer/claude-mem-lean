@@ -295,7 +295,7 @@ export class SettingsRoutes extends BaseRouteHandler {
     // of these. Secrets stay off this list except the two provider keys the
     // viewer Settings UI must save (Gemini / OpenRouter); those are masked on
     // GET and an unchanged mask is skipped on POST. Local API / Chroma /
-    // Telegram / Redis tokens remain file/env only.
+    // Redis tokens remain file/env only.
     //
     // Executable spawn paths (CLAUDE_CODE_PATH, CLAUDE_MEM_CODEX_PATH,
     // CLAUDE_MEM_CHROMA_UVX_PATH) are also

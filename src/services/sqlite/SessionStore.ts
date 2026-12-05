@@ -3327,30 +3327,6 @@ export class SessionStore {
     return result?.prompt_text ?? null;
   }
 
-  /**
-   * Epoch ms of this device's newest user prompt or captured tool use, or null
-   * when the database holds neither. It is the auto-updater's durable "quiet"
-   * signal (src/services/auto-update/auto-update-check.ts
-   * isWorkerQuietBySignals): every host's prompts are saved to user_prompts
-   * (SessionRoutes) and every captured tool use to tool_uses (the one
-   * choke point in http/shared.ts), and unlike the in-memory session map it
-   * survives a worker restart.
-   *
-   * Each half reads its created_at_epoch index from the newest end
-   * (idx_user_prompts_created, idx_tool_uses_created_at_epoch). The
-   * auto-updater calls it at most twice per hourly tick.
-   */
-  getNewestCapturedActivityEpoch(): number | null {
-    const row = this.db.prepare(`
-      SELECT MAX(newest) AS newest FROM (
-        SELECT MAX(created_at_epoch) AS newest FROM user_prompts
-        UNION ALL
-        SELECT MAX(created_at_epoch) AS newest FROM tool_uses
-      )
-    `).get() as { newest: number | null } | null;
-    return row?.newest ?? null;
-  }
-
   createSDKSession(
     contentSessionId: string,
     project: string,

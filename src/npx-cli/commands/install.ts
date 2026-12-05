@@ -6,12 +6,11 @@ import {
 } from '../provider-settings.js';
 import * as p from '@clack/prompts';
 import { styleText } from 'node:util';
-import { spawnSync } from 'child_process';
 import { spawnHidden } from '../../shared/spawn.js';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { applyConfiguredSkillSelection, skillSelectionFailureMessage } from '../../shared/skill-selection.js';
 import { readProjectAttribution, replaceOwnedFiles } from '../../shared/owned-file-install.js';
-import { homedir, hostname } from 'os';
+import { homedir } from 'os';
 import { dirname, join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
@@ -29,7 +28,7 @@ import {
   isInstallCurrent,
   getBunPath,
 } from '../install/setup-runtime.js';
-import { formatUsageSummaryLines, readUsageSummary, type UsageSummary } from '../install/usage-summary.js';
+import { formatUsageSummaryLines, readUsageSummary } from '../install/usage-summary.js';
 import { playBanner } from '../banner.js';
 import { normalizeRuntimeFlag } from './server-runtime-setup.js';
 import { ErrorSeverity } from '../install/error-taxonomy.js';
@@ -49,21 +48,8 @@ function getSetting<K extends keyof SettingsDefaults>(key: K): SettingsDefaults[
 
 const isInteractive = process.stdin.isTTY === true;
 
-/** How long `install` waits for the tree-sitter CLI download before warning and moving on to sign-in. */
+/** How long `install` waits for the tree-sitter CLI download before warning and moving on to provider setup. */
 const TREE_SITTER_INSTALL_BUDGET_MS = 2 * 60 * 1000;
-
-/**
- * Which package manager launched this CLI (npx / bunx / pnpm / yarn), parsed
- * from npm_config_user_agent ("npm/10.8.2 node/v22.14.0 darwin arm64 ...").
- * Bounded enum for telemetry — never raw user-agent content.
- */
-function detectInstallMethod(): string {
-  const agent = process.env.npm_config_user_agent ?? '';
-  const name = agent.split('/')[0]?.trim().toLowerCase();
-  if (name === 'npm' || name === 'bun' || name === 'pnpm' || name === 'yarn') return name;
-  if (process.versions.bun) return 'bun';
-  return 'unknown';
-}
 
 interface TaskDescriptor {
   title: string;
@@ -164,10 +150,7 @@ import { ensureLauncherOnPath, ensureLocalBinOnShellPath } from '../../launcher/
 
 /**
  * Records the thedotmack marketplace in Claude Code's known_marketplaces.json
- * on every install and update. Exported, as registerPlugin is, so tests pin
- * what it writes (tests/services/auto-update/auto-update-check.test.ts). The
- * auto-updater leaves an entry this would not write as it is
- * (auto-update-check.ts claudeMemMarketplaceEntryDifference).
+ * on every install and update.
  */
 export function registerMarketplace(): void {
   const knownMarketplaces = readJsonSafe<Record<string, any>>(knownMarketplacesPath(), {});
@@ -189,16 +172,9 @@ export function registerMarketplace(): void {
 /**
  * The autoUpdate registerMarketplace records for Claude Code's background
  * update of the thedotmack marketplace: an existing entry's autoUpdate as it
- * is, unset included, and true for a new entry, what every install recorded
- * before claude-mem had its own updater. The installer never turns it off.
- * Only the worker does (auto-update-check.ts settleClaudeCodeBackgroundUpdate),
- * once its own updater has shown it works on this machine: a check read the
- * promoted file and npm's metadata from here, and npx is on the worker's PATH.
- * Nothing the installer can read shows either, and turning Claude Code's update
- * off where claude-mem's cannot work would leave the install with no updater.
- * Keeping an existing value also keeps a false the worker wrote, so an update,
- * the auto-updater's own installer run included, never turns Claude Code's
- * update back on.
+ * is, unset included, and true for a new entry. The installer never turns it
+ * off, and keeping an existing value keeps a false already there, so an update
+ * never turns Claude Code's update back on.
  */
 function claudeCodeBackgroundUpdateToRegister(existingEntry: unknown): unknown {
   const isEntry = typeof existingEntry === 'object' && existingEntry !== null && !Array.isArray(existingEntry);
@@ -207,17 +183,14 @@ function claudeCodeBackgroundUpdateToRegister(existingEntry: unknown): unknown {
 
 /**
  * Every install writes this entry, for every host (the task list in
- * runInstallCommandInner registers the plugin whatever --ide selects). The
- * auto-updater reads its presence as "still installed" (auto-update-check.ts
- * readClaudeCodePluginState), which tests pin against this function.
+ * runInstallCommandInner registers the plugin whatever --ide selects).
  *
  * Only the user-scope entry is this installer's (claude-code-plugin-paths.ts
  * isUserScopeRegistration): it replaces that one, where it was, or adds it
  * when there is none. Every other entry of claude-mem@thedotmack, a project's
  * or a local install Claude Code registered at a version of its own, is kept
- * exactly as read and in its place, so an update, including an unattended
- * one the auto-updater runs, never unregisters it. Any further user-scope
- * entry is dropped, as before: an install has one.
+ * exactly as read and in its place, so an update never unregisters it. Any
+ * further user-scope entry is dropped, as before: an install has one.
  */
 export function registerPlugin(version: string): void {
   const installedPlugins = readJsonSafe<Record<string, any>>(installedPluginsPath(), {});
@@ -927,8 +900,8 @@ export function copyPluginToMarketplace(): void {
 /**
  * Keep only the marketplace entries whose local `source` shipped.
  *
- * The repo's root .claude-plugin/marketplace.json also lists cmem-pro
- * (`./cowork`), which the npm package does not ship. Copied verbatim, the
+ * The repo's root .claude-plugin/marketplace.json can list a plugin the npm
+ * package does not ship. Copied verbatim, the
  * manifest would advertise a plugin whose source is missing from the
  * marketplace directory, so drop every entry whose relative source path does
  * not exist there. Non-path sources (a GitHub repo object) are kept as-is.
@@ -1005,8 +978,8 @@ export async function copyPluginToCache(version: string): Promise<void> {
   // older worker must never lose its source directory. It also keeps the
   // newest version whose dependencies are complete: the one just copied has
   // none until "Setting up runtime" installs them, and that step can fail.
-  // Pruning is housekeeping: it runs inside runTasks, before the sign-in/trial
-  // step, so any failure (a corrupt installed_plugins.json, say) only warns.
+  // Pruning is housekeeping: it runs inside runTasks, before provider setup,
+  // so any failure (a corrupt installed_plugins.json, say) only warns.
   try {
     const pruned = await prunePluginCacheSafely({ additionalProtectedVersions: [version] });
     if (pruned.retainedForLiveWorker) {
@@ -1560,7 +1533,7 @@ const WORKER_EXIT_WAIT_SECONDS = WORKER_EXIT_WAIT_MS / 1000;
 
 /**
  * How the installer reacts when the worker port is not free. This runs before
- * the sign-in/trial step, which the install must still reach, so it aborts only
+ * provider setup, which the install must still reach, so it aborts only
  * when a live claude-mem worker demonstrably holds the port: the verified owner
  * of the PID file, the worker the stop targeted, is still alive. Its in-memory
  * configuration would outlive the overwrite. A port some other process holds,
@@ -1643,7 +1616,7 @@ export async function overwriteWithWorkerStopped(
   }
   if (!releaseSpawnLock) {
     // Only a holder that keeps refreshing the lock (another install running
-    // now) gets here. Aborting is not an option before sign-in, so overwrite
+    // now) gets here. Aborting is not an option before provider setup, so overwrite
     // and say how to recover if a worker started from the half-copied files.
     installerError(ErrorSeverity.WARN_CONTINUE, {
       component: 'worker-shutdown',
@@ -1738,7 +1711,7 @@ export async function requireWorkerStopped(
     // The stop itself failed, so decide from the ownership record alone: a
     // live, verified worker on this port must not have its files overwritten;
     // with none, nothing shows a claude-mem worker holds the port, and the
-    // install must still reach sign-in.
+    // install must still reach provider setup.
     const owner = readOwnedWorkerOnPort(port, deps.readOwnedWorker ?? readOwnedWorkerPidInfo);
     if (owner) {
       const failure = workerShutdownFailure({ kind: 'worker-still-running', pid: owner.pid }, port);
@@ -2222,8 +2195,8 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
           writeInstallMarker(cacheDir, version, bunVersion, uvVersion);
         }
         // Installs run with lifecycle scripts suppressed, so tree-sitter-cli's
-        // own download never ran (#2910). This runs before the sign-in/trial
-        // step, so a failure only warns and a stalled download is cut off at
+        // own download never ran (#2910). This runs before provider
+        // setup, so a failure only warns and a stalled download is cut off at
         // TREE_SITTER_INSTALL_BUDGET_MS; `npx claude-mem repair` retries it
         // with the full dependency timeout.
         const stopTreeSitterHeartbeat = startHeartbeat(message, 'Checking the tree-sitter CLI…');

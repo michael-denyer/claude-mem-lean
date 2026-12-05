@@ -518,7 +518,7 @@ export interface OpenRouterConfig {
   apiUrl: string;
   siteUrl?: string;
   appName?: string;
-  /** Per-call output mode for the wrap-up; never a persisted setting. */
+  /** Ask for plain text rather than the observer's XML; never a persisted setting. */
   plainText?: boolean;
   /**
    * CLAUDE_MEM_OPENROUTER_EXTRA_BODY, parsed (src/shared/openrouter-extra-body.ts),
@@ -548,9 +548,10 @@ export function parseOpenRouterReasoningEffort(raw: unknown): OpenRouterReasonin
 
 /**
  * OpenRouter's `reasoning` field for an effort. `none` is sent as
- * `{ enabled: false }`, the shape the wrap-up already uses. Every other effort
- * is sent as its own token budget (`max_tokens`, which OpenRouter accepts
- * instead of `effort`, never with it), so reasoning has a cap of its own.
+ * `{ enabled: false }`, the shape a plain-text request already uses. Every
+ * other effort is sent as its own token budget (`max_tokens`, which OpenRouter
+ * accepts instead of `effort`, never with it), so reasoning has a cap of its
+ * own.
  */
 function reasoningControl(effort: OpenRouterReasoningEffort): Record<string, unknown> {
   return effort === 'none' ? { enabled: false } : { max_tokens: OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT[effort] };
@@ -692,9 +693,9 @@ export function buildOpenRouterRequestBody(input: {
   const useFallbacks = isOpenRouter && input.fallbackModels.length > 0;
   const omitReasoning = input.omitReasoning === true;
   const force = input.forceReasoningOff === true;
-  // A field condensation is a short rewrite like a wrap-up: a reasoning model
+  // A field condensation is a short plain-text rewrite: a reasoning model
   // otherwise spends the whole output cap thinking and the pass is discarded
-  // as cut off (#2995). A forced retry is an observation turn, not a wrap-up.
+  // as cut off (#2995). A forced retry is an observation turn, not a rewrite.
   const answerOnly = (input.plainText || input.label?.kind === 'field_compression') && !force;
   const typedReasoning = isOpenRouter && !answerOnly && !force && !omitReasoning && input.reasoningEffort !== undefined;
   // Default for anything that reaches OpenRouter: reasoning off, so a
@@ -732,8 +733,8 @@ export function buildOpenRouterRequestBody(input: {
     ...(defaultReasoningOff ? { reasoning: { enabled: false } } : {}),
     // The reasoning-effort setting, for openrouter.ai only: a custom gateway's
     // strict schema rejects the field, and the cmem gateway gets the default
-    // (reasoning off) rather than the user's effort. A wrap-up keeps its own
-    // control above.
+    // (reasoning off) rather than the user's effort. A plain-text request keeps
+    // its own control above.
     ...(typedReasoning && input.reasoningEffort
       ? { reasoning: reasoningControl(input.reasoningEffort) }
       : {}),
@@ -746,9 +747,9 @@ export function buildOpenRouterRequestBody(input: {
     // body fields.
     ...(input.label && reachesOpenRouter ? openRouterRequestLabels(input.label) : {}),
   }, typedReasoning || force || omitReasoning ? withoutReasoning(input.extraBody) : input.extraBody, input.apiUrl,
-  // A wrap-up, a field condensation that reaches OpenRouter, and a forced
-  // retry own the reasoning field. A custom gateway's extra body keeps its
-  // own control until that retry.
+  // A plain-text request, a field condensation that reaches OpenRouter, and a
+  // forced retry own the reasoning field. A custom gateway's extra body keeps
+  // its own control until that retry.
   Boolean(input.plainText) || force || (answerOnly && reachesOpenRouter));
 }
 
@@ -943,7 +944,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
 
   protected prepareSessionExtras(session: ActiveSession, config: OpenRouterConfig): void {
     // openrouter.ai responses carry real usage/cost; custom OpenAI-compatible
-    // gateways often fabricate or omit usage — let telemetry segment the two.
+    // gateways often fabricate or omit usage.
     session.endpointClass = isOpenRouterApiUrl(config.apiUrl) ? 'openrouter' : 'custom';
   }
 
