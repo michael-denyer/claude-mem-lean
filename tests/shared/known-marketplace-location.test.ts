@@ -32,8 +32,8 @@ describe('knownMarketplaceInstallLocation', () => {
     expect(knownMarketplaceInstallLocation(claudeConfigDirectory)).toBeNull();
   });
 
-  it('returns null when there is no thedotmack entry or it has no installLocation', () => {
-    writeKnownMarketplaces(JSON.stringify({ other: { installLocation: '/somewhere' }, thedotmack: {} }));
+  it('returns null when there is no michael-denyer entry or it has no installLocation', () => {
+    writeKnownMarketplaces(JSON.stringify({ other: { installLocation: '/somewhere' }, 'michael-denyer': {} }));
     expect(knownMarketplaceInstallLocation(claudeConfigDirectory)).toBeNull();
   });
 
@@ -43,11 +43,11 @@ describe('knownMarketplaceInstallLocation', () => {
     expect(marketplaceDirectoryCandidates(emptyHome, claudeConfigDirectory).some(existsSync)).toBe(false);
 
     mkdirSync(localCheckout);
-    writeKnownMarketplaces(JSON.stringify({ thedotmack: { installLocation: localCheckout } }));
+    writeKnownMarketplaces(JSON.stringify({ 'michael-denyer': { installLocation: localCheckout } }));
     const candidates = marketplaceDirectoryCandidates(emptyHome, claudeConfigDirectory);
     expect(candidates).toEqual([
-      join(emptyHome, '.claude', 'plugins', 'marketplaces', 'thedotmack'),
-      join(emptyHome, '.config', 'claude', 'plugins', 'marketplaces', 'thedotmack'),
+      join(emptyHome, '.claude', 'plugins', 'marketplaces', 'michael-denyer'),
+      join(emptyHome, '.config', 'claude', 'plugins', 'marketplaces', 'michael-denyer'),
       localCheckout,
     ]);
     expect(candidates.some(existsSync)).toBe(true);

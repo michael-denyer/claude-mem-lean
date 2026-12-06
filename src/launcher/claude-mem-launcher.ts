@@ -23,6 +23,7 @@
  * Runs as `bun`/`node plugin/scripts/claude-mem-launcher.cjs` and as a
  * `bun build --compile` binary (process.argv[0..1] is runtime + entry in both).
  */
+import { ClaudeCodePlugin } from '../shared/claude-code-plugin-identity.js';
 import { spawn, type SpawnOptions } from 'child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
 import { homedir } from 'os';
@@ -118,9 +119,9 @@ function resolvePluginRootForLauncher(): string | null {
     if (environmentRoot) candidateRoots.push(environmentRoot);
   }
   candidateRoots.push(
-    ...listCacheVersionRootsDescending(join(claudeConfigDirectory, 'plugins', 'cache', 'thedotmack', 'claude-mem')),
+    ...listCacheVersionRootsDescending(join(claudeConfigDirectory, 'plugins', 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name)),
   );
-  candidateRoots.push(join(claudeConfigDirectory, 'plugins', 'marketplaces', 'thedotmack', 'plugin'));
+  candidateRoots.push(join(claudeConfigDirectory, 'plugins', 'marketplaces', ClaudeCodePlugin.Marketplace, 'plugin'));
 
   for (const candidateRoot of candidateRoots) {
     // Same normalization as the bash template's `_E` handling: trim a trailing
@@ -152,7 +153,7 @@ function isPluginDisabledInClaudeSettings(): boolean {
     return Boolean(
       settings &&
       settings.enabledPlugins &&
-      settings.enabledPlugins['claude-mem@thedotmack'] === false
+      settings.enabledPlugins[ClaudeCodePlugin.Id] === false
     );
   } catch {
     return false;

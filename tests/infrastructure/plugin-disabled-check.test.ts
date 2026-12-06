@@ -35,8 +35,9 @@ afterEach(() => {
 describe('isPluginDisabledInClaudeSettings (#781)', () => {
   it.each([
     ['missing settings', undefined, false],
-    ['enabled plugin', JSON.stringify({ enabledPlugins: { 'claude-mem@thedotmack': true } }), false],
-    ['disabled plugin', JSON.stringify({ enabledPlugins: { 'claude-mem@thedotmack': false } }), true],
+    ['disabled upstream plugin', JSON.stringify({ enabledPlugins: { 'claude-mem@thedotmack': false } }), false],
+    ['enabled plugin', JSON.stringify({ enabledPlugins: { 'claude-mem-lean@michael-denyer': true } }), false],
+    ['disabled plugin', JSON.stringify({ enabledPlugins: { 'claude-mem-lean@michael-denyer': false } }), true],
     ['missing enabledPlugins', JSON.stringify({ permissions: { allow: [] } }), false],
     ['absent plugin', JSON.stringify({ enabledPlugins: { 'other-plugin@marketplace': true } }), false],
     ['invalid JSON', '{ invalid json }}}', false],
@@ -47,7 +48,7 @@ describe('isPluginDisabledInClaudeSettings (#781)', () => {
   });
 
   it('ignores the Claude Code toggle for a Qoder hook', () => {
-    writeFileSync(join(tempDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'claude-mem@thedotmack': false } }));
+    writeFileSync(join(tempDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'claude-mem-lean@michael-denyer': false } }));
     process.env.CLAUDE_MEM_QODER_HOOK = '1';
     expect(isPluginDisabledInClaudeSettings()).toBe(false);
   });

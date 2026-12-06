@@ -257,12 +257,12 @@ describe('Plugin Distribution - hooks.json Integrity', () => {
   const setupCommand = () => String(readJson('plugin/hooks/hooks.json').hooks.Setup[0].hooks[0].command);
 
   it('should include CLAUDE_PLUGIN_ROOT fallback in the Setup hook command (#1215)', () => {
-    expect(setupCommand()).toContain('$_C/plugins/marketplaces/thedotmack/plugin');
+    expect(setupCommand()).toContain('$_C/plugins/marketplaces/michael-denyer/plugin');
   });
 
   it('should try cache path before marketplaces fallback in the Setup hook command (#1533)', () => {
-    const cachePath = '$_C/plugins/cache/thedotmack/claude-mem';
-    const marketplacesPath = '$_C/plugins/marketplaces/thedotmack/plugin';
+    const cachePath = '$_C/plugins/cache/michael-denyer/claude-mem-lean';
+    const marketplacesPath = '$_C/plugins/marketplaces/michael-denyer/plugin';
     const command = setupCommand();
     expect(command).toContain(cachePath);
     expect(command.indexOf(cachePath)).toBeLessThan(command.indexOf(marketplacesPath));
@@ -286,16 +286,16 @@ describe('Plugin Distribution - Startup Root Resolution', () => {
     expect(command).toContain('.claude');
     expect(command).toContain('CLAUDE_PLUGIN_ROOT');
     expect(command).toContain('PLUGIN_ROOT');
-    expect(command).toContain('plugins/marketplaces/thedotmack/plugin');
-    expect(command).toContain('plugins/cache/thedotmack/claude-mem');
+    expect(command).toContain('plugins/marketplaces/michael-denyer/plugin');
+    expect(command).toContain('plugins/cache/michael-denyer/claude-mem-lean');
     expect(command).toContain('mcp-server.cjs');
     expect(command).toMatch(/require\(p\.resolve\(R,'scripts',["']mcp-server\.cjs["']\)\)/);
     expect(command).not.toContain('child_process');
     expect(command).not.toContain('.spawn(');
     // No bare absolute "/scripts/..." path leaks through.
     expect(command).not.toContain('"/scripts/mcp-server.cjs"');
-    expect(command.indexOf('plugins/cache/thedotmack/claude-mem')).toBeLessThan(
-      command.indexOf('plugins/marketplaces/thedotmack/plugin')
+    expect(command.indexOf('plugins/cache/michael-denyer/claude-mem-lean')).toBeLessThan(
+      command.indexOf('plugins/marketplaces/michael-denyer/plugin')
     );
   });
 });
@@ -671,7 +671,7 @@ describe('Spawn-Contract Templating - Rule A shell resolution matrix', () => {
     // behavior; running all six only multiplies shell spawns.
     const codexRoot = mkdtempSync(path.join(tmpdir(), 'cm-codex-root-'));
     const home = mkdtempSync(path.join(tmpdir(), 'cm-home-'));
-    const cacheRoot = path.join(home, '.claude', 'plugins', 'cache', 'thedotmack', 'claude-mem', '99.0.0');
+    const cacheRoot = path.join(home, '.claude', 'plugins', 'cache', 'michael-denyer', 'claude-mem-lean', '99.0.0');
     writeProbeScripts(codexRoot);
     // The Codex copy deliberately has no node_modules — that is the bug shape.
     writeProbeScripts(cacheRoot);
@@ -716,7 +716,7 @@ describe('Spawn-Contract Templating - Rule A shell resolution matrix', () => {
         const home = path.join(sandbox, 'home');
         const configDir = path.join(home, '.claude');
         const hostRoot = makeRoot(path.join(sandbox, 'codex-plugin'), hostRootHasDependencies);
-        const cacheRoot = makeRoot(path.join(configDir, 'plugins', 'cache', 'thedotmack', 'claude-mem', '99.0.0'), true);
+        const cacheRoot = makeRoot(path.join(configDir, 'plugins', 'cache', 'michael-denyer', 'claude-mem-lean', '99.0.0'), true);
         const command = buildCodexWindowsCommand(['hook', 'codex', 'session-init'], { requireDependencies: true });
         const env: Record<string, string | undefined> = {
           ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: configDir, CLAUDE_PLUGIN_ROOT: hostRoot,
@@ -751,7 +751,7 @@ describe('Spawn-Contract Templating - Rule A shell resolution matrix', () => {
 
   it('prefers the highest cache version over the newest mtime and skips .orphaned_at dirs (2026-07-22 restart storm)', () => {
     const home = mkdtempSync(path.join(tmpdir(), 'cm-home-'));
-    const cacheBase = path.join(home, '.claude', 'plugins', 'cache', 'thedotmack', 'claude-mem');
+    const cacheBase = path.join(home, '.claude', 'plugins', 'cache', 'michael-denyer', 'claude-mem-lean');
     const makeVersion = (version: string) => {
       const root = path.join(cacheBase, version);
       writeProbeScripts(root);

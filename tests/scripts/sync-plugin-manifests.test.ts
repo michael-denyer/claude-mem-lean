@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'bun:test';
+import { ClaudeCodePlugin } from '../../src/shared/claude-code-plugin-identity.js';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
@@ -46,7 +47,7 @@ describe('sync-plugin-manifests', () => {
       // leave each one exactly as it was.
       const otherPluginVersions = (marketplacePlugins: any[]) => Object.fromEntries(
         marketplacePlugins
-          .filter((plugin) => plugin.name !== 'claude-mem')
+          .filter((plugin) => plugin.name !== 'claude-mem-lean')
           .map((plugin) => [plugin.name, plugin.version]),
       );
       const otherVersionsBefore = otherPluginVersions(
@@ -68,8 +69,13 @@ describe('sync-plugin-manifests', () => {
       const marketplace = JSON.parse(
         readFileSync(join(fixtureRoot, marketplacePath), 'utf8'),
       );
-      const claudeMem = marketplace.plugins.find((plugin: any) => plugin.name === 'claude-mem');
+      const claudeMem = marketplace.plugins.find((plugin: any) => plugin.name === 'claude-mem-lean');
       expect(claudeMem?.version).toBe('9.9.9');
+      for (const path of ['.claude-plugin/plugin.json', 'plugin/.claude-plugin/plugin.json']) {
+        const manifest = JSON.parse(readFileSync(join(fixtureRoot, path), 'utf8'));
+        expect(manifest.name).toBe(claudeMem.name);
+        expect(`${manifest.name}@${marketplace.name}`).toBe(ClaudeCodePlugin.Id);
+      }
       expect(otherPluginVersions(marketplace.plugins)).toEqual(otherVersionsBefore);
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true });

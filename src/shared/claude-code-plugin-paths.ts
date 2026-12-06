@@ -1,3 +1,4 @@
+import { ClaudeCodePlugin } from './claude-code-plugin-identity.js';
 import { homedir } from 'os';
 import { join } from 'path';
 import { readJsonSafe } from '../utils/json-utils.js';
@@ -23,26 +24,23 @@ export function pluginsDirectory(): string {
   return join(claudeConfigDirectory(), 'plugins');
 }
 
-/** The thedotmack marketplace copy (install.ts copyPluginToMarketplace writes it). */
+/** The michael-denyer marketplace copy (install.ts copyPluginToMarketplace writes it). */
 export function marketplaceDirectory(): string {
-  return join(pluginsDirectory(), 'marketplaces', 'thedotmack');
+  return join(pluginsDirectory(), 'marketplaces', ClaudeCodePlugin.Marketplace);
 }
 
 export function installedPluginsPath(): string {
   return join(pluginsDirectory(), 'installed_plugins.json');
 }
 
-/** claude-mem's key in installed_plugins.json (install.ts registerPlugin). */
-const CLAUDE_MEM_PLUGIN_KEY = 'claude-mem@thedotmack';
-
 /**
- * Every entry of claude-mem@thedotmack in installed_plugins.json, of any
+ * Every entry of claude-mem-lean@michael-denyer in installed_plugins.json, of any
  * scope; none for a missing file. Read with readJsonSafe, as install.ts
  * registerPlugin reads it, so a file that does not parse throws.
  */
 export function readClaudeMemRegistrationEntries(registryPath: string = installedPluginsPath()): unknown[] {
   const registry = readJsonSafe<{ plugins?: Record<string, unknown> } | null>(registryPath, {});
-  const entries = registry?.plugins?.[CLAUDE_MEM_PLUGIN_KEY];
+  const entries = registry?.plugins?.[ClaudeCodePlugin.Id];
   return Array.isArray(entries) ? entries : [];
 }
 
@@ -54,7 +52,7 @@ export function registeredInstallPathsOf(entries: unknown[]): string[] {
 }
 
 /**
- * Whether an entry of claude-mem@thedotmack is its user-scope one: the entry
+ * Whether an entry of claude-mem-lean@michael-denyer is its user-scope one: the entry
  * install.ts registerPlugin writes on every install of every host, and the
  * only one it replaces. Claude Code writes the project- and local-scope ones
  * (`scope` 'project' or 'local', with a projectPath).

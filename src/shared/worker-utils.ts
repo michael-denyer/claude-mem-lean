@@ -1,3 +1,4 @@
+import { ClaudeCodePlugin } from './claude-code-plugin-identity.js';
 import path from "path";
 import { randomUUID } from "crypto";
 import { fileURLToPath } from "url";
@@ -661,7 +662,7 @@ export function compareVersionsDescending(a: string, b: string): number {
 }
 
 export function cacheWorkerScriptCandidates(
-  cacheRoot: string = path.join(path.dirname(path.dirname(MARKETPLACE_ROOT)), 'cache', 'thedotmack', 'claude-mem')
+  cacheRoot: string = path.join(path.dirname(path.dirname(MARKETPLACE_ROOT)), 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name)
 ): WorkerScriptCandidate[] {
   try {
     return readdirSync(cacheRoot)
@@ -714,7 +715,7 @@ export interface WorkerScriptSearchRoots {
 
 function defaultWorkerScriptSearchRoots(): WorkerScriptSearchRoots {
   return {
-    cacheRoot: path.join(path.dirname(path.dirname(MARKETPLACE_ROOT)), 'cache', 'thedotmack', 'claude-mem'),
+    cacheRoot: path.join(path.dirname(path.dirname(MARKETPLACE_ROOT)), 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name),
     marketplaceRoot: MARKETPLACE_ROOT,
     cwd: process.cwd(),
   };

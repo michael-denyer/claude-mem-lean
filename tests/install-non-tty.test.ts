@@ -31,7 +31,7 @@ function runInstaller(missingKey: boolean) {
       '.agents/plugins/marketplace.json': '{"name":"codex-fixture"}',
       '.codex-plugin/plugin.json': '{"name":"codex-root-fixture"}',
       '.claude-plugin/marketplace.json': JSON.stringify({ plugins: [{ name: 'claude-mem', source: './plugin' }, { name: 'cmem-pro', source: './cowork' }] }),
-      'plugin/.claude-plugin/plugin.json': '{"name":"claude-mem","version":"0.0.0-test"}',
+      'plugin/.claude-plugin/plugin.json': '{"name":"claude-mem-lean","version":"0.0.0-test"}',
       'plugin/package.json': '{"name":"claude-mem-plugin","version":"0.0.0-test"}',
       'omp/hooks/claude-mem.ts': 'omp fixture',
       'hermes/provider.py': 'hermes fixture',
@@ -79,7 +79,7 @@ function runInstaller(missingKey: boolean) {
       await runInstallCommand(${missingKey ? "{ provider: 'gemini', noAutoStart: true }" : "{ noAutoStart: true }"});
     `], { env: isolatedEnv(root), stdout: 'pipe', stderr: 'pipe', timeout: 20_000 });
     const output = new TextDecoder().decode(child.stdout) + new TextDecoder().decode(child.stderr);
-    const marketplace = join(root, 'claude', 'plugins', 'marketplaces', 'thedotmack');
+    const marketplace = join(root, 'claude', 'plugins', 'marketplaces', 'michael-denyer');
     return { exitCode: child.exitCode, output, files: Object.fromEntries(Object.keys(files).map(file => [file,
       existsSync(join(marketplace, file)) ? readFileSync(join(marketplace, file), 'utf8') : null])) };
   } finally {

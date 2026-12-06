@@ -12,6 +12,7 @@
 declare const __DEFAULT_PACKAGE_VERSION__: string;
 const packageVersion = typeof __DEFAULT_PACKAGE_VERSION__ !== 'undefined' ? __DEFAULT_PACKAGE_VERSION__ : '0.0.0-dev';
 
+import { ClaudeCodePlugin } from '../shared/claude-code-plugin-identity.js';
 import { logger } from '../utils/logger.js';
 import { mcpServerInstructions } from '../shared/memory-instructions.js';
 import { claudeCodeAlreadyLoadsInstructions } from '../shared/claude-code-rules-import.js';
@@ -1382,8 +1383,8 @@ function detectMissingMarketplaceMarker(): void {
   const marketplaceCandidates = marketplaceDirectoryCandidates(home);
   const present = marketplaceCandidates.some(p => p && existsSync(p));
   const cacheCandidates = [
-    resolve(home, '.claude', 'plugins', 'cache', 'thedotmack', 'claude-mem'),
-    resolve(home, '.config', 'claude', 'plugins', 'cache', 'thedotmack', 'claude-mem'),
+    resolve(home, '.claude', 'plugins', 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name),
+    resolve(home, '.config', 'claude', 'plugins', 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name),
   ];
   const cachePresent = cacheCandidates.some(p => p && existsSync(p));
   const cacheRoot = cacheCandidates[0];
@@ -1391,7 +1392,7 @@ function detectMissingMarketplaceMarker(): void {
   if (!present && cachePresent) {
     logger.error(
       'SYSTEM',
-      'claude-mem MCP started but no marketplace directory was found at ~/.claude/plugins/marketplaces/thedotmack, the XDG equivalent, or the thedotmack installLocation in known_marketplaces.json. The IDE plugin loader needs that directory to fire claude-mem hooks (SessionStart, PostToolUse, Stop, etc.). Without it, MCP search will work but no new memories will be captured. To self-heal, reinstall the plugin from the marketplace (/plugin marketplace add thedotmack/claude-mem, then /plugin install claude-mem@thedotmack).',
+      'claude-mem MCP started but no marketplace directory was found at ~/.claude/plugins/marketplaces/michael-denyer, the XDG equivalent, or the michael-denyer installLocation in known_marketplaces.json. The IDE plugin loader needs that directory to fire claude-mem hooks (SessionStart, PostToolUse, Stop, etc.). Without it, MCP search will work but no new memories will be captured. To self-heal, reinstall the plugin from the marketplace (/plugin marketplace add michael-denyer/claude-mem-lean, then /plugin install claude-mem-lean@michael-denyer).',
       { marketplaceCandidates, cacheRoot }
     );
   }

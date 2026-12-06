@@ -134,19 +134,21 @@
 
 ## Quick Start
 
-To install **claude-mem-lean** for Claude Code, add the fork's marketplace from your terminal. If you already use upstream Claude-Mem, set `CLAUDE_CONFIG_DIR` to a fresh directory for these commands and for sessions that use the fork.
+To install **claude-mem-lean** for Claude Code, add the fork's marketplace from your terminal.
 
 ```bash
 claude plugin marketplace add michael-denyer/claude-mem-lean
 claude plugin marketplace list
 ```
 
-Check that `thedotmack` shows `Source: GitHub (michael-denyer/claude-mem-lean)`. The fork and upstream share the plugin ID `claude-mem@thedotmack` and can report the same version. Once the source matches, install the plugin.
+Check that `michael-denyer` shows `Source: GitHub (michael-denyer/claude-mem-lean)`, then install the plugin.
 
 ```bash
-claude plugin install claude-mem@thedotmack
+claude plugin install claude-mem-lean@michael-denyer
 claude plugin list
 ```
+
+The installed list should show `claude-mem-lean@michael-denyer` as enabled. If you previously installed `claude-mem@thedotmack`, disable it before restarting so only one set of memory hooks runs.
 
 If Claude Code reports that it skipped the plugin's dependencies, make sure Bun is on your PATH. Run `claude plugin list --json`, copy the plugin's `installPath`, and substitute it for `<installPath>` in `node "<installPath>/scripts/version-check.js"`.
 
@@ -366,7 +368,7 @@ Edit your settings file at `~/.claude-mem/settings.json`:
 Modes are defined in `plugin/modes/`. To see all available modes locally:
 
 ```bash
-ls ~/.claude/plugins/marketplaces/thedotmack/plugin/modes/
+ls ~/.claude/plugins/marketplaces/michael-denyer/plugin/modes/
 ```
 
 #### Available Modes
@@ -408,7 +410,7 @@ See the **[Troubleshooting Guide](https://docs.claude-mem.ai/troubleshooting)** 
 Create comprehensive bug reports with the automated generator:
 
 ```bash
-cd ~/.claude/plugins/marketplaces/thedotmack
+cd ~/.claude/plugins/marketplaces/michael-denyer
 npm run bug-report
 ```
 

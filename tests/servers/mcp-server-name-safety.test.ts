@@ -3,7 +3,7 @@
 // (`plugin:claude-mem:mcp-search`), and the deferred-tool pattern
 // `mcp__<server>__<tool>` rejected the colons. The root cause is HOST-SIDE and
 // not fixable in our code (and current Claude Code namespaces with underscores:
-// `mcp__plugin_claude-mem_mcp-search__*`, which register correctly).
+// `mcp__plugin_claude-mem-lean_mcp-search__*`, which register correctly).
 //
 // The one thing under OUR control is the server name we declare in
 // plugin/.mcp.json and the tool names we register. Both must stay within the

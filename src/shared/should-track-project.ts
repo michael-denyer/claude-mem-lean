@@ -1,4 +1,5 @@
 
+import { ClaudeCodePlugin } from './claude-code-plugin-identity.js';
 import { relative, isAbsolute, join, normalize, sep } from 'path';
 import { isProjectExcluded } from '../utils/project-filter.js';
 import { loadFromFileOnce } from './hook-settings.js';
@@ -11,15 +12,13 @@ import {
 
 const PLUGINS_DIR_NAME = 'plugins';
 const PLUGIN_CACHE_DIR_NAME = 'cache';
-const CLAUDE_MEM_PLUGIN_OWNER = 'thedotmack';
-const CLAUDE_MEM_PLUGIN_NAME = 'claude-mem';
 const PLUGIN_RUNTIME_DIR_NAME = 'plugin';
 const PLUGIN_CACHE_ROOT = join(
   CLAUDE_CONFIG_DIR,
   PLUGINS_DIR_NAME,
   PLUGIN_CACHE_DIR_NAME,
-  CLAUDE_MEM_PLUGIN_OWNER,
-  CLAUDE_MEM_PLUGIN_NAME,
+  ClaudeCodePlugin.Marketplace,
+  ClaudeCodePlugin.Name,
 );
 const PLUGIN_MARKETPLACE_PLUGIN_ROOT = join(MARKETPLACE_ROOT, PLUGIN_RUNTIME_DIR_NAME);
 

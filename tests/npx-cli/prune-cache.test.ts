@@ -262,7 +262,7 @@ describe('readRegisteredCacheVersions', () => {
     const registryPath = writeRegistry(JSON.stringify({
       version: 2,
       plugins: {
-        'claude-mem@thedotmack': [{ scope: 'user', installPath: '/home/u/.claude/plugins/cache/thedotmack/claude-mem/13.20.0', version: '13.20.0' }],
+        'claude-mem-lean@michael-denyer': [{ scope: 'user', installPath: '/home/u/.claude/plugins/cache/michael-denyer/claude-mem-lean/13.20.0', version: '13.20.0' }],
         'other@someone': [{ installPath: '/home/u/.claude/plugins/cache/someone/other/9.9.9' }],
       },
     }));
@@ -287,11 +287,11 @@ describe('readRegisteredCacheVersions', () => {
     try {
       const registryPath = join(scratch, 'installed_plugins.json');
       const entry = (scope: string, version: string) => ({ scope, installPath: join(scratch, 'cache', version), version, ...(scope === 'user' ? {} : { projectPath: '/work/p' }) });
-      writeFileSync(registryPath, JSON.stringify({ version: 2, plugins: { 'claude-mem@thedotmack': [entry('project', '13.19.0'), entry('user', '13.20.0'), entry('local', '13.18.0')] } }));
+      writeFileSync(registryPath, JSON.stringify({ version: 2, plugins: { 'claude-mem-lean@michael-denyer': [entry('project', '13.19.0'), entry('user', '13.20.0'), entry('local', '13.18.0')] } }));
       expect(readRegisteredCacheVersions(registryPath)).toEqual(['13.19.0', '13.20.0', '13.18.0']);
       expect(readUserScopeRegisteredCacheVersions(registryPath)).toEqual(['13.20.0']);
 
-      writeFileSync(registryPath, JSON.stringify({ version: 2, plugins: { 'claude-mem@thedotmack': [entry('project', '13.19.0')] } }));
+      writeFileSync(registryPath, JSON.stringify({ version: 2, plugins: { 'claude-mem-lean@michael-denyer': [entry('project', '13.19.0')] } }));
       expect(readUserScopeRegisteredCacheVersions(registryPath)).toEqual([]);
 
       writeFileSync(registryPath, '{ not json');
@@ -305,7 +305,7 @@ describe('readRegisteredCacheVersions', () => {
     // Downgrade with the worker stopped: Claude Code loads 13.20.0, which is
     // outside the newest-2 budget. Deleting it would break the registered install.
     const registryPath = writeRegistry(JSON.stringify({
-      plugins: { 'claude-mem@thedotmack': [{ installPath: join(root, 'cache', '13.20.0') }] },
+      plugins: { 'claude-mem-lean@michael-denyer': [{ installPath: join(root, 'cache', '13.20.0') }] },
     }));
     const cacheRoot = join(root, 'cache');
     for (const version of ['13.20.0', '13.24.0', '13.25.0', '13.25.1']) {
@@ -325,12 +325,12 @@ describe('readRegisteredCacheVersions', () => {
 
 describe('isDirectChildPath', () => {
   it('accepts one version segment on Windows and POSIX paths and rejects an escape', () => {
-    const winRoot = 'C:\\Users\\Ada\\.claude\\plugins\\cache\\thedotmack\\claude-mem';
+    const winRoot = 'C:\\Users\\Ada\\.claude\\plugins\\cache\\michael-denyer\\claude-mem-lean';
     expect(isDirectChildPath(winRoot, `${winRoot}\\15.15.1`, path.win32)).toBe(true);
     expect(isDirectChildPath(winRoot, 'C:\\Users\\Ada\\.claude\\plugins\\cache\\someone\\other\\15.15.1', path.win32)).toBe(false);
     expect(isDirectChildPath(winRoot, 'C:\\Windows\\System32', path.win32)).toBe(false);
 
-    const posixRoot = '/home/ada/.claude/plugins/cache/thedotmack/claude-mem';
+    const posixRoot = '/home/ada/.claude/plugins/cache/michael-denyer/claude-mem-lean';
     expect(isDirectChildPath(posixRoot, `${posixRoot}/15.15.1`, path.posix)).toBe(true);
     expect(isDirectChildPath(posixRoot, '/home/ada/.claude/plugins/cache/someone/other', path.posix)).toBe(false);
     expect(isDirectChildPath(posixRoot, `${posixRoot}/15.15.1/scripts`, path.posix)).toBe(false);
@@ -493,7 +493,7 @@ describe('pruneSupersededPluginCache', () => {
     for (const version of ['15.5.0', '15.14.0', '15.15.0', '15.15.1']) writeWorkerScript(root, version);
     const registryPath = join(scratch, 'installed_plugins.json');
     writeFileSync(registryPath, JSON.stringify({
-      plugins: { 'claude-mem@thedotmack': [{ scope: 'user', installPath: join(root, '15.5.0') }] },
+      plugins: { 'claude-mem-lean@michael-denyer': [{ scope: 'user', installPath: join(root, '15.5.0') }] },
     }));
 
     const result = await pruneSupersededPluginCache({ cacheRoot: root, keepCount: 2, registryPath });

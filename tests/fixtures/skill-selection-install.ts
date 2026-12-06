@@ -14,7 +14,7 @@ try {
   const pkg = join(scratch, 'package');
   const plugin = join(pkg, 'plugin');
   mkdirSync(join(plugin, '.claude-plugin'), { recursive: true });
-  writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"claude-mem","version":"15.15.2"}');
+  writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), '{"name":"claude-mem-lean","version":"15.15.2"}');
   writeFileSync(join(plugin, 'package.json'), '{"version":"15.15.2"}');
   writeFileSync(join(pkg, 'package.json'), '{"version":"15.15.2"}');
   for (const name of ['LICENSE', 'NOTICE']) writeFileSync(join(pkg, name), name);

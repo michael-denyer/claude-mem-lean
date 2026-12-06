@@ -1,4 +1,5 @@
 /** Reversible, install-local skill selection. Never edits the published package. */
+import { ClaudeCodePlugin } from './claude-code-plugin-identity.js';
 import { type Stats, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { dirname, join, relative, resolve, sep } from 'path';
@@ -73,7 +74,7 @@ function regularFile(path: string): boolean {
 /** Only our installed cache versions and marketplace plugin are writable. */
 function checkInstalledRoot(pluginRoot: string): void {
   const root = resolve(pluginRoot);
-  const cache = join(pluginsDirectory(), 'cache', 'thedotmack', 'claude-mem');
+  const cache = join(pluginsDirectory(), 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name);
   const marketplace = join(marketplaceDirectory(), 'plugin');
   const cacheVersion = relative(resolve(cache), root);
   const inCache = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(cacheVersion);
@@ -98,7 +99,7 @@ function checkInstalledRoot(pluginRoot: string): void {
   }
   directory(join(root, '.claude-plugin'));
   const manifestPath = join(root, '.claude-plugin', 'plugin.json');
-  if (!regularFile(manifestPath) || parseJsonWithBom<{ name?: unknown }>(readFileSync(manifestPath, 'utf-8')).name !== 'claude-mem') {
+  if (!regularFile(manifestPath) || parseJsonWithBom<{ name?: unknown }>(readFileSync(manifestPath, 'utf-8')).name !== ClaudeCodePlugin.Name) {
     throw new Error('Skill selection requires the claude-mem plugin manifest');
   }
 }

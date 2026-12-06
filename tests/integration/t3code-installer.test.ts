@@ -47,10 +47,10 @@ if (args[1] === 'marketplace' && args[2] === 'add') {
 }
 if (args[1] === 'add' || args[1] === 'install') {
   const known = JSON.parse(fs.readFileSync(path.join(home, 'plugins', 'known_marketplaces.json')));
-  const root = known.thedotmack.installLocation;
+  const root = known['michael-denyer'].installLocation;
   const version = JSON.parse(fs.readFileSync(path.join(root, 'plugin', '.claude-plugin', 'plugin.json'))).version;
-  const marketplace = args[1] === 'add' ? 'claude-mem-local' : 'thedotmack';
-  const cache = path.join(home, 'plugins', 'cache', marketplace, 'claude-mem', version);
+  const marketplace = args[1] === 'add' ? 'claude-mem-local' : 'michael-denyer';
+  const cache = path.join(home, 'plugins', 'cache', marketplace, args[2].split('@')[0], version);
   for (const file of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.mcp.json', 'scripts/worker-service.cjs', 'scripts/mcp-server.cjs', 'hooks/hooks.json', 'hooks/codex-hooks.json']) {
     const target = path.join(cache, file);
     fs.mkdirSync(path.dirname(target), {recursive: true});
@@ -194,7 +194,7 @@ describe('T3 Code native plugin installation', () => {
       expect(codexConfig).toContain('[plugins."claude-mem@claude-mem-local"]\nenabled = true');
       expect(codexConfig).toContain('[mcp_servers.other]\ncommand = "keep-command"');
       const claudeSettings = JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf-8'));
-      expect(claudeSettings.enabledPlugins['claude-mem@thedotmack']).toBe(true);
+      expect(claudeSettings.enabledPlugins['claude-mem-lean@michael-denyer']).toBe(true);
       expect(claudeSettings.enabledPlugins['other@marketplace']).toBe(true);
       const calls = readFileSync(log, 'utf-8').trim().split('\n').map(line => JSON.parse(line));
       expect(calls.filter(call => call.args[1] === 'install').every(call => call.home === claudeHome)).toBe(true);
@@ -203,7 +203,7 @@ describe('T3 Code native plugin installation', () => {
       expect(t3CodeStatus({ settingsPath })).toBe(1);
       expect(readFileSync(join(codexHome, 'config.toml'), 'utf-8')).toContain('[plugins."claude-mem@claude-mem-local"]\nenabled = false');
       const removed = JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf-8'));
-      expect(removed.enabledPlugins['claude-mem@thedotmack']).toBe(false);
+      expect(removed.enabledPlugins['claude-mem-lean@michael-denyer']).toBe(false);
       expect(removed.enabledPlugins['other@marketplace']).toBe(true);
       expect(removed.permissions).toEqual({ allow: ['Read'] });
       expect(readFileSync(settingsPath, 'utf-8')).toBe(before);
@@ -269,15 +269,15 @@ describe('T3 Code native plugin installation', () => {
     // Codex is off explicitly: otherwise its unsaved default would reach this machine's real Codex home.
     writeFileSync(settingsPath, JSON.stringify({ providerInstances: { codex: { driver: 'codex', enabled: false } }, providers: { claudeAgent: { binaryPath: command, homePath } } }));
     writeFileSync(join(plugins, 'known_marketplaces.json'), JSON.stringify({
-      thedotmack: { source: { source: 'github', repo: 'thedotmack/claude-mem' }, installLocation: join(directory, 'old-bundle') },
+      'michael-denyer': { source: { source: 'github', repo: 'michael-denyer/claude-mem-lean' }, installLocation: join(directory, 'old-bundle') },
       other: { installLocation: '/keep-other-marketplace' },
     }));
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
     try {
       expect(await installT3Code(repository, { settingsPath, environment: { ...process.env, T3_TEST_DRIVER: 'claude' } })).toBe(0);
       const known = JSON.parse(readFileSync(join(plugins, 'known_marketplaces.json'), 'utf-8'));
-      expect(known.thedotmack.installLocation).toBe(repository);
-      expect(known.thedotmack.source).toEqual({ source: 'directory', path: repository });
+      expect(known['michael-denyer'].installLocation).toBe(repository);
+      expect(known['michael-denyer'].source).toEqual({ source: 'directory', path: repository });
       expect(known.other).toEqual({ installLocation: '/keep-other-marketplace' });
       const environment = { ...process.env, T3_TEST_DRIVER: 'claude' };
       expect(t3CodeStatus({ settingsPath, environment })).toBe(0);
@@ -291,9 +291,9 @@ describe('T3 Code native plugin installation', () => {
     const homePath = join(directory, 'claude');
     mkdirSync(join(homePath, 'plugins'), { recursive: true });
     writeFileSync(settingsPath, JSON.stringify({ providerInstances: { codex: { driver: 'codex', enabled: false } }, providers: { claudeAgent: { homePath } } }));
-    writeFileSync(join(homePath, 'settings.json'), '{"enabledPlugins":{"claude-mem@thedotmack":true}}');
-    writeFileSync(join(homePath, 'plugins', 'known_marketplaces.json'), JSON.stringify({ thedotmack: { installLocation: repository } }));
-    const spawn = () => ({ status: 0, stdout: JSON.stringify([{ id: 'claude-mem@thedotmack', scope: 'user', installPath: join(directory, 'deleted-cache'), readFromFolder: join(repository, 'plugin') }]), stderr: '', pid: 0, output: [], signal: null });
+    writeFileSync(join(homePath, 'settings.json'), '{"enabledPlugins":{"claude-mem-lean@michael-denyer":true}}');
+    writeFileSync(join(homePath, 'plugins', 'known_marketplaces.json'), JSON.stringify({ 'michael-denyer': { installLocation: repository } }));
+    const spawn = () => ({ status: 0, stdout: JSON.stringify([{ id: 'claude-mem-lean@michael-denyer', scope: 'user', installPath: join(directory, 'deleted-cache'), readFromFolder: join(repository, 'plugin') }]), stderr: '', pid: 0, output: [], signal: null });
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
     try { expect(t3CodeStatus({ settingsPath, spawn })).toBe(0); }
     finally { logSpy.mockRestore(); }
@@ -362,16 +362,16 @@ describe('T3 Code native plugin installation', () => {
       writeFileSync(settingsPath, JSON.stringify({ providerInstances: { codex: { driver: 'codex', enabled: false, config: { homePath: join(directory, 'codex') } } } }));
       const claudeHome = join(directory, 'claude home');
       mkdirSync(claudeHome);
-      writeFileSync(join(claudeHome, 'settings.json'), '{"enabledPlugins":{"claude-mem@thedotmack":true}}');
+      writeFileSync(join(claudeHome, 'settings.json'), '{"enabledPlugins":{"claude-mem-lean@michael-denyer":true}}');
       const environment = { ...process.env, CLAUDE_CONFIG_DIR: claudeHome };
       const logSpy = spyOn(console, 'log').mockImplementation(() => {});
       try {
         expect(uninstallT3Code({ settingsPath, environment })).toBe(0);
         expect(logSpy.mock.calls.flat().join('\n')).toContain(`Claude-Mem stays enabled in ${resolve(claudeHome)}`);
-        expect(JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf-8')).enabledPlugins['claude-mem@thedotmack']).toBe(true);
+        expect(JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf-8')).enabledPlugins['claude-mem-lean@michael-denyer']).toBe(true);
 
         logSpy.mockClear();
-        writeFileSync(join(claudeHome, 'settings.json'), '{"enabledPlugins":{"claude-mem@thedotmack":false}}');
+        writeFileSync(join(claudeHome, 'settings.json'), '{"enabledPlugins":{"claude-mem-lean@michael-denyer":false}}');
         expect(uninstallT3Code({ settingsPath, environment })).toBe(0);
         expect(logSpy.mock.calls.flat().join('\n')).not.toContain('stays enabled');
       } finally { logSpy.mockRestore(); }

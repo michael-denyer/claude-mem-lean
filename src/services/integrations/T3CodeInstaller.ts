@@ -3,6 +3,7 @@
  * so hooks, project-scoped context and MCP search use the same capture path
  * as the CLI. No T3 database writes or duplicate transcript ingestion.
  */
+import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -12,7 +13,6 @@ import { readJsonFileWithBom, writeJsonFileAtomic } from '../../shared/atomic-js
 import { buildSpawnSyncInvocation, lookupWindowsCommand } from '../../shared/spawn.js';
 import { disableCodexPluginForHome, installCodexPluginForHome, readTomlBooleanInTable } from './CodexCliInstaller.js';
 
-const CLAUDE_PLUGIN = 'claude-mem@thedotmack';
 const CODEX_PLUGIN = 'claude-mem@claude-mem-local';
 type Driver = 'codex' | 'claudeAgent';
 type Document = Record<string, unknown>;
@@ -202,7 +202,7 @@ function pluginEnabled(provider: T3CodeProvider, requireHooks = true): boolean {
   if (!existsSync(file)) return false;
   if (provider.driver === 'claudeAgent') {
     const settings = readDocument(file);
-    return isRecord(settings.enabledPlugins) && settings.enabledPlugins[CLAUDE_PLUGIN] === true;
+    return isRecord(settings.enabledPlugins) && settings.enabledPlugins[ClaudeCodePlugin.Id] === true;
   }
   const content = readFileSync(file, 'utf-8');
   const enabledInTable = (header: string, key: string): boolean => readTomlBooleanInTable(content, header, key) === true;
@@ -222,11 +222,11 @@ function pluginAssetsPresent(provider: T3CodeProvider, spawn: NonNullable<T3Code
   } else {
     const marketplaces = join(provider.homePath, 'plugins', 'known_marketplaces.json');
     if (!existsSync(marketplaces)) return false;
-    const known = readDocument(marketplaces).thedotmack;
+    const known = readDocument(marketplaces)[ClaudeCodePlugin.Marketplace];
     if (!isRecord(known) || typeof known.installLocation !== 'string' || !existsSync(join(known.installLocation, '.claude-plugin', 'marketplace.json'))) return false;
     const entries = JSON.parse(runProvider(provider, ['plugin', 'list', '--json'], spawn));
     if (!Array.isArray(entries)) return false;
-    const plugin = entries.find(value => isRecord(value) && value.id === CLAUDE_PLUGIN && value.scope === 'user');
+    const plugin = entries.find(value => isRecord(value) && value.id === ClaudeCodePlugin.Id && value.scope === 'user');
     if (isRecord(plugin)) {
       // Directory marketplaces load their live folder, even when the registry
       // retains a historical cache path. Ask the CLI for the effective root.
@@ -267,22 +267,22 @@ export async function installT3Code(marketplaceRoot: string, options: T3CodeOpti
         } else {
           const knownPath = join(provider.homePath, 'plugins', 'known_marketplaces.json');
           const known = existsSync(knownPath) ? readDocument(knownPath) : {};
-          const marketplace = known.thedotmack;
+          const marketplace = known[ClaudeCodePlugin.Marketplace];
           // The main installer already registers the default Claude home.
           if (!isRecord(marketplace)) {
             runProvider(provider, ['plugin', 'marketplace', 'add', root], spawn);
           } else if (marketplace.installLocation !== root
-            && (!isRecord(marketplace.source) || (marketplace.source.repo !== 'thedotmack/claude-mem' && marketplace.source.path !== root))) {
-            throw new Error('The thedotmack marketplace points to another source. Repair its registration with the main Claude-Mem installer.');
+            && (!isRecord(marketplace.source) || (marketplace.source.repo !== 'michael-denyer/claude-mem-lean' && marketplace.source.path !== root))) {
+            throw new Error('The michael-denyer marketplace points to another source. Repair its registration with the main Claude-Mem installer.');
           } else if (marketplace.installLocation !== root) {
             // Keep other marketplace entries and installed plugins intact while
             // redirecting this provider to the bundle validated above.
-            known.thedotmack = { ...marketplace, source: { source: 'directory', path: root }, installLocation: root, lastUpdated: new Date().toISOString() };
+            known[ClaudeCodePlugin.Marketplace] = { ...marketplace, source: { source: 'directory', path: root }, installLocation: root, lastUpdated: new Date().toISOString() };
             writeJsonFileAtomic(knownPath, known);
           }
-          runProvider(provider, ['plugin', 'install', CLAUDE_PLUGIN, '--scope', 'user'], spawn);
+          runProvider(provider, ['plugin', 'install', ClaudeCodePlugin.Id, '--scope', 'user'], spawn);
           // Claude returns a failure for `plugin enable` when already enabled.
-          if (!pluginEnabled(provider)) runProvider(provider, ['plugin', 'enable', CLAUDE_PLUGIN, '--scope', 'user'], spawn);
+          if (!pluginEnabled(provider)) runProvider(provider, ['plugin', 'enable', ClaudeCodePlugin.Id, '--scope', 'user'], spawn);
         }
         installed.add(key);
         console.log(`T3 Code ${provider.id}: hooks + MCP registered in ${provider.homePath}`);
@@ -316,7 +316,7 @@ export function uninstallT3Code(options: T3CodeOptions = {}): number {
       else {
         const settingsPath = join(provider.homePath, 'settings.json');
         const settings = readDocument(settingsPath);
-        (settings.enabledPlugins as Document)[CLAUDE_PLUGIN] = false;
+        (settings.enabledPlugins as Document)[ClaudeCodePlugin.Id] = false;
         writeJsonFileAtomic(settingsPath, settings);
       }
     }

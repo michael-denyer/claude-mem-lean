@@ -10,6 +10,7 @@
  * in either; it is in the MCP server's instructions (shared/memory-instructions.ts).
  */
 
+import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
 import path from 'path';
 import { homedir } from 'os';
 import { existsSync, unlinkSync } from 'fs';
@@ -76,7 +77,7 @@ const VERSION_MARKER_PATH = path.join(
   '.claude',
   'plugins',
   'marketplaces',
-  'thedotmack',
+  ClaudeCodePlugin.Marketplace,
   'plugin',
   '.install-version'
 );
