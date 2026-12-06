@@ -152,7 +152,7 @@ function isPluginDisabledInClaudeSettings() {
     return Boolean(
       settings &&
       settings.enabledPlugins &&
-      settings.enabledPlugins['claude-mem@thedotmack'] === false
+      settings.enabledPlugins['claude-mem-lean@michael-denyer'] === false
     );
   } catch {
     return false;

@@ -1,3 +1,4 @@
+import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
 import {
   existsSync,
   readFileSync,
@@ -23,7 +24,7 @@ export function claudeSettingsPath(): string {
 }
 
 export function pluginCacheRootDirectory(): string {
-  return join(pluginsDirectory(), 'cache', 'thedotmack', 'claude-mem');
+  return join(pluginsDirectory(), 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name);
 }
 
 export function pluginCacheDirectory(version: string): string {

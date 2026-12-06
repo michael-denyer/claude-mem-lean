@@ -54,11 +54,8 @@ function syncCodexPlugin(plugin, pkg) {
 function syncClaudePlugin(plugin, pkg) {
   return {
     ...plugin,
-    name: pkg.name,
     version: pkg.version,
     description: pkg.description,
-    homepage: pkg.homepage,
-    repository: normalizeRepositoryUrl(pkg.repository),
     license: pkg.license,
     keywords: pkg.keywords,
     author: {
@@ -75,11 +72,11 @@ function syncVersionOnly(manifest, pkg) {
   };
 }
 
-function syncClaudeMarketplace(marketplace, pkg) {
+function syncClaudeMarketplace(marketplace, pkg, pluginName) {
   return {
     ...marketplace,
     plugins: marketplace.plugins.map((plugin) =>
-      plugin.name === pkg.name ? { ...plugin, version: pkg.version } : plugin,
+      plugin.name === pluginName ? { ...plugin, version: pkg.version } : plugin,
     ),
   };
 }
@@ -149,7 +146,7 @@ function main() {
   writeJson(bundledDevinPluginPath, syncVersionOnly(bundledDevinPlugin, pkg));
   writeJson(claudePluginPath, syncClaudePlugin(claudePlugin, pkg));
   writeJson(bundledClaudePluginPath, syncClaudePlugin(bundledClaudePlugin, pkg));
-  writeJson(claudeMarketplacePath, syncClaudeMarketplace(claudeMarketplace, pkg));
+  writeJson(claudeMarketplacePath, syncClaudeMarketplace(claudeMarketplace, pkg, claudePlugin.name));
   writeJson(dshPackagePath, syncVersionOnly(dshPackage, pkg));
 
   console.log('✓ Synced plugin manifests from package.json');

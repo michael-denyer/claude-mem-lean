@@ -1,4 +1,5 @@
 
+import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
 import path from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
@@ -300,7 +301,7 @@ export function findBuiltPluginPath(): string | null {
   const possiblePaths = [
     path.join(
       process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude'),
-      'plugins', 'marketplaces', 'thedotmack',
+      'plugins', 'marketplaces', ClaudeCodePlugin.Marketplace,
       'dist', 'opencode-plugin', 'index.js',
     ),
     path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'dist', 'opencode-plugin', 'index.js'),

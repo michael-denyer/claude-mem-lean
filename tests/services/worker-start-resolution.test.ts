@@ -23,9 +23,9 @@ describe('worker-service start script resolution (#6228)', () => {
   });
 
   it('starts the dependency-complete cache worker instead of the invoking marketplace copy', async () => {
-    const cacheRoot = join(root, 'cache', 'thedotmack', 'claude-mem');
+    const cacheRoot = join(root, 'cache', 'michael-denyer', 'claude-mem-lean');
     const cachePlugin = join(cacheRoot, '15.3.0');
-    const marketplaceRoot = join(root, 'marketplaces', 'thedotmack');
+    const marketplaceRoot = join(root, 'marketplaces', 'michael-denyer');
     const marketplacePlugin = join(marketplaceRoot, 'plugin');
     const cacheScript = join(cachePlugin, 'scripts', 'worker-service.cjs');
     const marketplaceScript = join(marketplacePlugin, 'scripts', 'worker-service.cjs');

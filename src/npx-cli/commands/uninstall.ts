@@ -1,3 +1,4 @@
+import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
 import * as p from '@clack/prompts';
 import { styleText } from 'node:util';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'fs';
@@ -77,7 +78,7 @@ function removeMarketplaceDirectory(): boolean {
 }
 
 function removeCacheDirectory(): boolean {
-  const cacheDirectory = join(pluginsDirectory(), 'cache', 'thedotmack', 'claude-mem');
+  const cacheDirectory = join(pluginsDirectory(), 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name);
   if (existsSync(cacheDirectory)) {
     rmSync(cacheDirectory, { recursive: true, force: true });
     return true;
@@ -87,16 +88,16 @@ function removeCacheDirectory(): boolean {
 
 function removeFromKnownMarketplaces(): void {
   const knownMarketplaces = readJsonSafe<Record<string, any>>(knownMarketplacesPath(), {});
-  if (knownMarketplaces['thedotmack']) {
-    delete knownMarketplaces['thedotmack'];
+  if (knownMarketplaces[ClaudeCodePlugin.Marketplace]) {
+    delete knownMarketplaces[ClaudeCodePlugin.Marketplace];
     writeJsonFileAtomic(knownMarketplacesPath(), knownMarketplaces);
   }
 }
 
 function removeFromInstalledPlugins(): void {
   const installedPlugins = readJsonSafe<Record<string, any>>(installedPluginsPath(), {});
-  if (installedPlugins.plugins?.['claude-mem@thedotmack']) {
-    delete installedPlugins.plugins['claude-mem@thedotmack'];
+  if (installedPlugins.plugins?.[ClaudeCodePlugin.Id]) {
+    delete installedPlugins.plugins[ClaudeCodePlugin.Id];
     writeJsonFileAtomic(installedPluginsPath(), installedPlugins);
   }
 }
@@ -247,8 +248,8 @@ export function removeFromClaudeSettings(): string | undefined {
   const settings = readJsonSafe<Record<string, any>>(claudeSettingsPath(), {});
   let dirty = false;
 
-  if (settings.enabledPlugins?.['claude-mem@thedotmack'] !== undefined) {
-    delete settings.enabledPlugins['claude-mem@thedotmack'];
+  if (settings.enabledPlugins?.[ClaudeCodePlugin.Id] !== undefined) {
+    delete settings.enabledPlugins[ClaudeCodePlugin.Id];
     dirty = true;
   }
 
@@ -320,7 +321,7 @@ export function removeStrayClaudeMemPaths(home: string = homedir()): number {
         continue;
       }
       for (const entry of logEntries) {
-        if (!entry.startsWith('mcp-logs-plugin-claude-mem-')) continue;
+        if (!entry.startsWith('mcp-logs-plugin-claude-mem-lean-')) continue;
         const logPath = join(projectPath, entry);
         try {
           rmSync(logPath, { recursive: true, force: true });
@@ -332,7 +333,7 @@ export function removeStrayClaudeMemPaths(home: string = homedir()): number {
     }
   }
 
-  const pluginDataDir = join(pluginsDirectory(), 'data', 'claude-mem-thedotmack');
+  const pluginDataDir = join(pluginsDirectory(), 'data', 'claude-mem-lean-michael-denyer');
   if (existsSync(pluginDataDir)) {
     try {
       rmSync(pluginDataDir, { recursive: true, force: true });

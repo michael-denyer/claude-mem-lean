@@ -1007,7 +1007,7 @@ describe('Issue #5400: observer spawn inherits proxy env from Claude settings', 
     writeSettings({ env: ['HTTPS_PROXY=http://nope'] });
     expect(buildIsolatedEnv().HTTPS_PROXY).toBeUndefined();
 
-    writeSettings({ enabledPlugins: { 'claude-mem@thedotmack': true } });
+    writeSettings({ enabledPlugins: { 'claude-mem-lean@michael-denyer': true } });
     expect(buildIsolatedEnv().HTTPS_PROXY).toBeUndefined();
 
     fs.writeFileSync(dotenvPath, 'HTTPS_PROXY=http://from-dotenv:1\nANTHROPIC_API_KEY=sk-ant-key\n', { mode: 0o600 });

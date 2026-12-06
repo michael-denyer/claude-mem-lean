@@ -8,6 +8,6 @@ export function expectSafeMcpToolNames(tools: Iterable<{ name: string }>): void 
     expect(name).not.toContain('.');
     expect(name).toMatch(/^[a-zA-Z0-9_-]+$/);
     expect(name).toMatch(/^[a-zA-Z0-9]/);
-    expect(('mcp__plugin_claude-mem_mcp-search__' + name).length).toBeLessThanOrEqual(64);
+    expect(('mcp__plugin_claude-mem-lean_mcp-search__' + name).length).toBeLessThanOrEqual(64);
   }
 }

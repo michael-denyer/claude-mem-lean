@@ -17,8 +17,8 @@ describe('installedWorkerScriptPath', () => {
   const layout = (withCacheScript: boolean, withMarketplaceScript: boolean) => {
     const root = mkdtempSync(join(tmpdir(), 'cmem-installed-worker-'));
     made.push(root);
-    const cacheDirectory = join(root, 'cache', 'thedotmack', 'claude-mem', '15.13.1');
-    const marketplaceDirectory = join(root, 'marketplaces', 'thedotmack');
+    const cacheDirectory = join(root, 'cache', 'michael-denyer', 'claude-mem-lean', '15.13.1');
+    const marketplaceDirectory = join(root, 'marketplaces', 'michael-denyer');
     const cacheScript = join(cacheDirectory, 'scripts', 'worker-service.cjs');
     const marketplaceScript = join(marketplaceDirectory, 'plugin', 'scripts', 'worker-service.cjs');
     for (const [present, script] of [[withCacheScript, cacheScript], [withMarketplaceScript, marketplaceScript]] as const) {

@@ -1,3 +1,4 @@
+import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
 import { isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 import {
   buildAnthropicMaxLocalSettings,
@@ -149,20 +150,20 @@ import { claudeCodeVersionTooOldWarning, detectClaudeCodeVersion } from '../inst
 import { ensureLauncherOnPath, ensureLocalBinOnShellPath } from '../../launcher/install-launcher.js';
 
 /**
- * Records the thedotmack marketplace in Claude Code's known_marketplaces.json
+ * Records the michael-denyer marketplace in Claude Code's known_marketplaces.json
  * on every install and update.
  */
 export function registerMarketplace(): void {
   const knownMarketplaces = readJsonSafe<Record<string, any>>(knownMarketplacesPath(), {});
 
-  knownMarketplaces['thedotmack'] = {
+  knownMarketplaces[ClaudeCodePlugin.Marketplace] = {
     source: {
       source: 'github',
-      repo: 'thedotmack/claude-mem',
+      repo: 'michael-denyer/claude-mem-lean',
     },
     installLocation: marketplaceDirectory(),
     lastUpdated: new Date().toISOString(),
-    autoUpdate: claudeCodeBackgroundUpdateToRegister(knownMarketplaces['thedotmack']),
+    autoUpdate: claudeCodeBackgroundUpdateToRegister(knownMarketplaces[ClaudeCodePlugin.Marketplace]),
   };
 
   ensureDirectoryExists(pluginsDirectory());
@@ -171,7 +172,7 @@ export function registerMarketplace(): void {
 
 /**
  * The autoUpdate registerMarketplace records for Claude Code's background
- * update of the thedotmack marketplace: an existing entry's autoUpdate as it
+ * update of the michael-denyer marketplace: an existing entry's autoUpdate as it
  * is, unset included, and true for a new entry. The installer never turns it
  * off, and keeping an existing value keeps a false already there, so an update
  * never turns Claude Code's update back on.
@@ -187,7 +188,7 @@ function claudeCodeBackgroundUpdateToRegister(existingEntry: unknown): unknown {
  *
  * Only the user-scope entry is this installer's (claude-code-plugin-paths.ts
  * isUserScopeRegistration): it replaces that one, where it was, or adds it
- * when there is none. Every other entry of claude-mem@thedotmack, a project's
+ * when there is none. Every other entry of claude-mem-lean@michael-denyer, a project's
  * or a local install Claude Code registered at a version of its own, is kept
  * exactly as read and in its place, so an update never unregisters it. Any
  * further user-scope entry is dropped, as before: an install has one.
@@ -208,10 +209,10 @@ export function registerPlugin(version: string): void {
     lastUpdated: now,
   };
 
-  const registered: unknown = installedPlugins.plugins['claude-mem@thedotmack'];
+  const registered: unknown = installedPlugins.plugins[ClaudeCodePlugin.Id];
   const entriesAsRead: unknown[] = Array.isArray(registered) ? registered : [];
   const userScopeIndex = entriesAsRead.findIndex(isUserScopeRegistration);
-  installedPlugins.plugins['claude-mem@thedotmack'] = userScopeIndex === -1
+  installedPlugins.plugins[ClaudeCodePlugin.Id] = userScopeIndex === -1
     ? [...entriesAsRead, userScopeEntry]
     : entriesAsRead.flatMap((entry, index) => {
         if (index === userScopeIndex) return [userScopeEntry];
@@ -225,7 +226,7 @@ function enablePluginInClaudeSettings(): void {
   const settings = readJsonSafe<Record<string, any>>(claudeSettingsPath(), {});
 
   if (!settings.enabledPlugins) settings.enabledPlugins = {};
-  settings.enabledPlugins['claude-mem@thedotmack'] = true;
+  settings.enabledPlugins[ClaudeCodePlugin.Id] = true;
 
   writeJsonFileAtomic(claudeSettingsPath(), settings);
 }

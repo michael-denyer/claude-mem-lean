@@ -10,12 +10,12 @@ let root: string;
 let settings: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'skill-hook-'));
-  root = join(home, '.claude', 'plugins', 'cache', 'thedotmack', 'claude-mem', '15.15.2');
+  root = join(home, '.claude', 'plugins', 'cache', 'michael-denyer', 'claude-mem-lean', '15.15.2');
   mkdirSync(join(root, '.claude-plugin'), { recursive: true });
   mkdirSync(join(root, 'skills', 'do'), { recursive: true });
   mkdirSync(join(home, '.claude-mem'));
   settings = join(home, '.claude-mem', 'settings.json');
-  writeFileSync(join(root, '.claude-plugin', 'plugin.json'), '{"name":"claude-mem"}');
+  writeFileSync(join(root, '.claude-plugin', 'plugin.json'), '{"name":"claude-mem-lean"}');
   writeFileSync(join(root, 'skills', 'do', 'SKILL.md'), '# do');
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));

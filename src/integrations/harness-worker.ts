@@ -1,3 +1,4 @@
+import { ClaudeCodePlugin } from '../shared/claude-code-plugin-identity.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -111,7 +112,7 @@ let starting: Promise<void> | undefined;
 /** Only start code from the installed marketplace, never the current repository. */
 export function startHarnessWorker(): Promise<void> {
   if (starting) return starting;
-  const root = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'marketplaces', 'thedotmack');
+  const root = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'marketplaces', ClaudeCodePlugin.Marketplace);
   const runner = join(root, 'plugin', 'scripts', 'bun-runner.js');
   const worker = join(root, 'plugin', 'scripts', 'worker-service.cjs');
   if (!existsSync(runner) || !existsSync(worker)) {

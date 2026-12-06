@@ -33,7 +33,7 @@ function runWithSettings(settings: string): { status: number | null; stdout: str
   }
 }
 
-const disabled = JSON.stringify({ enabledPlugins: { 'claude-mem@thedotmack': false } });
+const disabled = JSON.stringify({ enabledPlugins: { 'claude-mem-lean@michael-denyer': false } });
 
 describe('bun-runner.js and the Claude plugin toggle', () => {
   it('stops before the script when the plugin is disabled', () => {
@@ -47,7 +47,7 @@ describe('bun-runner.js and the Claude plugin toggle', () => {
   });
 
   it('runs the script for an enabled plugin whose settings.json starts with a UTF-8 BOM', () => {
-    const enabled = JSON.stringify({ enabledPlugins: { 'claude-mem@thedotmack': true } });
+    const enabled = JSON.stringify({ enabledPlugins: { 'claude-mem-lean@michael-denyer': true } });
     expect(runWithSettings('\uFEFF' + enabled).stdout).toBe('ran\n');
   });
 }, 30_000);

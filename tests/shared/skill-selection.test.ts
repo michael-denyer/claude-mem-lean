@@ -19,7 +19,7 @@ function addSkill(name: string, body = `# ${name}`, parent = join(root, 'skills'
 function makePlugin(path: string): void {
   mkdirSync(join(path, '.claude-plugin'), { recursive: true });
   mkdirSync(join(path, 'skills'), { recursive: true });
-  writeFileSync(join(path, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'claude-mem' }));
+  writeFileSync(join(path, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'claude-mem-lean' }));
 }
 function saveSettings(value: unknown): void {
   writeFileSync(join(process.env.CLAUDE_MEM_DATA_DIR!, 'settings.json'), JSON.stringify(value));
@@ -31,7 +31,7 @@ beforeEach(() => {
   process.env.CLAUDE_MEM_DATA_DIR = join(scratch, 'data');
   delete process.env.CLAUDE_MEM_SKILLS_DISABLED;
   mkdirSync(process.env.CLAUDE_MEM_DATA_DIR);
-  root = join(process.env.CLAUDE_CONFIG_DIR, 'plugins', 'cache', 'thedotmack', 'claude-mem', '15.15.2');
+  root = join(process.env.CLAUDE_CONFIG_DIR, 'plugins', 'cache', 'michael-denyer', 'claude-mem-lean', '15.15.2');
   makePlugin(root);
   addSkill('mem-search');
   addSkill('make-plan');
@@ -135,7 +135,7 @@ describe('installed skill selection', () => {
     expect(readdirSync(join(parked(), '.history')).length).toBe(1);
   });
   it('supports the installed marketplace plugin but refuses a source checkout', () => {
-    const marketplace = join(process.env.CLAUDE_CONFIG_DIR!, 'plugins', 'marketplaces', 'thedotmack', 'plugin');
+    const marketplace = join(process.env.CLAUDE_CONFIG_DIR!, 'plugins', 'marketplaces', 'michael-denyer', 'plugin');
     cpSync(root, marketplace, { recursive: true });
     expect(applyDisabledSkills(marketplace, selected('do')).disabled).toEqual(['do']);
     const source = join(scratch, 'source');
@@ -197,7 +197,7 @@ it('refuses a redirected cache ancestor', () => {
   rmSync(ancestor, { recursive: true });
   symlinkSync(outside, ancestor, 'junction');
   expect(() => applyDisabledSkills(root, selected('do'))).toThrow('symbolic link');
-  expect(existsSync(join(outside, 'claude-mem', '15.15.2', 'skills', 'do', 'SKILL.md'))).toBe(true);
+  expect(existsSync(join(outside, 'claude-mem-lean', '15.15.2', 'skills', 'do', 'SKILL.md'))).toBe(true);
 });
 it('uses the same normalized root for validation and filesystem operations', () => {
   const outside = join(scratch, 'outside');
@@ -216,7 +216,7 @@ it.skipIf(process.platform !== 'win32')('accepts different casing of the same in
 });
 
 it.skipIf(process.platform !== 'win32')('accepts different casing of the installed Windows marketplace path', () => {
-  const marketplace = join(process.env.CLAUDE_CONFIG_DIR!, 'plugins', 'marketplaces', 'thedotmack', 'plugin');
+  const marketplace = join(process.env.CLAUDE_CONFIG_DIR!, 'plugins', 'marketplaces', 'michael-denyer', 'plugin');
   cpSync(root, marketplace, { recursive: true });
   expect(applyDisabledSkills(marketplace.toUpperCase(), selected('do')).disabled).toEqual(['do']);
 });

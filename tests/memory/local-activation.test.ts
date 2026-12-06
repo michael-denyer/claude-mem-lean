@@ -11,10 +11,10 @@ const script = path.resolve(import.meta.dir, '../../scripts/activate-progressive
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'cmem-activation-')); roots.push(root);
   const source = path.join(root, 'source/plugin'), claude = path.join(root, 'claude'), codex = path.join(root, 'codex'), data = path.join(root, 'memory'), workspace = path.join(root, 'workspace');
-  const targets = [path.join(claude, 'plugins/marketplaces/thedotmack/plugin'), path.join(claude, 'plugins/cache/thedotmack/claude-mem/13.34.2'), path.join(codex, 'plugins/cache/claude-mem-local/claude-mem/13.34.2')];
+  const targets = [path.join(claude, 'plugins/marketplaces/michael-denyer/plugin'), path.join(claude, 'plugins/cache/michael-denyer/claude-mem-lean/13.34.2'), path.join(codex, 'plugins/cache/claude-mem-local/claude-mem/13.34.2')];
   const write = (file: string, content: string) => { mkdirSync(path.dirname(file), {recursive: true}); writeFileSync(file, content); };
   for (const folder of [source, ...targets]) {
-    write(path.join(folder, '.claude-plugin/plugin.json'), JSON.stringify({name: 'claude-mem', version: '13.34.2'}));
+    write(path.join(folder, '.claude-plugin/plugin.json'), JSON.stringify({name: 'claude-mem-lean', version: '13.34.2'}));
     write(path.join(folder, 'scripts/worker-service.cjs'), folder === source ? 'claude-mem-retrieved-data sourceFingerprint' : 'old worker');
     write(path.join(folder, 'scripts/mcp-server.cjs'), folder === source ? 'dumb_search save_memory' : 'old mcp');
     for (const file of ['hooks/hooks.json','hooks/codex-hooks.json','skills/mem-search/SKILL.md']) write(path.join(folder, file), folder === source ? 'new instructions' : 'old instructions');
@@ -191,7 +191,7 @@ describe('reversible local activation', () => {
     expect(f.run('--apply').status).not.toBe(0);
     expect(existsSync(path.join(f.workspace,'.agent-jobs'))).toBe(false);
     writeFileSync(path.join(f.source,'scripts/mcp-server.cjs'),'dumb_search save_memory');
-    writeFileSync(path.join(f.targets[1],'.claude-plugin/plugin.json'),JSON.stringify({name:'claude-mem',version:'13.35.0'}));
+    writeFileSync(path.join(f.targets[1],'.claude-plugin/plugin.json'),JSON.stringify({name:'claude-mem-lean',version:'13.35.0'}));
     expect(f.run('--apply').status).not.toBe(0);
     expect(readFileSync(path.join(f.targets[0],'scripts/worker-service.cjs'),'utf8')).toBe('old worker');
     expect(existsSync(path.join(f.workspace,'.agent-jobs'))).toBe(false);

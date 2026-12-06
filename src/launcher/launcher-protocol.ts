@@ -17,5 +17,6 @@
  *     whole worker bundle.
  * 4 — preserve the exit status of the new local messages subcommand.
  * 5 — forward a complete hook JSON payload without waiting for stdin to close.
+ * 6 — resolve the lean Claude Code cache and plugin settings key.
  */
-export const LAUNCHER_PROTOCOL = 5;
+export const LAUNCHER_PROTOCOL = 6;
