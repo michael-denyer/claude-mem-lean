@@ -134,33 +134,27 @@
 
 ## Quick Start
 
-**Installing for someone as an AI agent?** A non-interactive install (no TTY) never asks for an email and never opens a browser. Without `--provider`, it uses the user's Anthropic plan on a fresh install and keeps the configured provider on a reinstall. Don't choose an account or a paid provider for them.
+To install **claude-mem-lean** for Claude Code, add the fork's marketplace from your terminal. If you already use upstream Claude-Mem, set `CLAUDE_CONFIG_DIR` to a fresh directory for these commands and for sessions that use the fork.
 
 ```bash
-npx claude-mem install
+claude plugin marketplace add michael-denyer/claude-mem-lean
+claude plugin marketplace list
 ```
 
-The installer finds the agents on your machine and asks which ones to set up. Then just start working: observations stream in from your first prompt, and your second session in a project opens with memory from the first. (Copilot CLI, Goose, Roo Code, Warp and Zed get memory search only, so their sessions don't add to it.)
-
-The installer sets everything up and runs memory on your Anthropic plan. Your own OpenRouter or Gemini key works through `--provider openrouter` or `--provider gemini`. There is no claude-mem sign-in.
-
-Your memory lives in `~/.claude-mem` on your machine. This build sends no usage analytics and does not update itself.
-
-Or install from the plugin marketplace inside Claude Code:
+Check that `thedotmack` shows `Source: GitHub (michael-denyer/claude-mem-lean)`. The fork and upstream share the plugin ID `claude-mem@thedotmack` and can report the same version. Once the source matches, install the plugin.
 
 ```bash
-/plugin marketplace add thedotmack/claude-mem
-
-/plugin install claude-mem
+claude plugin install claude-mem@thedotmack
+claude plugin list
 ```
 
-Restart Claude Code. Context from previous sessions will automatically appear in new sessions.
+If Claude Code reports that it skipped the plugin's dependencies, make sure Bun is on your PATH. Run `claude plugin list --json`, copy the plugin's `installPath`, and substitute it for `<installPath>` in `node "<installPath>/scripts/version-check.js"`.
 
-> **Note:** Claude-Mem is also published on npm, but `npm install -g claude-mem` installs the **SDK/library only** — it does not register the plugin hooks or set up the worker service. Always install via `npx claude-mem install` or the `/plugin` commands above.
+Restart Claude Code. Your memory lives in `~/.claude-mem` on your machine. This build sends no usage analytics and does not update itself.
 
 ### Other agents
 
-`npx claude-mem install` covers every supported agent. To set up one agent directly, pass `--ide`.
+The commands below use the upstream `claude-mem` npm package. Its installer detects your agents, or you can select one with `--ide`.
 
 **OpenCode** (1.3.4 or later, including OpenCode 2). Restart OpenCode after installing.
 
