@@ -24,8 +24,7 @@ describe('Promoted release file', () => {
   });
 
   it('should have exactly the keys schemaVersion and promotedVersion', () => {
-    // No `version` key: it would join version-bump's `"version": "<OLD>"`
-    // coverage grep, and promotion is never part of a version bump.
+    // No `version` key: promotion is never part of a version bump.
     const promotedRelease = readJsonFileFromProjectRoot(promotedReleaseRelativePath);
     expect(Object.keys(promotedRelease).sort()).toEqual(['promotedVersion', 'schemaVersion']);
   });

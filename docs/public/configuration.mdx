@@ -16,12 +16,12 @@ Code's listing and slash commands, add their folder names to `settings.json`:
 
 ```json
 {
-  "CLAUDE_MEM_SKILLS_DISABLED": "make-plan,do,smart-explore"
+  "CLAUDE_MEM_SKILLS_DISABLED": "learn-codebase,weekly-digests,smart-explore"
 }
 ```
 
-A JSON array of names also works. Use bare names such as `make-plan`, not
-`claude-mem:make-plan`. Names are case-sensitive; paths and wildcards are rejected.
+A JSON array of names also works. Use bare names such as `learn-codebase`, not
+`claude-mem:learn-codebase`. Names are case-sensitive; paths and wildcards are rejected.
 The environment variable `CLAUDE_MEM_SKILLS_DISABLED` overrides the file, including
 an empty value. Save the preference in `settings.json` if it must survive updates
 started by a process that does not inherit your shell's environment.
