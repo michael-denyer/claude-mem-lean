@@ -121,9 +121,6 @@ jobs:
           CLAUDE_MEM_TEST_HOOKS_MODULE_OLDER_CLAUDE: ${{ runner.temp }}/claude-code-2.1.287/node_modules/.bin/claude
         run: bun scripts/test-lanes.ts integration
 
-      - name: Test (agent cost report, Python)
-        run: python3 -B -m unittest discover -s plugin/skills/agent-cost-report/scripts/tests -v
-
       - name: Test (Hermes provider, Python)
         run: python3 -B -m unittest discover -s tests/hermes -v
 

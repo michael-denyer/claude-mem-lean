@@ -223,9 +223,9 @@ function importedRowProjects(row: { project: string; merged_into_project?: strin
  * One observer turn's discovery tokens across the rows it inserted. Readers sum
  * discovery_tokens per observation, so giving each row the whole turn counts the
  * turn once per row. The first row carries the turn and the others carry 0.
- * An even split would also add up, but the agent-cost-report skill counts a turn
- * once by (memory session, created_at_epoch, discovery_tokens), and every row of
- * a turn shares one timestamp: equal shares would collapse into one key there.
+ * An even split would also add up, but every row of a turn shares one timestamp,
+ * so a reader that counts a turn once by (memory session, created_at_epoch,
+ * discovery_tokens) would collapse equal shares into one key.
  */
 export function splitTurnDiscoveryTokens(turnTokens: number, rowCount: number): number[] {
   if (rowCount <= 0) return [];
