@@ -545,10 +545,7 @@ declare const __DEFAULT_PACKAGE_VERSION__: string;
 const CLAUDE_MEM_VERSION = typeof __DEFAULT_PACKAGE_VERSION__ !== 'undefined' ? __DEFAULT_PACKAGE_VERSION__ : '0.0.0-dev';
 
 /**
- * `session_id` and `trace` for a request that reaches OpenRouter, shaped for
- * OpenRouter Broadcast to PostHog: `session_id` → $ai_session_id,
- * `trace_id` → $ai_trace_id, `generation_name` → $ai_span_name, any other
- * trace key → metadata_<key>. The session id is also OpenRouter's
+ * `session_id` and `trace` for a request that reaches OpenRouter. The session id is also OpenRouter's
  * sticky-routing key, so a session stays on the provider that holds its prompt
  * cache. Hashed and random ids and fixed names only: never a path, a project
  * name or anything the user wrote.

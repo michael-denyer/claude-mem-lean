@@ -1,0 +1,60 @@
+// This fork runs on one machine: no account, hosted service, cloud sync, paid
+// plan, usage analytics or promotion (see "Local only" in AGENTS.md). An
+// upstream merge brings those back in new files without a conflict, so this
+// test reads what ships and fails when one returns.
+import { describe, expect, it } from 'bun:test';
+import { spawnSync } from 'child_process';
+import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
+
+const REPO_ROOT = join(import.meta.dir, '..', '..');
+
+// What a person installs, runs or reads. Source maps repeat the source.
+const SHIPPED = [
+  'src', 'plugin', 'integrations', 'dsh', 'ods', 'omp', 'docs/public', 'README.md', 'package.json',
+  '.claude-plugin', '.codex-plugin', '.qoder-plugin', '.agents/plugins', ':!*.map',
+];
+
+const REMOVED: ReadonlyArray<[what: string, pattern: RegExp]> = [
+  ['the hosted service', /cmem\.ai|\bCMEM Pro\b|TeamBrain/i],
+  ['the paid gateway', /PRO_FALLBACK|cmem[-_ ]gateway/i],
+  ['usage analytics', /posthog/i],
+  ['social links', /(?:x|twitter)\.com\/claude_memory|discord\.gg\/|star-history\.com/i],
+];
+
+const REMOVED_FOLDERS = [
+  'claude-mem-cloud', 'cowork', 'docs/i18n', 'install', 'integrations/cloud-work-view', 'integrations/eve',
+  'openclaw', 'packages', 'plugin/ui/work-view', 'services', 'src/services/auto-update', 'src/services/setup',
+  'src/services/teambrain', 'src/services/telemetry', 'src/services/top-of-mind', 'src/ui/my-work',
+];
+
+function shippedFiles(): string[] {
+  const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...SHIPPED], {
+    cwd: REPO_ROOT,
+    encoding: 'utf-8',
+  });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.split('\0').filter(file => file !== '' && existsSync(join(REPO_ROOT, file)));
+}
+
+describe('local only', () => {
+  it('ships no hosted service, analytics or promotion', () => {
+    const files = shippedFiles();
+    expect(files.length).toBeGreaterThan(300);
+    const hits: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(join(REPO_ROOT, file), 'utf-8');
+      for (const [what, pattern] of REMOVED) {
+        const match = pattern.exec(text);
+        if (match) hits.push(`${file}: ${what} ("${match[0]}")`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it('leaves the removed product areas out of the tree', () => {
+    const tracked = spawnSync('git', ['ls-files', '--', ...REMOVED_FOLDERS], { cwd: REPO_ROOT, encoding: 'utf-8' });
+    expect(tracked.status, tracked.stderr).toBe(0);
+    expect(tracked.stdout).toBe('');
+  });
+});

@@ -37,11 +37,6 @@ const DIRNAME_BANNER = [
   'var __CM_DIRNAME__ = typeof __dirname !== "undefined" ? __dirname : require("node:path").dirname(__CM_FILENAME__);',
 ];
 
-// posthog-node >=5.56 lazily import()s the optional OpenTelemetry API for trace ids
-// and swallows the failure when it is absent, so every bundle that includes the
-// telemetry client must leave it unresolved instead of failing the build.
-const POSTHOG_OPTIONAL_IMPORTS = ['@opentelemetry/api'];
-
 // Emit an external source map (names only, no inlined source text) next to each
 // bundle. Bun and Node symbolicate stack traces against the adjacent .map, so a
 // worker crash names the real symbol instead of a two-letter minified id.
@@ -739,7 +734,6 @@ async function buildHooks() {
       // SDK shares it with the worker's schemas. The self-contained bundle test
       // (tests/infrastructure/worker-bundle-self-contained.test.ts) guards this.
       alias: { 'zod/v4': 'zod' },
-      external: POSTHOG_OPTIONAL_IMPORTS,
       minify: true,
       ...SOURCEMAP_OPTS,
       ...workerLocationOptions,
@@ -779,7 +773,6 @@ async function buildHooks() {
         'better-auth/plugins',
         'better-auth/db/migration',
         '@better-auth/api-key',
-        ...POSTHOG_OPTIONAL_IMPORTS,
       ],
       ...workerLocationOptions,
       define: { ...workerLocationOptions.define, '__DEFAULT_PACKAGE_VERSION__': JSON.stringify(version) },
@@ -817,7 +810,6 @@ async function buildHooks() {
       external: [
         'sharp', 'bun:sqlite', 'bun:ffi', 'onnxruntime-node',
         'better-auth', 'better-auth/node', 'better-auth/plugins', 'better-auth/db/migration', '@better-auth/api-key',
-        ...POSTHOG_OPTIONAL_IMPORTS,
       ],
       define: {
         '__DEFAULT_PACKAGE_VERSION__': JSON.stringify(version),
@@ -864,7 +856,6 @@ async function buildHooks() {
       external: [
         'bun:sqlite', 'bun:ffi', 'onnxruntime-node',
         'better-auth', 'better-auth/node', 'better-auth/plugins', 'better-auth/db/migration', '@better-auth/api-key',
-        ...POSTHOG_OPTIONAL_IMPORTS,
       ],
       define: {
         '__DEFAULT_PACKAGE_VERSION__': JSON.stringify(version),
@@ -1127,7 +1118,7 @@ async function buildHooks() {
       // the plugin may have no node_modules.
       // processor.ts reaches ingestObservation's lazy media converter; keep
       // the native decoder external exactly as the worker bundle does.
-      external: ['sharp', 'bun:sqlite', 'zod', ...POSTHOG_OPTIONAL_IMPORTS],
+      external: ['sharp', 'bun:sqlite', 'zod'],
       define: {
         '__DEFAULT_PACKAGE_VERSION__': `"${version}"`,
         ...DIRNAME_DEFINE

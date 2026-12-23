@@ -598,61 +598,6 @@
       box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
     }
 
-    /* GitHub Stars Button - Similar to Community Button */
-    .github-stars-btn {
-      background: var(--color-bg-card);
-      border: 1px solid var(--color-border-primary);
-      border-radius: 6px;
-      padding: 0 14px;
-      height: 36px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--color-text-secondary);
-      font-size: 13px;
-      font-weight: 500;
-      text-decoration: none;
-      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-      white-space: nowrap;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-    }
-
-    .github-stars-btn:hover {
-      background: var(--color-bg-card-hover);
-      border-color: var(--color-border-focus);
-      color: var(--color-text-primary);
-      transform: translateY(-1px);
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
-    }
-
-    .github-stars-btn:active {
-      transform: translateY(0);
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-    }
-
-    /* Stars count animation */
-    .stars-count {
-      animation: countUp 0.6s cubic-bezier(0.4, 0, 0.2, 1);
-      display: inline-block;
-    }
-
-    .stars-loading {
-      opacity: 0.5;
-      animation: pulse 1.5s ease-in-out infinite;
-    }
-
-    @keyframes countUp {
-      from {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
     .icon-link {
       display: flex;
       align-items: center;
@@ -1130,10 +1075,6 @@
     /* Phone (767px and below) */
     @media (max-width: 767px) {
 
-      /* Hide GitHub stars button on mobile */
-      .github-stars-btn {
-        display: none;
-      }
     }
 
     /* Phone (767px and below), second pass */
@@ -1255,10 +1196,6 @@
 
     .theme-toggle-btn, .menu-trigger { width: 36px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--color-border-control); border-radius: 6px; background: var(--color-bg-card); color: var(--color-text-secondary); box-shadow: none; flex-shrink: 0; }
     .theme-toggle-btn:hover:not(:disabled), .menu-trigger:hover:not(:disabled) { background: var(--color-bg-control-hover); border-color: var(--color-border-control); color: var(--color-text-primary); transform: none; box-shadow: none; }
-    .github-stars-btn { display: inline-flex; gap: 8px; height: 36px; padding: 0 12px; border-color: var(--color-border-control); color: var(--color-text-primary); }
-    .github-stars-btn:hover { transform: none; box-shadow: none; border-color: var(--color-border-control); background: var(--color-bg-control-hover); }
-    .github-stars-divider { width: 1px; align-self: stretch; margin: 8px 0; background: var(--color-border-control); }
-    .stars-count, .stars-loading { font-variant-numeric: tabular-nums; animation: none; }
 
     /* Searchable Project filter. */
     .project-picker { position: relative; display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
@@ -1410,7 +1347,7 @@
     /* Touch: every control at least 44px tall (WCAG 2.5.5 / UI UX Pro Max touch-target-size). */
     @media (pointer: coarse), (max-width: 767px) {
       .theme-toggle-btn, .menu-trigger, .card-delete-btn { width: 44px; height: 44px; min-width: 44px; }
-      .view-mode-toggle, .menu-item, .inline-confirm button, .memory-page-notices button, .link-button, .short-time, .project-picker-option, .github-stars-btn, .project-picker-search, .viewer-error-copy { min-height: 44px; }
+      .view-mode-toggle, .menu-item, .inline-confirm button, .memory-page-notices button, .link-button, .short-time, .project-picker-option, .project-picker-search, .viewer-error-copy { min-height: 44px; }
       .project-picker-search { height: 44px; }
       .viewer-error-details summary { min-height: 44px; line-height: 44px; }
     }
@@ -1653,20 +1590,16 @@
     .mem-types-count { margin: 4px 10px 6px; color: var(--color-text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
     .mem-types-item .menu-item-hint { font-family: var(--font-terminal); font-size: 13px; }
 
-    /* The welcome panel and the Cloud Sync offer, above the toolbar (Codex's .welcome). */
-    .mem-welcome, .mem-gift { display: flex; align-items: flex-start; gap: 18px; margin: 0 0 25px; }
+    /* The welcome panel, above the toolbar (Codex's .welcome). */
+    .mem-welcome { display: flex; align-items: flex-start; gap: 18px; margin: 0 0 25px; }
     .mem-welcome { gap: 14px; margin-bottom: 16px; padding: 18px 20px; }
     .mem-welcome:focus { outline: none; }
     .mem-welcome:focus-visible { outline: 3px solid var(--color-accent-focus); outline-offset: 4px; }
-    .mem-welcome-body, .mem-gift-body { flex: 1; min-width: 0; }
+    .mem-welcome-body { flex: 1; min-width: 0; }
     .mem-welcome-title { margin: 0 0 4px; color: var(--color-text-primary); font-size: 18px; font-weight: 575; line-height: 1.25; letter-spacing: -0.02em; }
-    .mem-gift-title { margin: 0 0 5px; color: var(--color-text-primary); font-size: 24px; font-weight: 575; line-height: 1.2; letter-spacing: -0.043em; }
     .mem-welcome-text { max-width: 65ch; margin: 0; color: var(--color-text-secondary); font-size: 15px; line-height: 1.5; }
-    .mem-gift-text { max-width: 65ch; margin: 0; color: var(--color-text-secondary); font-size: 16px; line-height: 1.53; }
     .mem-welcome-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; }
-    .mem-gift-body .mem-textbtn { margin-top: 6px; }
     .mem-welcome > .mem-iconbtn { margin: -8px -8px 0 auto; }
-    .mem-gift > .mem-iconbtn { margin: -6px -8px 0 auto; }
 
     /* A day's heading over its rows; the first says how many memories are loaded. */
     .mem-record-day { margin: 34px 0 0; padding-bottom: 15px; border-bottom: 1px solid var(--color-border-primary); }
@@ -1744,10 +1677,9 @@
       .mem-toolbar .project-picker-value { position: static; width: auto; height: auto; clip-path: none; text-overflow: ellipsis; }
       .mem-toolbar .menu-trigger.mem-btn { padding: 9px 12px; font-size: 14px; }
       .mem-toolbar .project-picker, .mem-toolbar .menu-button { min-width: 0; }
-      .mem-welcome, .mem-gift { gap: 11px; }
+      .mem-welcome { gap: 11px; }
       .mem-welcome { padding: 18px; }
       .mem-welcome > .mem-mark { display: none; }
-      .mem-gift-title { font-size: 22px; }
       .mem-welcome-actions { flex-direction: column; align-items: flex-start; gap: 4px; }
       .mem-record-day { margin-top: 22px; padding-bottom: 9px; }
       .mem-record-day--first { margin-top: 4px; }

@@ -186,9 +186,8 @@ export const BUILTIN_REDACTION_PATTERNS: RedactionPattern[] = [
   // A `Cookie`/`Set-Cookie` header value is a session credential whatever the
   // cookie is named (`Cookie: sessionid=...`, `set-cookie: sid=...`), as printed
   // by `curl -v`, a proxy log or a captured response dump. Only the value is
-  // replaced, so the key stays readable. The Cowork shim has redacted these
-  // since the plugin landed (its COOKIE_RE, #3733), so the same session text
-  // was redacted on the way to cmem.ai and stored verbatim by the local worker.
+  // replaced, so the key stays readable. The Cowork shim redacts these
+  // too (its COOKIE_RE, #3733).
   // keyedLookbehind takes JSON-escaped keys (`\"Cookie\":\"…\"`); an optional
   // `[` takes the first entry of Node's `"set-cookie": ["…"]` array. The value
   // stops at a line end, a quote or a backslash, so in `JSON.stringify` text it
@@ -344,7 +343,7 @@ export const BUILTIN_REDACTION_PATTERNS: RedactionPattern[] = [
   { name: 'slack_webhook',   regex: new RegExp(String.raw`(?<=${webhookHost(String.raw`hooks\.slack\.com`)}\/(?:services|workflows|triggers)\/T[A-Z0-9]+\/[A-Z0-9]+\/(?:[0-9]+\/)?)[A-Za-z0-9]{20,}(?!\w)`, 'g') },
   { name: 'discord_webhook', regex: new RegExp(String.raw`(?<=${webhookHost(String.raw`(?:(?:ptb|canary)\.)?discord(?:app)?\.com`)}\/api\/(?:v\d+\/)?webhooks\/[0-9]{17,20}\/)[A-Za-z0-9_-]{60,}(?![\w-])`, 'g') },
   // claude-mem's own credentials: server API keys (`cmem_` + 43 base64url
-  // chars, server-bootstrap.ts createRawApiKey) and cmem.ai Pro memory keys.
+  // chars, server-bootstrap.ts createRawApiKey) and upstream's hosted-service keys.
   { name: 'claude_mem_key',  regex: /\bcmem_[A-Za-z0-9_-]{32,}|\bcm_pro_[A-Za-z0-9_-]{8,}/g },
 ].map(matchAfterEscapedWhitespace);
 
