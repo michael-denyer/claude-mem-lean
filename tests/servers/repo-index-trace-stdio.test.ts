@@ -17,7 +17,7 @@ function text(result: CallToolResult): string {
 }
 
 async function withMcpServer(
-  options: { homeDir: string; dataDir: string; cwd: string; runtime?: 'worker' | 'server' },
+  options: { homeDir: string; dataDir: string; cwd: string },
   run: (client: Client) => Promise<void>,
 ): Promise<void> {
   const inherited = { ...process.env };
@@ -34,7 +34,6 @@ async function withMcpServer(
       HOME: options.homeDir,
       CLAUDE_MEM_DATA_DIR: options.dataDir,
       CLAUDE_MEM_WORKER_AUTOSTART: 'false',
-      CLAUDE_MEM_RUNTIME: options.runtime ?? 'worker',
     } as Record<string, string>,
   });
   const client = new Client({ name: 'repo-index-trace-fixture', version: '1' });
@@ -141,7 +140,7 @@ describe.skipIf(process.platform === 'win32')('repo_index_trace opt-in MCP tool'
     }
   }, 20_000);
 
-  it('hides repo_index_trace for legacy runners without trace capability, paused settings, and refuses server runtime calls without launching runner', async () => {
+  it('hides repo_index_trace for legacy runners without trace capability and paused settings', async () => {
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cmem-ri-guards-')));
     const homeDir = join(tmp, 'home');
     const dataDir = join(tmp, 'data');
@@ -198,20 +197,6 @@ describe.skipIf(process.platform === 'win32')('repo_index_trace opt-in MCP tool'
         expect(client.getInstructions() ?? '').not.toContain('repo_index_trace');
       });
 
-      // 3. Server runtime must refuse direct calls with isError: true and NEVER launch the local runner
-      writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({}));
-      await withMcpServer({ homeDir, dataDir, cwd: tmp, runtime: 'server' }, async (client) => {
-        const names = (await client.listTools()).tools.map(tool => tool.name);
-        expect(names).not.toContain('repo_index_trace');
-
-        const refused = await client.callTool({
-          name: 'repo_index_trace',
-          arguments: { query: 'writeLedgerEntry' },
-        }) as CallToolResult;
-        expect(refused.isError).toBe(true);
-        expect(text(refused)).toContain('requires worker runtime');
-        expect(existsSync(marker)).toBe(false);
-      });
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

@@ -190,7 +190,7 @@ describe('isWorkerScriptOutsideRoot', () => {
     expect(isWorkerScriptOutsideRoot(scriptAt(marketplaceRoot), cacheRoot)).toBe(true);
   });
 
-  it('is false for an empty worker path (the server runtime reports one)', () => {
+  it('is false for an empty worker path', () => {
     const root = join(base, 'cache', 'plugin');
     scriptAt(root);
     expect(isWorkerScriptOutsideRoot('', root)).toBe(false);

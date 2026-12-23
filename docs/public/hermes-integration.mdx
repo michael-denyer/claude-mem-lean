@@ -66,23 +66,6 @@ Recording a prompt does not guarantee a recalled note: the worker can finish a s
 - **Scheduled jobs and other non-primary Hermes agents** read memory but record nothing, as Hermes asks of memory providers.
 - **Tools that are not recorded:** Hermes's `memory` tool (its writes arrive through `on_memory_write`), claude-mem's own search tools, and tool calls from delegated child agents.
 
-## Hosted server
-
-With these settings (in the environment or `~/.claude-mem/settings.json`) the provider sends the same events to the hosted server's `/v1` API instead of the local worker:
-
-```json
-{
-  "CLAUDE_MEM_RUNTIME": "server",
-  "CLAUDE_MEM_SERVER_URL": "https://your-server",
-  "CLAUDE_MEM_SERVER_API_KEY": "...",
-  "CLAUDE_MEM_SERVER_PROJECT_ID": "..."
-}
-```
-
-If any of the three server values is missing, the provider uses the local worker, as the other integrations do.
-
-In hosted mode the provider labels its notes with the checkout's project key itself (the git root's folder name, or `<repo>/<worktree>` for a linked worktree), so Hermes and Claude Code share notes per checkout. The opt-in `CLAUDE_MEM_PROJECT_NAME_SOURCE=git-remote` keys and configured project environments are not mirrored in hosted mode yet; with the local worker, every key mode applies.
-
 ## Search from Hermes
 
 The MCP entry gives Hermes `dumb_search`, `search`, `timeline`, `get_observations` and `save_memory`.
@@ -97,4 +80,4 @@ Removes the provider files, puts back the `memory.provider` you had before (unle
 
 ## Disclosure
 
-The provider talks HTTP to the local claude-mem worker, or to the hosted server when those settings are set. It reads claude-mem environment variables and `settings.json` in the claude-mem data directory, which can hold the hosted API key. Hosted mode runs `git rev-parse` in the session directory to name the project. Writes use one background thread. The provider records prompts, tool calls, Hermes memory notes, and the session's last answer. It does not send telemetry and it does not update its own files.
+The provider talks HTTP to the local claude-mem worker. It reads claude-mem environment variables and `settings.json` in the claude-mem data directory. Writes use one background thread. The provider records prompts, tool calls, Hermes memory notes, and the session's last answer. It does not send telemetry and it does not update its own files.

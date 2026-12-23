@@ -35,12 +35,10 @@ describe('sessionInitHandler semantic injection reads every key of the checkout 
       setSessionInitDependenciesForTesting({
         loadFromFileOnce: () => ({
           CLAUDE_MEM_EXCLUDED_PROJECTS: '',
-          CLAUDE_MEM_RUNTIME: 'worker',
           CLAUDE_MEM_SEMANTIC_INJECT: 'true',
           CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5',
           CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: 'index',
         }),
-        resolveRuntimeContext: () => ({ runtime: 'worker' }),
         shouldTrackProject: () => true,
         getSessionInitRequestTimeoutMs: () => 12000,
         executeWithWorkerFallback: async (apiPath, method, body, options) => {

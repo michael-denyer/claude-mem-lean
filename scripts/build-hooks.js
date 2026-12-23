@@ -97,16 +97,11 @@ const WORKER_SERVICE = {
 // Hook-only bundle: every agent hook is a short-lived process, and parsing the
 // whole worker bundle for it costs ~0.3 s and ~120 MB. The launcher and
 // bun-runner.js run this file for `hook` when it exists and fall back to
-// worker-service.cjs otherwise. Keep src/cli/hook-entry.ts free of worker,
-// server and provider imports (the build asserts a size budget below).
+// worker-service.cjs otherwise. Keep src/cli/hook-entry.ts free of worker
+// and provider imports (the build asserts a size budget below).
 const HOOK_SERVICE = {
   name: 'hook-service',
   source: 'src/cli/hook-entry.ts'
-};
-
-const SERVER_SERVICE = {
-  name: 'server-service',
-  source: 'src/server/runtime/ServerService.ts'
 };
 
 const MCP_SERVER = {
@@ -339,13 +334,10 @@ export function shellTemplateManifest(buildShellCommand, buildCodexWindowsComman
         'UserPromptSubmit.0.0': codexHookPair(['hook', 'codex', 'session-init']),
         'PreToolUse.0.0': codexHookPair(['hook', 'codex', 'file-context']),
         // Observation capture stays synchronous so a delayed event cannot cross
-        // turn boundaries. Why 5 s: the hook must fit wrapper startup, bundle
-        // load, the 2 s server attempt (SERVER_OBSERVATION_TIMEOUT_MS in
-        // src/cli/handlers/observation.ts) and the local spool write. Measured
-        // on an Apple Silicon Mac (2026-10-25, worker runtime, spool path):
-        // ~0.25-0.29 s warm, ~0.46 s on the first run. So 5 s leaves ~2.5 s of
-        // headroom after the server attempt. Windows (commandWindows) cold
-        // start was not measured. Change both values together.
+        // turn boundaries. 5 s covers wrapper startup, bundle load and the local
+        // spool write, measured on an Apple Silicon Mac (2026-10-25) at
+        // ~0.25-0.29 s warm and ~0.46 s on the first run. Windows
+        // (commandWindows) cold start was not measured.
         'PostToolUse.0.0': codexHookPair(
           ['hook', 'codex', 'observation'],
           { timeout: 5 },
@@ -353,8 +345,8 @@ export function shellTemplateManifest(buildShellCommand, buildCodexWindowsComman
         'Stop.0.0': codexHookPair(['hook', 'codex', 'summarize']),
         'PostCompact.0.0': codexHookPair(['hook', 'codex', 'post-compact']),
         'SubagentStart.0.0': codexHookPair(['hook', 'codex', 'subagent-context']),
-        // SubagentStop and SessionEnd only spool session metadata (no server
-        // attempt, no model call), so they need just the cold start measured
+        // SubagentStop and SessionEnd only spool session metadata (no model
+        // call), so they need just the cold start measured
         // above (~0.46 s) plus the spool write. SubagentStop keeps the same
         // 5 s as PostToolUse because it runs mid-session, where a slow first
         // start would otherwise lose the event. SessionEnd gets 1 s so closing
@@ -589,7 +581,6 @@ async function buildHooks() {
     console.log('✓ Output directories ready');
 
     console.log('\n📦 Generating plugin package.json...');
-    const onnxruntimeNode = '1.23.2';
     const pluginPackageJson = {
       name: 'claude-mem-plugin',
       version: version,
@@ -601,14 +592,6 @@ async function buildHooks() {
         // https://sharp.pixelplumbing.com/install/#bundlers
         'sharp': packageJson.dependencies.sharp,
         'zod': '^4.6.6',
-        // better-auth stays external in the bundles below (~3.7MB), so the
-        // worker's /api/auth/* routes (Pro sign-in) resolve it from
-        // plugin/node_modules at request time — the same pattern as sharp.
-        // Without these entries a plugin install has no better-auth at all
-        // and every auth request 500s with "Cannot find module 'better-auth'"
-        // (#5453).
-        'better-auth': packageJson.dependencies['better-auth'],
-        '@better-auth/api-key': packageJson.dependencies['@better-auth/api-key'],
         // Exact, not a range: the worker only installs a tree-sitter executable
         // whose SHA-256 is pinned for this version
         // (src/services/smart-file-read/tree-sitter-cli-checksums.ts), and an
@@ -646,35 +629,8 @@ async function buildHooks() {
         'tree-sitter-delphi': '0.1.0',
         'shell-quote': '1.11.0',
       },
-      // Keep the ~300 MB server embedder in its own dependency workspace.
-      // Plugin installs filter to this root instead of globally omitting
-      // optional dependencies, which sharp needs for its native decoder.
-      // Server starts and Docker installs include the workspace; bunfig.toml
-      // retains the hoisted module paths used by the external bundle imports.
-      workspaces: ['server-runtime'],
       overrides: {
-        'tree-sitter': '^0.25.0',
-        // MUST live here, not only in the root package.json. npm/bun apply
-        // `overrides` ONLY in the project being installed, so the root override is
-        // invisible to users; plugin/ is its own install root (own package.json +
-        // own bun.lock, installed by setup-runtime.ts), so this one DOES apply.
-        // Without it, @huggingface/transformers' EXACT transitive pin wins
-        // ("onnxruntime-node": "1.30.0" in transformers 4.3.1), and ONNX Runtime
-        // ships no macOS x86_64 binary from 1.24 on (v1.24.1 release notes), so
-        // every Intel Mac would lose search by meaning, as in #3199. 1.23.2 is
-        // the last release with all six targets, {linux,darwin,win32} x
-        // {x64,arm64}. Its vectors are bit-identical to 1.21.0's.
-        'onnxruntime-node': onnxruntimeNode,
-        // A workaround, not a real package: transformers lists onnxruntime-web
-        // (a 141 MB nightly) as a hard dependency, but its Node build runs on
-        // onnxruntime-node and never loads it. This points the name at
-        // onnxruntime-common, which onnxruntime-node already installs, so it
-        // downloads nothing. Remove it once transformers.js stops requiring
-        // onnxruntime-web under Node.
-        'onnxruntime-web': `npm:onnxruntime-common@${onnxruntimeNode}`,
-        // onnxruntime-node 1.23.2 asks for adm-zip ^0.5.16, which stays on the
-        // 0.5 line and its High advisories (#6211); 0.6.1 fixes them all.
-        'adm-zip': '^0.6.1'
+        'tree-sitter': '^0.25.0'
       },
       trustedDependencies: [
         'tree-sitter-cli'
@@ -691,10 +647,6 @@ async function buildHooks() {
     };
     fs.writeFileSync('plugin/package.json', JSON.stringify(pluginPackageJson, null, 2) + '\n');
     console.log('✓ plugin/package.json generated');
-    const serverRuntimePath = 'plugin/server-runtime/package.json';
-    const serverRuntimeManifest = JSON.parse(fs.readFileSync(serverRuntimePath, 'utf8'));
-    serverRuntimeManifest.version = version;
-    fs.writeFileSync(serverRuntimePath, JSON.stringify(serverRuntimeManifest, null, 2) + '\n');
 
     console.log('\n📋 Building React viewer...');
     const { spawn } = await import('child_process');
@@ -760,19 +712,6 @@ async function buildHooks() {
         // bun:ffi backs Windows listen-socket HANDLE_FLAG_INHERIT clearing (#3300).
         'bun:ffi',
         ...VECTOR_RUNTIME_EXTERNALS,
-        // better-auth (~3.7MB) is only reachable through BetterAuthRoutes' request-time
-        // dynamic import('better-auth/node') / import('./auth.js'). esbuild otherwise
-        // inlines that dynamic-import target into the worker bundle, dragging in the full
-        // better-auth library (kysely, oauth, nanoid, …). Keeping it external strips
-        // the dead weight from worker-service.cjs. The routes DO exercise it (Pro
-        // sign-in), so plugin/package.json ships better-auth + @better-auth/api-key
-        // (see the generated manifest above) and the imports resolve from
-        // plugin/node_modules. See #2584, #5453.
-        'better-auth',
-        'better-auth/node',
-        'better-auth/plugins',
-        'better-auth/db/migration',
-        '@better-auth/api-key',
       ],
       ...workerLocationOptions,
       define: { ...workerLocationOptions.define, '__DEFAULT_PACKAGE_VERSION__': JSON.stringify(version) },
@@ -809,7 +748,6 @@ async function buildHooks() {
       logLevel: 'error',
       external: [
         'sharp', 'bun:sqlite', 'bun:ffi', 'onnxruntime-node',
-        'better-auth', 'better-auth/node', 'better-auth/plugins', 'better-auth/db/migration', '@better-auth/api-key',
       ],
       define: {
         '__DEFAULT_PACKAGE_VERSION__': JSON.stringify(version),
@@ -855,7 +793,6 @@ async function buildHooks() {
       logLevel: 'error',
       external: [
         'bun:sqlite', 'bun:ffi', 'onnxruntime-node',
-        'better-auth', 'better-auth/node', 'better-auth/plugins', 'better-auth/db/migration', '@better-auth/api-key',
       ],
       define: {
         '__DEFAULT_PACKAGE_VERSION__': JSON.stringify(version),
@@ -890,14 +827,13 @@ async function buildHooks() {
     });
     assertBundleIntegrity(`${hooksDir}/${EMBEDDING_HOST.name}.cjs`);
 
-    // Advisory only — a sudden jump usually means a heavy server-only dependency
-    // (better-auth, kysely, a database driver) leaked into the worker bundle via a
-    // transitive import (#2584). Never blocks the build.
+    // Advisory only — a sudden jump usually means a heavy dependency
+    // leaked into the worker bundle via a transitive import (#2584). Never blocks the build.
     const WORKER_SERVICE_MAX_BYTES = 2900 * 1024;
     if (workerStats.size > WORKER_SERVICE_MAX_BYTES) {
       console.warn(
         `⚠️  worker-service.cjs is ${(workerStats.size / 1024).toFixed(2)} KB (advisory budget ${(WORKER_SERVICE_MAX_BYTES / 1024).toFixed(0)} KB). ` +
-        `If this jumped unexpectedly, check whether a server-only dependency leaked into the worker bundle (see #2584).`
+        `If this jumped unexpectedly, check whether a heavy dependency leaked into the worker bundle (see #2584).`
       );
     }
 
@@ -926,11 +862,6 @@ async function buildHooks() {
           'bun:sqlite',
           'zod',
           'onnxruntime-node',
-          'better-auth',
-          'better-auth/node',
-          'better-auth/plugins',
-          'better-auth/db/migration',
-          '@better-auth/api-key',
         ],
         define: {
           '__DEFAULT_PACKAGE_VERSION__': `"${version}"`,
@@ -947,52 +878,6 @@ async function buildHooks() {
       assertBundleIntegrity(mod.out);
       console.log(`✓ ${mod.out} built (${(fs.statSync(mod.out).size / 1024).toFixed(2)} KB)`);
     }
-
-    console.log(`\n🔧 Building server beta service...`);
-    await build({
-      entryPoints: [SERVER_SERVICE.source],
-      bundle: true,
-      platform: 'node',
-      target: 'node18',
-      format: 'cjs',
-      outfile: `${hooksDir}/${SERVER_SERVICE.name}.cjs`,
-      minify: true,
-      ...SOURCEMAP_OPTS,
-      logLevel: 'error',
-      external: [
-        'bun:sqlite',
-        // bun:ffi backs Windows listen-socket HANDLE_FLAG_INHERIT clearing (#3300).
-        'bun:ffi',
-        'zod',
-        // @huggingface/transformers is reached ONLY through LocalEmbedder's
-        // request-time `await import('@huggingface/transformers')`. Bundling it
-        // inlines the ONNX runtime glue while onnxruntime-node / sharp stay
-        // external, so the lazy path dies on a real install with
-        // "Cannot find module 'onnxruntime-node'". Keeping the whole trio external
-        // makes the dynamic import resolve against plugin/node_modules, where
-        // plugin/package.json ships them (and pins onnxruntime-node; see its
-        // overrides above).
-        'onnxruntime-node',
-        '@huggingface/transformers',
-        'sharp',
-      ],
-      define: {
-        '__DEFAULT_PACKAGE_VERSION__': `"${version}"`,
-        ...DIRNAME_DEFINE
-      },
-      banner: {
-        js: [
-          '#!/usr/bin/env bun',
-          ...DIRNAME_BANNER
-        ].join('\n')
-      }
-    });
-
-    assertBundleIntegrity(`${hooksDir}/${SERVER_SERVICE.name}.cjs`);
-
-    fs.chmodSync(`${hooksDir}/${SERVER_SERVICE.name}.cjs`, 0o755);
-    const serverStats = fs.statSync(`${hooksDir}/${SERVER_SERVICE.name}.cjs`);
-    console.log(`✓ server-service built (${(serverStats.size / 1024).toFixed(2)} KB)`);
 
     console.log(`\n🔧 Building MCP server...`);
     await build({
@@ -1111,7 +996,7 @@ async function buildHooks() {
       minify: true,
       ...SOURCEMAP_OPTS,
       logLevel: 'error',
-      // Externalize zod for consistency with server-service, context-generator and the other plugin bundles —
+      // Externalize zod for consistency with context-generator and the other plugin bundles —
       // any zod usage in the processor.ts import chain resolves at runtime against
       // plugin/node_modules instead of being inlined (keeps the bundle slim). The
       // worker and MCP server inline zod because a Codex or Claude Desktop copy of
@@ -1414,7 +1299,6 @@ async function buildHooks() {
     console.log('\n✅ All build targets compiled successfully!');
     console.log(`   Output: ${hooksDir}/`);
     console.log(`   - Worker: worker-service.cjs`);
-    console.log(`   - Server: server-service.cjs`);
     console.log(`   - MCP Server: mcp-server.cjs`);
     console.log(`   - Context Generator: context-generator.cjs`);
     console.log(`   - Transcript Watcher: transcript-watcher.cjs`);

@@ -65,7 +65,7 @@ Claude-mem includes dual-tag system for content privacy:
 - `<private>content</private>` - User-level privacy (keeps content out of automatic capture)
 - `<claude-mem-context>content</claude-mem-context>` - System-level tag (prevents recursive storage)
 
-Automatic capture strips these tags at the hook layer before captured data reaches the worker or database. On the local worker (the default runtime), explicit saves keep the text as sent, including `<private>` blocks; the server runtime strips the tags from explicitly saved memory items.
+Automatic capture strips these tags at the hook layer before captured data reaches the worker or database. Explicit saves keep the text as sent, including `<private>` blocks.
 
 ## Security Audit History
 

@@ -60,9 +60,6 @@ npx claude-mem install --ide cursor
 Other options:
 
 ```bash
-# Remote worker
-npx claude-mem install --ide grok-bot --runtime server --server-url https://YOUR_HOST
-
 # Remote observer (any OpenAI-compatible URL)
 npx claude-mem install --ide grok-bot --provider openrouter
 ```
@@ -83,7 +80,7 @@ After the plugin is installed, still run the CLI above for a local worker.
 
 | Piece | Default | Opt-in / remote |
 | --- | --- | --- |
-| Worker | `npx claude-mem install --ide grok-bot --provider host` | `--runtime server --server-url` |
+| Worker | `npx claude-mem install --ide grok-bot --provider host` | — |
 | Observer | `--provider host` (loopback, logged-in Grok Bot, no API key) | `--provider openrouter`, `claude` or `gemini` |
 | MCP | `npx -y claude-mem mcp` | — |
 

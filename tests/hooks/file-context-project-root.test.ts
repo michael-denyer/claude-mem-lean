@@ -16,7 +16,7 @@ for (const cwd of ['root', 'nested', 'linked']) {
           cwd: join(import.meta.dir, '../..'),
           env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, CLAUDE_CONFIG_DIR: join(dataDir, 'claude'),
             CLAUDE_MEM_PROJECT_NAME_SOURCE: 'path', CLAUDE_MEM_PROJECT_ENVIRONMENTS: '[]',
-            CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED: 'false', CLAUDE_MEM_RUNTIME: 'worker',
+            CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED: 'false',
             CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES: 'false', CLAUDE_MEM_DEDUP_ENABLED: 'false' },
           stdout: 'pipe', stderr: 'pipe',
         });

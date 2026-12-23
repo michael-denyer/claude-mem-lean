@@ -46,7 +46,6 @@ async function withServer(
       CLAUDE_MEM_WORKER_PORT: String(port),
       CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
       CLAUDE_MEM_WORKER_AUTOSTART: 'false',
-      CLAUDE_MEM_RUNTIME: 'worker',
       ...env,
       ...(options.pwd ? { PWD: options.pwd } : {}),
     } as Record<string, string>,
@@ -178,7 +177,7 @@ describe('CLAUDE_MEM_WORK_STATE_ENABLED over stdio (#4606)', () => {
 describe('MCP server instructions over stdio', () => {
   it('hands the host the work-state rule, then the memory guidance, at initialize', async () => {
     await withServer({}, async (client) => {
-      expect(client.getInstructions()).toBe(mcpServerInstructions({ runtime: 'worker', workStateEnabled: true, memoryInstructionsEnabled: true }));
+      expect(client.getInstructions()).toBe(mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: true }));
       expect(client.getInstructions()).toStartWith('# Work state: your to-do lists and working state');
       expect(client.getInstructions()).toContain('# claude-mem memory use');
     });

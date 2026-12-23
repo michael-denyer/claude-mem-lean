@@ -47,6 +47,9 @@ skills without a conflict: delete them, along with the text that points to them.
 ## Local only (owner request, December 23, 2026)
 
 This fork runs claude-mem on one machine. It has no account, hosted service,
-cloud sync, paid plan, usage analytics or promotion. When you merge upstream,
-leave those parts out, in the code and in the words people see: the session
-context, the installer, the viewer, the MCP instructions and the docs.
+cloud sync, paid plan, usage analytics or promotion. The local worker is the only
+runtime: there is no Postgres or Redis server, `/v1` API or `claude-mem server`
+command. When you merge upstream, leave those parts out, in the code and in the
+words people see: the session context, the installer, the viewer, the MCP
+instructions and the docs. `tests/shared/local-only.test.ts` fails when they
+return.

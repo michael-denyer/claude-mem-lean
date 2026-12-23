@@ -23,7 +23,6 @@ on:
       - 'scripts/smoke-media-binary.cjs'
       - 'plugin/package.json'
       - 'plugin/bunfig.toml'
-      - 'plugin/server-runtime/package.json'
       - 'package.json'
       - '.github/workflows/media-runtime.yml'
   push:

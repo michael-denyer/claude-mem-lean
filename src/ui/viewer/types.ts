@@ -111,8 +111,8 @@ export interface SessionCatalogEntry {
    */
   summary_title?: string | null;
   /**
-   * How the session opened: its first prompt, trimmed and cut to 120 characters (GET /api/sessions from the worker and
-   * the server runtime; sessionFirstPrompt in src/shared/session-first-prompt.ts). `null` when there is none or it was
+   * How the session opened: its first prompt, trimmed and cut to 120 characters (GET /api/sessions;
+   * sessionFirstPrompt in src/shared/session-first-prompt.ts). `null` when there is none or it was
    * an image-only send. Missing from a worker older than the Phase 11 design pass (17.0.2 and before). The name of a
    * session with no custom title and no summary.
    */

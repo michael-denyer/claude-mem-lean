@@ -14,11 +14,10 @@ async function fixture() {
     workerPath: '/owned/worker-service.cjs',
     getAiStatus: () => ({ provider: 'claude', authMethod: 'cli', lastInteraction: null }),
     initPhaseSource: tracker,
-    preBodyParserRoutes: [{ setupRoutes(app) {
-      app.use('/api/ready', (_req, res, next) => { responses.push(res); next(); });
-    } }],
   });
   await server.listen(0, '127.0.0.1');
+  // Express answers with the same response object the HTTP server emits.
+  server.getHttpServer()!.prependListener('request', (_request, response) => { responses.push(response as Response); });
   const port = (server.getHttpServer()!.address() as AddressInfo).port;
   const streams: ReturnType<typeof readSseEvents>[] = [];
   return {

@@ -116,7 +116,6 @@ async function withWorker<T>(run: (pid: number) => Promise<T>): Promise<T> {
       CLAUDE_MEM_DATA_DIR: dataDir,
       CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
       CLAUDE_MEM_WORKER_PORT: String(port),
-      CLAUDE_MEM_RUNTIME: 'worker',
       CLAUDE_MEM_SEARCH_BY_MEANING: 'true',
       CLAUDE_MEM_LOG_LEVEL: 'WARN',
     },

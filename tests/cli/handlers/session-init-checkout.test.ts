@@ -37,11 +37,9 @@ describe('sessionInitHandler sends the checkout and its key source (gate P1-2)',
       setSessionInitDependenciesForTesting({
         loadFromFileOnce: () => ({
           CLAUDE_MEM_EXCLUDED_PROJECTS: '',
-          CLAUDE_MEM_RUNTIME: 'worker',
           CLAUDE_MEM_SEMANTIC_INJECT: 'false',
           CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5',
         }),
-        resolveRuntimeContext: () => ({ runtime: 'worker' }),
         shouldTrackProject: () => true,
         getSessionInitRequestTimeoutMs: () => 12000,
         executeWithWorkerFallback: async (apiPath, method, body) => {

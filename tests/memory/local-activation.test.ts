@@ -71,14 +71,13 @@ describe('reversible local activation', () => {
   it('keeps flat settings active when an unrelated env object exists', () => {
     const f=fixture();
     const target=path.join(f.data,'settings.json');
-    const original={CLAUDE_MEM_RUNTIME:'worker',CLAUDE_MEM_WORKER_PORT:'39001',env:{existing_secret:'fixture secret',unrelated:'keep'},custom:42};
+    const original={CLAUDE_MEM_WORKER_PORT:'39001',env:{existing_secret:'fixture secret',unrelated:'keep'},custom:42};
     const bytes=JSON.stringify(original);
     writeFileSync(target,bytes);
     const apply=f.run('--apply');
     expect(apply.status,apply.stderr).toBe(0);
     const saved=JSON.parse(readFileSync(target,'utf8'));
     expect(saved.env).toEqual(original.env);
-    expect(saved.CLAUDE_MEM_RUNTIME).toBe('worker');
     expect(saved.CLAUDE_MEM_WORKER_PORT).toBe('39001');
     expect(saved.custom).toBe(42);
     // Read through the worker's actual settings-document predicate, rather

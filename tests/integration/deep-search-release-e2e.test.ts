@@ -94,7 +94,7 @@ for (const artifact of ['bundle', 'standalone']) {
       const db = ownedDb = new Database(file);
       const env = { ...process.env, ...settings, CLAUDE_MEM_DATA_DIR: data, CLAUDE_CONFIG_DIR: join(dir, 'config'),
         CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_MEM_MODES_DIR: join(plugin, 'modes'), CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
-        CLAUDE_MEM_RUNTIME: 'worker', DO_NOT_TRACK: '1', BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(dir, 'bun-cache') } as Record<string, string>;
+        DO_NOT_TRACK: '1', BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(dir, 'bun-cache') } as Record<string, string>;
       delete env.BUN_BE_BUN;
       let command = process.execPath;
       let args = [join(plugin, 'scripts/worker-service.cjs'), '--daemon'];

@@ -4,8 +4,8 @@
  * Some models (claude-haiku-5-5, fixed-temperature reasoning models) reject
  * any explicit `temperature`. Remember the rejection per endpoint+model so a
  * resend succeeds and later requests omit the field up front. The observer,
- * Work View summaries, server runtime, and API agent steps share this helper,
- * because they send to the same configured endpoint and model.
+ * Work View summaries, and API agent steps share this helper, because
+ * they send to the same configured endpoint and model.
  */
 const endpointsThatRejectTemperature = new Set<string>();
 

@@ -3,7 +3,6 @@ import { SessionStore } from '../../src/services/sqlite/SessionStore.js';
 import { parseAgentXml } from '../../src/sdk/parser.js';
 import { querySummariesMulti } from '../../src/services/context/ObservationCompiler.js';
 import { renderContextFromRows } from '../../src/services/context/ContextBuilder.js';
-import { toLocalSummaryShape } from '../../src/services/context/ServerContextRows.js';
 import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import type { ContextConfig } from '../../src/services/context/types.js';
 
@@ -41,23 +40,6 @@ for (const forHuman of [false, true]) {
       expect(disabled.text).not.toContain('NOTES_ONLY_KEEP_THIS_FINDING');
     } finally {
       store.close();
-      Reflect.set(mode, 'activeMode', oldMode);
-      Reflect.set(mode, 'activeModeId', oldId);
-    }
-  });
-
-  it(`carries existing server summary metadata into context (human=${forHuman})`, () => {
-    const mode = ModeManager.getInstance();
-    const oldMode = Reflect.get(mode, 'activeMode');
-    const oldId = Reflect.get(mode, 'activeModeId');
-    try {
-      mode.loadMode('code');
-      const summary = toLocalSummaryShape({ id: 'server-summary', kind: 'summary',
-        metadata: { notes: 'SERVER_NOTES_KEEP_THIS_FINDING' }, createdAtEpoch: 1000 }, 'owned-project', 'claude');
-      const rendered = renderContextFromRows({ observations: [], summaries: [summary] }, undefined, forHuman,
-        { config, cwd: '/owned-fixture', project: 'owned-project' });
-      expect(rendered.text).toContain('SERVER_NOTES_KEEP_THIS_FINDING');
-    } finally {
       Reflect.set(mode, 'activeMode', oldMode);
       Reflect.set(mode, 'activeModeId', oldId);
     }

@@ -72,7 +72,6 @@ async function startSaveHarness(exclusions: string): Promise<SaveHarness> {
         CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
         CLAUDE_MEM_WORKER_PORT: String(address.port),
         CLAUDE_MEM_WORKER_AUTOSTART: 'false',
-        CLAUDE_MEM_RUNTIME: 'worker',
       } as Record<string, string>,
     });
     transport.stderr?.on('data', () => {});

@@ -22,10 +22,6 @@ memory per project.
 - Scheduled jobs and other non-primary Hermes agents read memory but record nothing.
 - When claude-mem is not running, every call fails quietly; three failures in a row
   pause calls for 30 seconds.
-- With `CLAUDE_MEM_RUNTIME=server` and `CLAUDE_MEM_SERVER_URL`,
-  `CLAUDE_MEM_SERVER_API_KEY` and `CLAUDE_MEM_SERVER_PROJECT_ID` set (in the
-  environment or `~/.claude-mem/settings.json`), the same events go to the hosted
-  server's `/v1` API instead.
 
 ## Install
 
@@ -74,15 +70,12 @@ there are also sent to claude-mem.
 
 - **Network.** By default the plugin sends session events over HTTP to the local
   claude-mem worker on `127.0.0.1`. The port comes from settings, or from the
-  worker's own default when none is set. With `CLAUDE_MEM_RUNTIME=server` and a
-  server URL, API key, and project id, the same events go to that hosted server's
-  `/v1` API instead.
+  worker's own default when none is set.
 - **Reads outside this folder.** The plugin reads claude-mem environment variables
   and `settings.json` in the claude-mem data directory (`CLAUDE_MEM_DATA_DIR`,
-  default `~/.claude-mem`). That file can contain the hosted server API key. The
-  plugin does not read Hermes `auth.json` or a `.env` file.
-- **Shell.** Hosted mode runs `git rev-parse` in the session's working directory
-  to name the project. It does not invoke a shell.
+  default `~/.claude-mem`). The plugin does
+  not read Hermes `auth.json` or a `.env` file.
+- **Shell.** The plugin does not invoke a shell or start other programs.
 - **Background work.** Writes use one daemon thread. Each request times out.
   Three failures in a row pause calls for 30 seconds. The plugin does not start
   the worker. If claude-mem is not running, Hermes continues without these notes.

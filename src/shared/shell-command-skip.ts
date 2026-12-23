@@ -1,8 +1,5 @@
-// CLAUDE_MEM_SKIP_BASH_PATTERNS matching, shared by every capture path so the
-// setting means the same thing whichever runtime the user picked: the worker
-// ingest path (src/services/worker/http/shared.ts) and the PostToolUse hook's
-// server-runtime branch (src/cli/handlers/observation.ts), which sends events
-// straight to the server and never passes through worker ingest.
+// CLAUDE_MEM_SKIP_BASH_PATTERNS matching, applied by the worker ingest
+// path (src/services/worker/http/shared.ts).
 
 import { logger } from '../utils/logger.js';
 

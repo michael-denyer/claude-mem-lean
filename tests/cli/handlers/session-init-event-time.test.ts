@@ -10,9 +10,8 @@ describe('session-init sends eventOccurredAtEpochMs', () => {
       const initBodies = [];
       const { sessionInitHandler, recordSessionPrompt, setSessionInitDependenciesForTesting } = await import('./src/cli/handlers/session-init.ts');
       setSessionInitDependenciesForTesting({
-        loadFromFileOnce: () => ({ CLAUDE_MEM_EXCLUDED_PROJECTS: '', CLAUDE_MEM_RUNTIME: 'worker',
+        loadFromFileOnce: () => ({ CLAUDE_MEM_EXCLUDED_PROJECTS: '',
           CLAUDE_MEM_SEMANTIC_INJECT: 'false', CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5' }),
-        resolveRuntimeContext: () => ({ runtime: 'worker' }),
         shouldTrackProject: () => true,
         getSessionInitRequestTimeoutMs: () => 12000,
         executeWithWorkerFallback: async (apiPath, method, body) => {

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync
 import { dirname, join } from 'path';
 import { homedir, tmpdir } from 'os';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../src/shared/SettingsDefaultsManager.js';
-import { getDefaultServerPort, getDefaultWorkerPort } from '../../src/shared/install-port.js';
+import { getDefaultWorkerPort } from '../../src/shared/install-port.js';
 import { readFlatSettings } from '../../src/npx-cli/utils/settings.js';
 import { isTranscriptArchiveEnabled } from '../../src/shared/archived-turn.js';
 import { SETTING_KEYS } from '../../src/shared/settings-schema.js';
@@ -24,11 +24,7 @@ function captureWarnings<T>(run: () => T): { value: T; warnings: string[] } {
 function defaultsForSettingsPath(dataDir: string) {
   const defaults = SettingsDefaultsManager.getAllDefaults();
   const workerPort = String(getDefaultWorkerPort(dataDir));
-  const serverPort = process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort(dataDir));
   defaults.CLAUDE_MEM_WORKER_PORT = workerPort;
-  defaults.CLAUDE_MEM_QUEUE_REDIS_PREFIX = `claude_mem_${process.env.CLAUDE_MEM_WORKER_PORT ?? workerPort}`;
-  defaults.CLAUDE_MEM_SERVER_URL = `http://127.0.0.1:${serverPort}`;
-  defaults.CLAUDE_MEM_SERVER_BETA_URL = `http://127.0.0.1:${serverPort}`;
   return defaults;
 }
 
@@ -161,7 +157,6 @@ describe('SettingsDefaultsManager', () => {
 
     const saved = JSON.parse(readFileSync(settingsPath, 'utf8'));
     expect(saved.CLAUDE_MEM_WORKER_PORT).toBe('43872');
-    expect(saved.CLAUDE_MEM_QUEUE_REDIS_PREFIX).toBe('claude_mem_43872');
   });
 
   describe('loadFromFile', () => {
@@ -1455,12 +1450,6 @@ describe('SettingsDefaultsManager', () => {
   });
 
 
-});
-
-describe('embedding model default', () => {
-  it('keeps all-MiniLM-L6-v2, the model servers already stored vectors with', () => {
-    expect(SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_EMBEDDING_MODEL).toBe('all-MiniLM-L6-v2');
-  });
 });
 
 describe('per-session observer model opt-in default', () => {

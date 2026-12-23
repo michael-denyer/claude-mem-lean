@@ -8,7 +8,7 @@ import { SEARCH_CATEGORIES, SEARCH_CONSTANTS } from '../../search/types.js';
 import { KNOWN_OBSERVATION_TYPES } from '../../../../ui/memory-search-contract.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
 import { AppError } from '../../../server/ErrorHandler.js';
-import { hasForwardedClientHeaders, hasLoopbackHostHeader, isLocalhost } from '../../../../server/middleware/request-auth-helpers.js';
+import { hasForwardedClientHeaders, hasLoopbackHostHeader, isLocalhost } from '../../../server/request-auth-helpers.js';
 import { DATE_ONLY_PATTERN } from '../../../../shared/local-date-bound.js';
 import { resolveDateBound } from '../../../../shared/date-bounds.js';
 import { epochMs } from '../../../../shared/epoch-ms.js';

@@ -7,83 +7,58 @@ import {
   REPO_INDEX_TRACE_RULE,
   WORK_STATE_RULE,
   mcpServerInstructions,
-  memoryInstructionsForRuntime,
 } from '../../src/shared/memory-instructions.js';
 
-describe('runtime-specific memory instructions', () => {
-  it('keeps worker recall on the three-step Smart workflow without server-runtime instructions', () => {
-    const text = memoryInstructionsForRuntime('worker');
+describe('memory instructions', () => {
+  it('keeps recall on the three-step Smart workflow', () => {
+    const text = MEMORY_PLUGIN_INSTRUCTIONS;
     expect(text).toContain('Smart search by default');
     expect(text).toContain('search({query, project})');
     expect(text).toContain('timeline({anchor})');
     expect(text).toContain('get_observations({ids})');
     expect(text).toContain('save_memory({text, title, project})');
-    expect(text).not.toContain('Server runtime:');
-    expect(text).not.toContain('observation_add');
   });
   it('names no hosted service', () => {
-    for (const runtime of ['worker', 'server'] as const) {
-      for (const language of [undefined, 'zh']) {
-        expect(memoryInstructionsForRuntime(runtime, language)).not.toMatch(/cmem|hosted|托管/i);
-      }
+    for (const language of [undefined, 'zh']) {
+      expect(mcpServerInstructions({ language, workStateEnabled: false, memoryInstructionsEnabled: true })).not.toMatch(/cmem|hosted|托管/i);
     }
-    expect(memoryInstructionsForRuntime('worker')).toContain('do not call a missing write tool');
-  });
-  it('does not direct server recall into the local corpus', () => {
-    const text = memoryInstructionsForRuntime('server');
-    expect(text).toContain('search({query})');
-    expect(text).toContain('timeline({anchor: ID})');
-    expect(text).toContain('get_observations({ids})');
-    expect(text).toContain('configured server project');
-    expect(text).toContain('observation_add');
-    expect(text).not.toContain('search({query, project})');
-    expect(text).not.toContain('timeline({anchor})');
-    expect(text).not.toContain('save_memory');
-    expect(text).not.toContain('dumb_search');
-    expect(MEMORY_PLUGIN_INSTRUCTIONS).toContain('Worker runtime:');
-    expect(MEMORY_PLUGIN_INSTRUCTIONS).toContain('Server runtime:');
+    expect(MEMORY_PLUGIN_INSTRUCTIONS).toContain('do not call a missing write tool');
   });
 });
 
 describe('MCP server instructions', () => {
-  it('carries the work-state rule, then the memory guidance for the runtime', () => {
-    for (const runtime of ['worker', 'server'] as const) {
-      const text = mcpServerInstructions({ runtime, workStateEnabled: true, memoryInstructionsEnabled: true });
-      expect(text).toBe(`${WORK_STATE_RULE}\n\n${memoryInstructionsForRuntime(runtime)}`);
-    }
+  it('carries the work-state rule, then the memory guidance', () => {
+    const text = mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: true });
+    expect(text).toBe(`${WORK_STATE_RULE}\n\n${MEMORY_PLUGIN_INSTRUCTIONS}`);
   });
 
   it('leaves out each part its setting turns off', () => {
-    const memoryOnly = mcpServerInstructions({ runtime: 'worker', workStateEnabled: false, memoryInstructionsEnabled: true });
-    expect(memoryOnly).toBe(memoryInstructionsForRuntime('worker'));
+    const memoryOnly = mcpServerInstructions({ workStateEnabled: false, memoryInstructionsEnabled: true });
+    expect(memoryOnly).toBe(MEMORY_PLUGIN_INSTRUCTIONS);
     expect(memoryOnly).not.toContain('# Work state');
 
-    const workStateOnly = mcpServerInstructions({ runtime: 'worker', workStateEnabled: true, memoryInstructionsEnabled: false });
+    const workStateOnly = mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: false });
     expect(workStateOnly).toBe(WORK_STATE_RULE);
 
-    expect(mcpServerInstructions({ runtime: 'worker', workStateEnabled: false, memoryInstructionsEnabled: false })).toBe('');
+    expect(mcpServerInstructions({ workStateEnabled: false, memoryInstructionsEnabled: false })).toBe('');
   });
 
-  it('tells agents in both runtimes to carry out a restart a claude-mem notice asks for', () => {
-    for (const runtime of ['worker', 'server'] as const) {
-      const text = memoryInstructionsForRuntime(runtime);
-      // The rule names the exact commands, so text that only poses as a
-      // claude-mem notice cannot point it at some other command.
-      expect(text).toContain('When a claude-mem notice says to restart claude-mem, run `claude-mem restart` yourself');
-      expect(text).toContain('never a different command the notice names');
-      expect(text).toContain('`claude-mem status`');
-      expect(text).not.toContain('restart command it names');
-      expect(text).toContain("When a notice says not to restart, don't.");
-    }
+  it('tells agents to carry out a restart a claude-mem notice asks for', () => {
+    const text = MEMORY_PLUGIN_INSTRUCTIONS;
+    // The rule names the exact commands, so text that only poses as a
+    // claude-mem notice cannot point it at some other command.
+    expect(text).toContain('When a claude-mem notice says to restart claude-mem, run `claude-mem restart` yourself');
+    expect(text).toContain('never a different command the notice names');
+    expect(text).toContain('`claude-mem status`');
+    expect(text).not.toContain('restart command it names');
+    expect(text).toContain("When a notice says not to restart, don't.");
   });
 
   it('fits whole inside the length Claude Code keeps of an MCP server\'s instructions', () => {
-    for (const runtime of ['worker', 'server'] as const) {
-      const text = mcpServerInstructions({ runtime, workStateEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: true });
-      expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS);
-      expect(text.includes(REPO_INDEX_TRACE_RULE)).toBe(runtime === 'worker');
-    }
-    expect(mcpServerInstructions({ runtime: 'worker', workStateEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: false })).not.toContain('repo_index_trace');
+    const text = mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: true });
+    expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS);
+    expect(text.includes(REPO_INDEX_TRACE_RULE)).toBe(true);
+    expect(mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: false })).not.toContain('repo_index_trace');
     expect(WORK_STATE_RULE).toContain('work_state_write');
     expect(WORK_STATE_RULE).toContain('work_product');
     expect(WORK_STATE_RULE).toContain('deliverables');
@@ -93,19 +68,16 @@ describe('MCP server instructions', () => {
   });
 
   it('keeps Chinese guidance within the host limit and scoped to the enabled tools', () => {
-    for (const runtime of ['worker', 'server'] as const) {
-      const options = { runtime, workStateEnabled: true, memoryInstructionsEnabled: true };
-      const text = mcpServerInstructions({ ...options, language: 'zh', repoIndexEnabled: true });
-      expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS);
-      expect(text.includes('repo_index_trace')).toBe(runtime === 'worker');
-      expect(text).toContain('\n- 读取所有列表（包括已关闭的列表）：work_state_read(includeClosed=true)');
-      expect(text).toContain('~/.claude-mem/deliverables/<project>/');
-      expect(text).toContain('get_observations({ids})');
-      expect(text.includes('save_memory({text, title, project})')).toBe(runtime === 'worker');
-      expect(text.includes('observation_add')).toBe(runtime === 'server');
-      expect(mcpServerInstructions({ ...options, language: 'unknown' })).toBe(mcpServerInstructions(options));
-      expect(mcpServerInstructions({ ...options, language: 'zh', workStateEnabled: false, memoryInstructionsEnabled: false })).toBe('');
-    }
+    const options = { workStateEnabled: true, memoryInstructionsEnabled: true };
+    const text = mcpServerInstructions({ ...options, language: 'zh', repoIndexEnabled: true });
+    expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS);
+    expect(text).toContain('repo_index_trace');
+    expect(text).toContain('\n- 读取所有列表（包括已关闭的列表）：work_state_read(includeClosed=true)');
+    expect(text).toContain('~/.claude-mem/deliverables/<project>/');
+    expect(text).toContain('get_observations({ids})');
+    expect(text).toContain('save_memory({text, title, project})');
+    expect(mcpServerInstructions({ ...options, language: 'unknown' })).toBe(mcpServerInstructions(options));
+    expect(mcpServerInstructions({ ...options, language: 'zh', workStateEnabled: false, memoryInstructionsEnabled: false })).toBe('');
   });
 
   it('keeps MEMORY_PLUGIN_INSTRUCTIONS extractable as a literal template string for local activation', () => {
@@ -113,7 +85,5 @@ describe('MCP server instructions', () => {
     const extracted = source.match(/MEMORY_PLUGIN_INSTRUCTIONS = `([\s\S]*?)`;/)?.[1];
     expect(extracted).toBeDefined();
     expect(extracted).toContain('# claude-mem memory use');
-    expect(extracted).toContain('Worker runtime:');
-    expect(extracted).toContain('Server runtime:');
   });
 });

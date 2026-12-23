@@ -6,8 +6,7 @@
  * for a reasoning model that otherwise spends the output budget thinking and
  * answers with nothing (#2995).
  *
- * Shared by the worker providers, the api agent, and the server runtime, so
- * they all apply the same rules:
+ * Shared by the worker providers and the api agent, so they apply the same rules:
  *  - it is a JSON object, or it is ignored with a warning — it is read during
  *    status polling, so a typo must never throw;
  *  - it never replaces the fields that carry the conversation, the model

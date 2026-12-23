@@ -4,8 +4,7 @@ import { describe, it, expect, mock, afterAll } from 'bun:test';
 // re-register the snapshot in afterAll so the partial ModeManager stub (no
 // class prototype, no loadMode) does not leak into later test files (bun's
 // mock.module is process-global; mock.restore() does NOT undo it). A leaked
-// stub breaks tests/server/server-boot.test.ts, server-runtime-smoke and the
-// tests/sdk parser suites whenever the readdir-dependent file order runs them
+// stub breaks the tests/sdk parser suites whenever the readdir-dependent file order runs them
 // after this file.
 import * as realModeManagerModule from '../../../src/services/domain/ModeManager.js';
 
@@ -55,7 +54,6 @@ import { renderSummaryFields } from '../../../src/services/context/sections/Summ
 import type { SessionSummary } from '../../../src/services/context/types.js';
 
 import type { Observation, ContextConfig } from '../../../src/services/context/types.js';
-import { formatContextReferenceId } from '../../../src/services/context/formatters/id-display.js';
 
 function createTestObservation(overrides: Partial<Observation> = {}): Observation {
   return {
@@ -107,7 +105,7 @@ describe('AgentFormatter', () => {
       [{ id: 5 }, '10:00 AM', '5 10:00a I Test Observation'],
       [{}, '', '1 " I Test Observation'],
     ] as [Partial<Observation>, string, string][])('renders %j at %s', (observation, time, expected) => {
-      expect(renderAgentTableRow(createTestObservation(observation), time, createTestConfig())).toBe(expected);
+      expect(renderAgentTableRow(createTestObservation(observation), time)).toBe(expected);
     });
   });
 
@@ -130,14 +128,6 @@ describe('AgentFormatter', () => {
       [{ id: 1, request: null }, '10:00', 'S1 Session started (10:00)'],
     ])('renders %j at %s', (summary, time, expected) => {
       expect(renderAgentSummaryItem(summary, time)).toEqual([expected]);
-    });
-
-    it('abbreviates a server summary UUID when fetch-by-id is unsupported', () => {
-      const summary = { id: '3c4b2513-5048-45fa-95e0-e3222ae99671', request: 'Ship it' };
-      expect(renderAgentSummaryItem(summary, '10:00', { fetchByIdSupported: false }))
-        .toEqual(['S3c4b2513 Ship it (10:00)']);
-      expect(renderAgentSummaryItem(summary, '10:00'))
-        .toEqual(['S3c4b2513-5048-45fa-95e0-e3222ae99671 Ship it (10:00)']);
     });
   });
 
@@ -193,18 +183,5 @@ describe('AgentFormatter', () => {
       expect(joined).toContain('Completed');
       expect(joined).toContain('Next Steps');
     });
-  });
-});
-
-describe('formatContextReferenceId', () => {
-  const UUID = '3c4b2513-5048-45fa-95e0-e3222ae99671';
-
-  it.each([
-    [UUID, { fetchByIdSupported: false }, '3c4b2513'],
-    [UUID, { fetchByIdSupported: true }, UUID],
-    [UUID, {}, UUID],
-    [42, { fetchByIdSupported: false }, '42'],
-  ])('formats %j with %j', (id, config, expected) => {
-    expect(formatContextReferenceId(id, config)).toBe(expected);
   });
 });

@@ -26,7 +26,7 @@ class MemoryWorkbench(McpWorkbench):
                 "CLAUDE_MEM_DATA_DIR", "CLAUDE_MEM_WORKER_HOST", "CLAUDE_MEM_WORKER_PORT",
                 "CLAUDE_MEM_MODES_DIR", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"}
         child_env = {key: value for key, value in (os.environ if env is None else env).items() if key in keys}
-        child_env.update(CLAUDE_MEM_RUNTIME="worker", CLAUDE_MEM_WORKER_AUTOSTART="false")
+        child_env.update(CLAUDE_MEM_WORKER_AUTOSTART="false")
         super().__init__(StdioServerParams(command="node", args=[str(script)], env=child_env,
                                           read_timeout_seconds=timeout))
 

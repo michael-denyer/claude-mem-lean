@@ -32,7 +32,7 @@ export function memoryOptions(project: string, server: string): Options {
     maxTurns: 8,
     // An alias, not a dated ID, so the example always runs the newest Haiku.
     model: process.env.CLAUDE_MEM_EXAMPLE_MODEL || 'haiku',
-    mcpServers: { 'claude-mem': { command: process.execPath, args: [server], env: { CLAUDE_MEM_RUNTIME: 'worker' } } },
+    mcpServers: { 'claude-mem': { command: process.execPath, args: [server] } },
     // Ask rules ensure even read-only MCP tools reach the project check.
     settings: { permissions: { ask: [`${PREFIX}*`] } },
     canUseTool: async (name, input) => memoryPermission(project, name, input),

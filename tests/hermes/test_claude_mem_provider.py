@@ -486,11 +486,11 @@ class FailSoftTest(unittest.TestCase):
                     transport.worker("GET", "/test")
         self.assertTrue(transport.breaker.open())
 
-    def test_only_the_hosted_server_is_reached_through_the_environment_proxy(self):
-        worker, server, proxy = FakeClaudeMem(), FakeClaudeMem(), FakeClaudeMem()
-        for fake in (worker, server, proxy):
+    def test_the_worker_is_never_reached_through_the_environment_proxy(self):
+        worker, proxy = FakeClaudeMem(), FakeClaudeMem()
+        for fake in (worker, proxy):
             self.addCleanup(fake.close)
-        transport = client_module.Transport(client_module.Config(worker.base, server.base, "key", "project"))
+        transport = client_module.Transport(client_module.Config(worker.base))
         # urlopen builds its opener, proxies included, on first use and keeps it.
         with mock.patch.dict(os.environ, {"HTTP_PROXY": proxy.base, "http_proxy": proxy.base,
                                           "NO_PROXY": "", "no_proxy": ""}), \
@@ -498,8 +498,6 @@ class FailSoftTest(unittest.TestCase):
             transport.worker("POST", "/api/sessions/init", {"prompt": "stays on this machine"})
             self.assertEqual(proxy.requests, [])
             self.assertEqual(worker.paths(), ["/api/sessions/init"])
-            transport.server("POST", "/v1/events", {})
-        self.assertEqual(proxy.paths(), [server.base + "/v1/events"])
 
     def test_a_client_error_does_not_open_the_breaker(self):
         # HTTPError subclasses OSError, so a 4xx used to count as a transport
@@ -527,10 +525,6 @@ class FailSoftTest(unittest.TestCase):
         client = client_module.ClaudeMemClient(client_module.Config("invalid"))
         self.addCleanup(client.close)
         self.assertEqual(client.recent_context(REPO), "")
-
-    def test_query_stops_at_distinct_term_limit(self):
-        self.assertEqual(client_module.server_query("First first second third", 2), "first or second")
-        self.assertEqual(client_module.server_query("first second", 0), "")
 
     def test_a_stopped_worker_never_raises_and_never_stalls(self):
         config = client_module.Config("http://127.0.0.1:%d" % unused_port())
@@ -654,7 +648,6 @@ class SettingsTest(unittest.TestCase):
         directory = self.write_settings({"env": {"CLAUDE_MEM_WORKER_PORT": "39123"}}, bom=True)
         config = client_module.Config.resolve({"CLAUDE_MEM_DATA_DIR": directory})
         self.assertEqual(config.worker_base, "http://127.0.0.1:39123")
-        self.assertFalse(config.server)
 
     def test_worker_port_saved_as_a_json_number(self):
         directory = self.write_settings({"CLAUDE_MEM_WORKER_PORT": 39123})
@@ -686,15 +679,17 @@ class SettingsTest(unittest.TestCase):
                 with self.subTest(directory=directory):
                     self.assertEqual(client_module.default_worker_port(directory), expected_port)
 
-    def test_server_needs_all_three_settings(self):
-        partial = self.write_settings({"CLAUDE_MEM_RUNTIME": "server", "CLAUDE_MEM_SERVER_URL": "https://m.example",
-                                       "CLAUDE_MEM_SERVER_API_KEY": "k"})
-        self.assertFalse(client_module.Config.resolve({"CLAUDE_MEM_DATA_DIR": partial}).server)
-        full = self.write_settings({"CLAUDE_MEM_RUNTIME": "server-beta", "CLAUDE_MEM_SERVER_BETA_URL": "https://m.example/",
-                                    "CLAUDE_MEM_SERVER_API_KEY": "k", "CLAUDE_MEM_SERVER_PROJECT_ID": "p"})
-        config = client_module.Config.resolve({"CLAUDE_MEM_DATA_DIR": full})
-        self.assertTrue(config.server)
-        self.assertEqual(config.server_url, "https://m.example")
+    def test_a_saved_server_setup_still_means_the_local_worker(self):
+        saved = {"CLAUDE_MEM_RUNTIME": "server", "CLAUDE_MEM_SERVER_URL": "https://m.example",
+                 "CLAUDE_MEM_SERVER_API_KEY": "k", "CLAUDE_MEM_SERVER_PROJECT_ID": "p"}
+        fake = FakeClaudeMem()
+        self.addCleanup(fake.close)
+        directory = self.write_settings({**saved, "CLAUDE_MEM_WORKER_PORT": str(fake.server.server_address[1])})
+        client = client_module.ClaudeMemClient(client_module.Config.resolve({"CLAUDE_MEM_DATA_DIR": directory, **saved}))
+        self.addCleanup(client.close)
+        fake.replies["/api/context/semantic"] = (200, {"context": "recalled note"})
+        self.assertEqual(client.relevant_notes(REPO, "Investigate parser failures"), "recalled note")
+        self.assertEqual(fake.paths(), ["/api/context/semantic"])
 
     def test_a_missing_or_broken_settings_file_means_defaults(self):
         directory = tempfile.mkdtemp(prefix="claude_mem-data-")
@@ -704,204 +699,39 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(client_module.load_settings({"CLAUDE_MEM_DATA_DIR": directory}), {})
 
 
-class CheckoutProjectTest(unittest.TestCase):
-    def git(self, *args):
-        import subprocess
-        subprocess.run(["git", *args], check=True, capture_output=True)
-
-    def test_keys_match_the_claude_code_hooks_in_path_mode(self):
-        root = tempfile.mkdtemp(prefix="hermes-keys-")
-        self.addCleanup(remove_tree, root)
-        repo = os.path.join(root, "shop-api")
-        os.makedirs(os.path.join(repo, "src"))
-        self.git("init", "-q", repo)
-        self.git("-C", repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q",
-                 "--allow-empty", "-m", "init")
-        self.assertEqual(client_module.checkout_project(os.path.join(repo, "src")), "shop-api")
-        tree = os.path.join(root, "fix-prices")
-        self.git("-C", repo, "worktree", "add", "-q", tree)
-        self.assertEqual(client_module.checkout_project(tree), "shop-api/fix-prices")
-        plain = os.path.join(root, "notes")
-        os.makedirs(plain)
-        self.assertEqual(client_module.checkout_project(plain), "notes")
-
-    def test_a_non_ascii_checkout_keeps_its_name_whatever_the_locale(self):
-        import subprocess
-        root = tempfile.mkdtemp(prefix="hermes-keys-")
-        self.addCleanup(remove_tree, root)
-        inside = os.path.join(root, "проект", "src")
-        os.makedirs(inside)
-        self.git("init", "-q", os.path.dirname(inside))
-        # Windows Python decodes with its code page there already; the C locale does the same elsewhere.
-        env = {**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
-        code = "import client, os; print(ascii(client.checkout_project(os.getcwd())))"
-        found = subprocess.run([sys.executable, "-B", "-c", code], cwd=inside, text=True, capture_output=True,
-                               env={**env, "PYTHONPATH": os.path.join(REPO, "hermes", "claude-mem")})
-        self.assertEqual(found.stdout.strip(), ascii("проект"), found.stderr)
-
-    def test_a_cache_entry_expires_at_its_original_deadline(self):
-        client_module._PROJECT_KEYS.clear()
-        ttl = client_module._PROJECT_KEY_TTL_S
-        start = 1000.0
-        clock = [start]
-        original_time = client_module.time
-        client_module.time = types.SimpleNamespace(monotonic=lambda: clock[0])
-        try:
-            root = tempfile.mkdtemp(prefix="hermes-ttl-")
-            self.addCleanup(remove_tree, root)
-            repo = os.path.join(root, "nested")
-            os.makedirs(os.path.join(repo, "sub"))
-            self.git("init", "-q", repo)
-            self.git("-C", repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q",
-                     "--allow-empty", "-m", "init")
-            cwd = os.path.join(repo, "sub")
-            self.assertEqual(client_module.checkout_project(cwd), "nested")
-            self.git("init", "-q", cwd)
-            # A hit near the end of the window must not extend the deadline.
-            clock[0] = start + ttl - 1
-            self.assertEqual(client_module.checkout_project(cwd), "nested")
-            clock[0] = start + ttl + 1
-            self.assertEqual(client_module.checkout_project(cwd), "sub")
-        finally:
-            client_module.time = original_time
-
-
 class RecallPrivacyTest(unittest.TestCase):
-    def test_protected_sections_never_leave_either_recall_runtime(self):
+    def test_protected_sections_never_leave_in_a_recall_request(self):
         fake = FakeClaudeMem()
         self.addCleanup(fake.close)
-        for server in (False, True):
-            config = client_module.Config(fake.base, fake.base, "key", "project") if server else client_module.Config(fake.base)
-            client = client_module.ClaudeMemClient(config)
-            self.addCleanup(client.close)
-            path = "/v1/context" if server else "/api/context/semantic"
-            fake.replies[path] = (200, {"context": "recalled note"})
-            for tag in ("private", "memory-context", "claude-mem-context", "system_instruction",
-                        "system-instruction", "persisted-output", "system-reminder"):
-                with self.subTest(server=server, tag=tag):
-                    fake.requests.clear()
-                    query = "Investigate parser failures <%s>confidentialtoken</%s>" % (tag, tag)
-                    self.assertEqual(client.relevant_notes(REPO, query), "recalled note")
-                    self.assertEqual(fake.paths(), [path])
-                    body = fake.requests[0]["body"]
-                    self.assertNotIn("confidentialtoken", json.dumps(body))
-                    self.assertEqual(body["query" if server else "q"],
-                                     "investigate or parser or failures" if server else "Investigate parser failures")
+        client = client_module.ClaudeMemClient(client_module.Config(fake.base))
+        self.addCleanup(client.close)
+        path = "/api/context/semantic"
+        fake.replies[path] = (200, {"context": "recalled note"})
+        for tag in ("private", "memory-context", "claude-mem-context", "system_instruction",
+                    "system-instruction", "persisted-output", "system-reminder"):
+            with self.subTest(tag=tag):
+                fake.requests.clear()
+                query = "Investigate parser failures <%s>confidentialtoken</%s>" % (tag, tag)
+                self.assertEqual(client.relevant_notes(REPO, query), "recalled note")
+                self.assertEqual(fake.paths(), [path])
+                body = fake.requests[0]["body"]
+                self.assertNotIn("confidentialtoken", json.dumps(body))
+                self.assertEqual(body["q"], "Investigate parser failures")
 
     def test_private_or_short_public_prompts_make_no_recall_request(self):
         fake = FakeClaudeMem()
         self.addCleanup(fake.close)
-        for server in (False, True):
-            config = client_module.Config(fake.base, fake.base, "key", "project") if server else client_module.Config(fake.base)
-            client = client_module.ClaudeMemClient(config)
-            self.addCleanup(client.close)
-            for query in ("<private>confidential parser details</private>",
-                          "  <memory-context>previously recalled details</memory-context>  ",
-                          "<private>outer <private>inner</private> secret</private>",
-                          "<private>unclosed confidential details",
-                          "parser <private>confidential parser details</private>"):
-                with self.subTest(server=server, query=query):
-                    fake.requests.clear()
-                    self.assertEqual(client.relevant_notes(REPO, query), "")
-                    self.assertEqual(fake.requests, [])
-
-
-class ServerModeTest(unittest.TestCase):
-    def test_hosted_tool_capture_snapshots_before_the_sender_runs(self):
-        fake = FakeClaudeMem()
-        self.addCleanup(fake.close)
-        client = client_module.ClaudeMemClient(client_module.Config("", fake.base, "key", "project"))
+        client = client_module.ClaudeMemClient(client_module.Config(fake.base))
         self.addCleanup(client.close)
-        release = threading.Event()
-        started = threading.Event()
-        client._enqueue(lambda: (started.set(), release.wait(3.0)))
-        self.assertTrue(started.wait(1.0))
-        args, result = {"command": "first"}, {"exit": 0}
-        try:
-            client.record_tool("session", REPO, "terminal", args, result, "hosted-snapshot")
-            args["command"], result["exit"] = "later", 1
-        finally:
-            release.set()
-        self.assertTrue(client.flush(3.0))
-        self.assertEqual(len(fake.requests), 1)
-        payload = fake.requests[0]["body"]["payload"]
-        self.assertEqual(payload["tool_input"], {"command": "first"})
-        self.assertEqual(json.loads(payload["tool_response"]), {"exit": 0})
-
-    def test_events_go_to_the_hosted_server_with_the_key(self):
-        fake = FakeClaudeMem()
-        self.addCleanup(fake.close)
-        fake.replies["/v1/sessions/start"] = (200, {"session": {"id": "srv-1"}})
-        fake.replies["/v1/context"] = (200, {"context": "#3 hosted note", "observations": []})
-        config = client_module.Config("http://127.0.0.1:1", fake.base, "key-1", "proj-1", skip_tools="Todo, clarify")
-        client = client_module.ClaudeMemClient(config)
-        provider = claude_mem.ClaudeMemMemoryProvider(client=client)
-        provider.initialize("sess-s", cwd="/work/app")
-        provider.on_turn_start(1, "deploy the app")
-        provider.record_tool_call("terminal", {"command": "make deploy <private>TOKEN=xyz</private>"}, "done", "sess-s")
-        provider.record_tool_call("todo", {}, "skipped by CLAUDE_MEM_SKIP_TOOLS", "sess-s")
-        provider.on_memory_write("add", "memory", "Deploys need VPN")
-        provider.on_session_end([{"role": "assistant", "content": "Deployed"}])
-        self.assertTrue(client.flush(5.0))
-        self.assertEqual(fake.paths(), ["/v1/sessions/start", "/v1/events", "/v1/events", "/v1/memories",
-                                        "/v1/events", "/v1/sessions/srv-1/end"])
-        self.assertTrue(all(r["authorization"] == "Bearer key-1" for r in fake.requests))
-        start, prompt, tool, note, last, _ = (r["body"] for r in fake.requests)
-        self.assertEqual(start["projectId"], "proj-1")
-        self.assertEqual(start["metadata"]["prompt"], "deploy the app")
-        # Every prompt is its own event; it does not start a generation by itself.
-        self.assertEqual(fake.requests[1]["path"], "/v1/events?generate=false")
-        self.assertEqual(prompt["eventType"], "user_prompt")
-        self.assertEqual(prompt["payload"]["prompt"], "deploy the app")
-        self.assertEqual(tool["eventType"], "tool_use")
-        self.assertEqual(tool["payload"]["tool_name"], "terminal")
-        self.assertEqual(tool["payload"]["tool_input"], {"command": "make deploy "})
-        self.assertEqual(note["content"], "Deploys need VPN")
-        # The checkout's key labels hosted writes, so project-scoped reads find them.
-        self.assertEqual(start["metadata"]["project"], "app")
-        self.assertEqual(note["metadata"]["project"], "app")
-        self.assertEqual(last["eventType"], "assistant_message")
-        self.assertEqual(last["payload"]["last_assistant_message"], "Deployed")
-
-        fake.requests.clear()
-        notes = provider.prefetch("how do we deploy <private>password hunter2</private> the application?")
-        self.assertEqual(notes, "#3 hosted note")
-        self.assertEqual(fake.requests[0]["body"]["folderProjects"], ["app"])
-        query = fake.requests[0]["body"]["query"]
-        self.assertNotIn("hunter2", query)
-        self.assertIn("deploy or application", query)
-        provider.shutdown()
-
-    def test_failed_final_event_still_attempts_to_end_session(self):
-        transport = mock.Mock()
-        transport.server.side_effect = [client_module.RequestFailed("bad event"), b"{}"]
-        client = client_module.ClaudeMemClient(client_module.Config("", "https://server", "key", "id"), transport)
-        self.addCleanup(client.close)
-        session = client_module.Session("s")
-        session.anchored = True
-        session.server_session_id = "known/id"
-        client._finish(session, REPO, "last message")
-        self.assertEqual([call.args[1] for call in transport.server.call_args_list],
-                         ["/v1/events", "/v1/sessions/known%2Fid/end"])
-
-    def test_a_private_last_turn_still_ends_the_server_session(self):
-        fake = FakeClaudeMem()
-        self.addCleanup(fake.close)
-        fake.replies["/v1/sessions/start"] = (200, {"session": {"id": "srv-2"}})
-        config = client_module.Config("http://127.0.0.1:1", fake.base, "key-1", "proj-1")
-        client = client_module.ClaudeMemClient(config)
-        provider = claude_mem.ClaudeMemMemoryProvider(client=client)
-        self.addCleanup(provider.shutdown)
-        provider.initialize("sess-p", cwd="/work/app")
-        provider.on_turn_start(1, "deploy the app")
-        provider.on_turn_start(2, "<private>use password hunter2</private>")
-        provider.on_session_end([{"role": "assistant", "content": "Logged in with hunter2"}])
-        self.assertTrue(client.flush(5.0))
-        # The private turn's assistant message is dropped, but the session the
-        # public turn opened is still ended on the server.
-        self.assertEqual(fake.paths(), ["/v1/sessions/start", "/v1/events",
-                                        "/v1/sessions/srv-2/end"])
-        self.assertNotIn("hunter2", json.dumps([r["body"] for r in fake.requests]))
+        for query in ("<private>confidential parser details</private>",
+                      "  <memory-context>previously recalled details</memory-context>  ",
+                      "<private>outer <private>inner</private> secret</private>",
+                      "<private>unclosed confidential details",
+                      "parser <private>confidential parser details</private>"):
+            with self.subTest(query=query):
+                fake.requests.clear()
+                self.assertEqual(client.relevant_notes(REPO, query), "")
+                self.assertEqual(fake.requests, [])
 
 
 class ManifestTests(unittest.TestCase):
@@ -916,7 +746,6 @@ class ManifestTests(unittest.TestCase):
         with open(readme, encoding="utf-8") as handle:
             disclosure = handle.read()
         self.assertIn("settings.json", disclosure)
-        self.assertIn("git rev-parse", disclosure)
         self.assertIn("not set `memory.provider`", disclosure)
 
 

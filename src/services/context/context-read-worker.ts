@@ -3,7 +3,6 @@ import { parentPort } from 'node:worker_threads';
 import { DB_PATH } from '../../shared/paths.js';
 import { getProjectContext } from '../../utils/project-name.js';
 import { ModeManager } from '../domain/ModeManager.js';
-import { resolveRuntimeContext } from '../hooks/runtime-selector.js';
 import { SQLITE_BUSY_TIMEOUT_MS, openReaderDatabase } from '../sqlite/connection.js';
 import { projectReadKeys } from '../sqlite/project-read-keys.js';
 import { getWorkStateEntries, scopeWorkStateEntries } from '../sqlite/work-state.js';
@@ -54,7 +53,6 @@ function keywordSearchReader(): SessionSearch {
 async function execute(request: ContextReadRequest): Promise<unknown> {
   switch (request.method) {
     case 'render':
-      if (resolveRuntimeContext().runtime !== 'worker') throw new Error('Context render reader only supports local SQLite');
       ModeManager.getInstance().useModeSnapshot(request.input.mode, request.input.globalMode);
       return generateContextWithStats(request.input.context, request.input.forHuman, { config: request.input.config });
     case 'readKeys':

@@ -6,7 +6,6 @@ import { workerHttpRequest } from '../../shared/worker-utils.js';
 import { loadFromFileOnce } from '../../shared/hook-settings.js';
 import { previewCodexSessionStartNoticeReserve, resolveSessionStartProjects } from '../../cli/handlers/context.js';
 import { hasDeprecatedCodexHooksFlag } from '../../services/integrations/CodexCliInstaller.js';
-import { resolveRuntimeContext } from '../../services/hooks/runtime-selector.js';
 import { shouldTrackProject } from '../../shared/should-track-project.js';
 import { MAX_LISTING_OFFSET } from '../../shared/listing-offset-cap.js';
 import { projectsQueryString } from '../../shared/project-list.js';
@@ -98,9 +97,8 @@ async function readCodexFileObservation(project: string, since: number, session:
 async function readCodexStartupPreview(checkoutProjects: string[], file: string, fact: string, root: string): Promise<Receipt['startupPreview']> {
   const settings = loadFromFileOnce();
   const cwd = process.cwd();
-  const runtime = resolveRuntimeContext();
-  if (runtime.runtime !== 'worker' || !shouldTrackProject(cwd)) return 'detail-missing';
-  const { projects } = await resolveSessionStartProjects(settings, checkoutProjects, runtime.runtime);
+  if (!shouldTrackProject(cwd)) return 'detail-missing';
+  const { projects } = await resolveSessionStartProjects(settings, checkoutProjects);
   if (!projects.length) return 'detail-missing';
   const reserveChars = previewCodexSessionStartNoticeReserve(settings);
   const scope = new URLSearchParams({ cwd, reserveChars: String(reserveChars) });

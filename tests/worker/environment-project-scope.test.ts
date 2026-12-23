@@ -193,10 +193,9 @@ describe('explicit environment inheritance (#4782)', () => {
     writeFileSync(join(dataDir, 'settings.json'), '{}');
     const file = join(childA, 'src', 'example.ts');
     writeFileSync(file, '// example fixture\n'.repeat(150));
-    const env = {
+    const env: Record<string, string | undefined> = {
       ...process.env,
       CLAUDE_MEM_DATA_DIR: dataDir,
-      CLAUDE_MEM_RUNTIME: 'worker',
       CLAUDE_MEM_PROJECT_ENVIRONMENTS: JSON.stringify([environment(childA, 'business-a', inherit)]),
     };
     delete env.CLAUDE_MEM_INTERNAL;
@@ -207,7 +206,7 @@ describe('explicit environment inheritance (#4782)', () => {
         import assert from 'node:assert/strict';
         const calls = [];
         const settings = {
-          CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_EXCLUDED_PROJECTS: '',
+          CLAUDE_MEM_EXCLUDED_PROJECTS: '',
           CLAUDE_MEM_CONTEXT_PROJECTS: 'current', CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'false',
           CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT: 'false', CLAUDE_MEM_SEMANTIC_INJECT: 'true',
           CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5', CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: 'index',
@@ -228,7 +227,7 @@ describe('explicit environment inheritance (#4782)', () => {
         const { sessionInitHandler, setSessionInitDependenciesForTesting } = await import('./src/cli/handlers/session-init.ts');
         const { fileContextHandler } = await import('./src/cli/handlers/file-context.ts');
         setSessionInitDependenciesForTesting({
-          loadFromFileOnce: () => settings, resolveRuntimeContext: () => ({ runtime: 'worker' }),
+          loadFromFileOnce: () => settings,
           executeWithWorkerFallback: request, isWorkerFallback: () => false,
         });
         const input = { sessionId: 'inheritance-hooks', cwd: ${JSON.stringify(childA)}, platform: 'claude-code' };

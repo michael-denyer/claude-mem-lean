@@ -36,10 +36,10 @@ type Transformers = Pick<typeof import('@huggingface/transformers'), 'AutoModel'
 /**
  * all-MiniLM-L6-v2, or another model from models.ts, via transformers.js,
  * in-process. all-MiniLM-L6-v2 is the model and dimensionality of Chroma's
- * default embedding function. The server still uses it by default.
+ * default embedding function.
  *
- * onnxruntime-node is pinned below 1.24 for Intel Macs; see the plugin
- * `overrides` in scripts/build-hooks.js.
+ * onnxruntime-node is pinned below 1.24 for Intel Macs; see
+ * DEPENDENCIES in runtime.ts.
  */
 export class LocalEmbedder implements Embedder {
   readonly modelId: string;
@@ -220,7 +220,7 @@ export class LocalEmbedder implements Embedder {
       let norm = 0;
       for (let d = 0; d < this.dims; d++) norm += v[d] * v[d];
       norm = Math.sqrt(norm);
-      // A zero/invalid model result cannot be normalized or stored in pgvector.
+      // A zero/invalid model result cannot be normalized or stored.
       // Reject here so callers use their existing keyword/no-vector fallback,
       // before an unusable embedding can fail an observation transaction.
       if (!Number.isFinite(norm) || norm === 0) {

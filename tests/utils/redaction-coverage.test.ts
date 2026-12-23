@@ -88,7 +88,7 @@ describe('custom patterns saved in settings.json', () => {
   });
 });
 
-describe('redactJsonStrings (server runtime event payloads)', () => {
+describe('redactJsonStrings', () => {
   it('redacts every string in a JSON payload, at any depth, and keeps its shape', () => {
     const payload = {
       tool_name: 'Bash',

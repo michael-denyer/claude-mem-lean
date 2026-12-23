@@ -8,7 +8,6 @@ import { activeContextStrings } from '../context-modes.js';
 import { ModeManager } from '../../domain/ModeManager.js';
 import { formatObservationTokenDisplay } from '../TokenCalculator.js';
 import { compactTime } from '../../../shared/timeline-formatting.js';
-import { formatContextReferenceId } from './id-display.js';
 
 export function renderAgentDayHeader(day: string): string[] {
   return [
@@ -19,15 +18,13 @@ export function renderAgentDayHeader(day: string): string[] {
 
 export function renderAgentTableRow(
   obs: Observation,
-  timeDisplay: string,
-  config: ContextConfig
+  timeDisplay: string
 ): string {
   const title = obs.title || activeContextStrings().untitled;
   const icon = ModeManager.getInstance().getTypeIcon(obs.type);
   const time = timeDisplay ? compactTime(timeDisplay) : '"';
-  const refId = formatContextReferenceId(obs.id, config);
 
-  return `${refId} ${time} ${icon} ${title}`;
+  return `${obs.id} ${time} ${icon} ${title}`;
 }
 
 export function renderAgentFullObservation(
@@ -41,9 +38,8 @@ export function renderAgentFullObservation(
   const icon = ModeManager.getInstance().getTypeIcon(obs.type);
   const time = timeDisplay ? compactTime(timeDisplay) : '"';
   const { readTokens, discoveryDisplay } = formatObservationTokenDisplay(obs, config);
-  const refId = formatContextReferenceId(obs.id, config);
 
-  output.push(`**${refId}** ${time} ${icon} **${title}**`);
+  output.push(`**${obs.id}** ${time} ${icon} **${title}**`);
   if (detailField) {
     output.push(detailField);
   }
@@ -64,12 +60,11 @@ export function renderAgentFullObservation(
 }
 
 export function renderAgentSummaryItem(
-  summary: { id: number | string; request: string | null },
+  summary: { id: number; request: string | null },
   formattedTime: string,
-  config: Pick<ContextConfig, 'fetchByIdSupported'> = {}
 ): string[] {
   return [
-    `S${formatContextReferenceId(summary.id, config)} ${summary.request || activeContextStrings().session} (${formattedTime})`,
+    `S${summary.id} ${summary.request || activeContextStrings().session} (${formattedTime})`,
   ];
 }
 

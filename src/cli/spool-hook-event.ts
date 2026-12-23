@@ -7,7 +7,6 @@ import { basename, dirname, join } from 'path';
 import { resolveDataDir } from '../shared/paths.js';
 import { sanitizeEnv } from '../supervisor/env-sanitizer.js';
 import { loadFromFileOnce } from '../shared/hook-settings.js';
-import { selectRuntime } from '../services/hooks/runtime-selector.js';
 import { resolveWorkerRuntimePath } from '../services/infrastructure/ProcessManager.js';
 import { REMOTE_SPOOL_PROTOCOL_VERSION, REMOTE_SPOOL_TIMEOUT_MS, REMOTE_SPOOL_REQUEST_TIMEOUT_MS, REMOTE_SPOOL_MAX_ENTRIES,
   usesRemoteHookSpool, remoteHookSpoolToken } from '../shared/hook-spool-remote.js';
@@ -217,7 +216,7 @@ export function nudgeWorkerToDrainHookSpool(): Promise<void> {
 /** Wait for the live handoffs and any metadata nudges started by this hook. */
 export async function settleHookSpoolNudges(): Promise<void> {
   await settleLiveObserverEvents();
-  if (!pendingNudge && !remoteUploadRequested && selectRuntime() === 'worker') {
+  if (!pendingNudge && !remoteUploadRequested) {
     const settings = loadFromFileOnce();
     if (usesRemoteHookSpool(getWorkerHost(), settings.CLAUDE_MEM_HOOK_SPOOL_TRANSPORT, settings.CLAUDE_MEM_WORKER_URL, settings.CLAUDE_MEM_WORKER_INGEST_TOKEN)
       && new HookSpool().hasEntries()) {

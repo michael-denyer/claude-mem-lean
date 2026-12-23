@@ -75,7 +75,6 @@ export async function startCaptureWorker() {
 
   setSessionInitDependenciesForTesting({
     loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false', CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5' }) as any,
-    resolveRuntimeContext: () => ({ runtime: 'worker' }),
     shouldTrackProject: () => true,
     getSessionInitRequestTimeoutMs: () => 10_000,
     executeWithWorkerFallback: request as any,

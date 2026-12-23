@@ -24,7 +24,7 @@ beforeEach(() => {
   workspace = mkdtempSync(join(tmpdir(), 'kiro-mcp-'));
   settings = spyOn(SettingsDefaultsManager, 'loadFromFile').mockReturnValue({
     ...SettingsDefaultsManager.getAllDefaults(),
-    CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false',
+    CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false',
     CLAUDE_MEM_GROK_BOT_INJECT_ENABLED: 'false',
   });
   resetHookSettingsCacheForTesting();

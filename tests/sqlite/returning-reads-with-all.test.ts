@@ -6,9 +6,7 @@ import { join, relative } from 'node:path';
 // System SQLite 3.37 (macOS 12, used by bun:sqlite there) throws
 // "SQL logic error" when a statement with RETURNING is read with `.get()`
 // (#5497). Every bun:sqlite RETURNING statement must be read with `.all()`.
-// Postgres code (`pool.query`) is not affected and is skipped.
 const SRC = join(import.meta.dir, '..', '..', 'src');
-const POSTGRES_DIRS = [join(SRC, 'storage', 'postgres'), join(SRC, 'server')];
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -34,7 +32,6 @@ function returningGetSites(text: string): string[] {
 describe('bun:sqlite RETURNING statements', () => {
   it('are read with .all(), never .get() (SQLite 3.37 throws on .get)', () => {
     const offenders = sourceFiles(SRC)
-      .filter((path) => !POSTGRES_DIRS.some((dir) => path.startsWith(dir)))
       .flatMap((path) => returningGetSites(readFileSync(path, 'utf8')).map((site) => `${relative(SRC, path)}: ${site}`));
     expect(offenders).toEqual([]);
   });

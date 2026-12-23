@@ -12,8 +12,6 @@ import { mainAgentRowSql } from '../../shared/subagent-predicate.js';
 import { poolSize, rankByStrength } from '../reinforcement/rank.js';
 import type {
   ContextConfig,
-  LocalObservation,
-  LocalSessionSummary,
   Observation,
   SessionSummary,
   SummaryTimelineItem,
@@ -97,7 +95,7 @@ export function queryObservationsMulti(
   config: ContextConfig,
   platformSource?: string,
   branchScope?: BranchScope | null,
-): LocalObservation[] {
+): Observation[] {
   // Opt-in ACT-R ranking (CLAUDE_MEM_REINFORCE_ALPHA > 0): fetch a wider
   // recency pool and let re-confirmed older observations climb into the
   // window. With alpha = 0 the pool is exactly the configured count and the
@@ -109,7 +107,7 @@ export function queryObservationsMulti(
   // Widen the window until it is full or the matching rows run out. Doubling
   // bounds the extra queries at log2(matching rows / wanted).
   let limit = wanted;
-  let pool: LocalObservation[];
+  let pool: Observation[];
   for (;;) {
     const rows = queryObservationsNewest(db, config, {
       limit,
@@ -153,7 +151,7 @@ export function queryObservationsNewest(
     /** Leave out rows made on another branch's unmerged commits. */
     branchScope?: BranchScope | null;
   }
-): LocalObservation[] {
+): Observation[] {
   const typeArray = Array.from(config.observationTypes);
   const typePlaceholders = typeArray.map(() => '?').join(',');
   const conceptArray = Array.from(config.observationConcepts);
@@ -163,7 +161,7 @@ export function queryObservationsNewest(
   // that resolves to no keys must not turn a project context into that feed.
   if (options.projects !== undefined && projects.length === 0) return [];
   if (projects.length > PROJECT_KEYS_PER_QUERY) {
-    const batches: LocalObservation[][] = [];
+    const batches: Observation[][] = [];
     for (let offset = 0; offset < projects.length; offset += PROJECT_KEYS_PER_QUERY) {
       batches.push(queryObservationsNewest(db, config, { ...options, projects: projects.slice(offset, offset + PROJECT_KEYS_PER_QUERY) }));
     }
@@ -238,7 +236,7 @@ export function queryObservationsNewest(
     ORDER BY ${asMs('o.created_at_epoch')} DESC, o.id DESC
   `);
   try {
-    return statement.all(...candidateParams, options.limit) as LocalObservation[];
+    return statement.all(...candidateParams, options.limit) as Observation[];
   } finally {
     statement.finalize();
   }
@@ -272,11 +270,11 @@ export function querySummariesMulti(
   config: ContextConfig,
   platformSource?: string,
   branchScope?: BranchScope | null,
-): LocalSessionSummary[] {
+): SessionSummary[] {
   if (projects.length === 0) return [];
   const limit = config.sessionCount + SUMMARY_LOOKAHEAD;
   if (projects.length > PROJECT_KEYS_PER_QUERY) {
-    const batches: LocalSessionSummary[][] = [];
+    const batches: SessionSummary[][] = [];
     for (let offset = 0; offset < projects.length; offset += PROJECT_KEYS_PER_QUERY) {
       batches.push(querySummariesMulti(db, projects.slice(offset, offset + PROJECT_KEYS_PER_QUERY), config, platformSource, branchScope));
     }
@@ -316,7 +314,7 @@ export function querySummariesMulti(
     ORDER BY ${asMs('ss.created_at_epoch')} DESC, ss.id DESC
   `);
   try {
-    return statement.all(...perKeyParams, limit) as LocalSessionSummary[];
+    return statement.all(...perKeyParams, limit) as SessionSummary[];
   } finally {
     statement.finalize();
   }

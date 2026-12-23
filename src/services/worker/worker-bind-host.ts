@@ -77,8 +77,8 @@ export function resolveWorkerBindHost(input: {
   }
 
   if (!configuredHostIsLoopback && !localApiTokenSet) {
-    // Warn, do not refuse to bind: docs/docker.md tells people to set
-    // CLAUDE_MEM_WORKER_HOST=0.0.0.0, and refusing would break that install.
+    // Warn, do not refuse to bind: refusing would break an install that already
+    // sets CLAUDE_MEM_WORKER_HOST=0.0.0.0.
     logger.warn(
       'SECURITY',
       'Worker bound to a non-loopback host with no CLAUDE_MEM_LOCAL_API_TOKEN — the full worker API, including provider API keys via GET /api/settings, is reachable from the network',

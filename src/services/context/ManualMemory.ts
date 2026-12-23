@@ -1,9 +1,9 @@
 import { manualMemoryTitle } from '../../shared/text-truncation.js';
 import { stripMemoryTags } from '../../utils/tag-stripping.js';
-import type { LocalObservation } from './types.js';
+import type { Observation } from './types.js';
 
 /** Only automatic context gets a sanitized copy. Explicit searches retain the saved text. */
-export function observationsForInjection<Row extends LocalObservation>(rows: Row[]): Row[] {
+export function observationsForInjection<Row extends Observation>(rows: Row[]): Row[] {
   return rows.map((row): Row | null => {
     if (!row.memory_session_id?.startsWith('manual-')) return row;
     const text = row.narrative ?? '';

@@ -11,7 +11,7 @@ import {
 import {
   isLocalhost,
   parseHostWithoutPort,
-} from '../../../server/middleware/request-auth-helpers.js';
+} from '../../server/request-auth-helpers.js';
 import { logger } from '../../../utils/logger.js';
 import {
   isLocalhostOrigin,

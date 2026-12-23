@@ -1,7 +1,6 @@
 import type { BranchHead } from '../../utils/git-head.js';
 import type { BranchScope } from '../git/branch-visibility.js';
 
-
 export interface ContextInput {
   session_id?: string;
   transcript_path?: string;
@@ -77,18 +76,10 @@ export interface ContextConfig {
    */
   branchScopedMemory?: boolean;
 
-  /**
-   * Whether observation refs in the inject panel can be fetched by id.
-   * When false (server runtime, where ids are Postgres UUIDs), refs are
-   * abbreviated to an 8-char prefix (display-only) and the legend points to
-   * observation_search. Defaults to true (full id shown) when omitted.
-   */
-  fetchByIdSupported?: boolean;
 }
 
 export interface Observation {
-  // A numeric SQLite id, or the server's string id in server runtime.
-  id: number | string;
+  id: number;
   memory_session_id: string;
   /** Observed host session identity, used to resolve its transcript. */
   content_session_id?: string | null;
@@ -110,8 +101,7 @@ export interface Observation {
 }
 
 export interface SessionSummary {
-  // A numeric SQLite id, or the server's string id in server runtime.
-  id: number | string;
+  id: number;
   memory_session_id: string;
   platform_source?: string;
   request: string | null;
@@ -124,10 +114,6 @@ export interface SessionSummary {
   created_at_epoch: number;
   project?: string;
 }
-
-/** Rows read from the local SQLite database always carry numeric ids. */
-export type LocalObservation = Observation & { id: number };
-export type LocalSessionSummary = SessionSummary & { id: number };
 
 export interface SummaryTimelineItem extends SessionSummary {
   displayEpoch: number;

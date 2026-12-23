@@ -27,8 +27,6 @@ describe('Windsurf MCP identity through the shared capture path', () => {
   let requests: string[];
   let workerEvents: Array<{ tool_name: string; native_tool_name?: string; nativeToolName?: string }>;
   let remoteEvents: SpooledObservationPayload[];
-  let serverEvents: Array<{ payload: { tool_name: string } }>;
-  let serverStatus: number;
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -36,7 +34,7 @@ describe('Windsurf MCP identity through the shared capture path', () => {
     cwdSpy = spyOn(process, 'cwd').mockReturnValue(workspace);
     settings = spyOn(SettingsDefaultsManager, 'loadFromFile').mockReturnValue({
       ...SettingsDefaultsManager.getAllDefaults(),
-      CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false',
+      CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false',
       CLAUDE_MEM_GROK_BOT_INJECT_ENABLED: 'false',
     });
     resetHookSettingsCacheForTesting();
@@ -52,18 +50,12 @@ describe('Windsurf MCP identity through the shared capture path', () => {
     requests = [];
     workerEvents = [];
     remoteEvents = [];
-    serverEvents = [];
-    serverStatus = 200;
     // Every request is intercepted, with observation handoffs entering the real
     // local SQLite/RAM ingestion. No worker or provider process is launched.
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       const route = new URL(String(url)).pathname;
       requests.push(route);
       const body = JSON.parse(String(init?.body));
-      if (route === '/v1/events') {
-        serverEvents.push(body);
-        return Response.json({ event: { id: 'fixture-event', projectId: 'fixture-project', serverSessionId: null } }, { status: serverStatus });
-      }
       if (route === '/api/spool/ingest') {
         const entry = normalizeRemoteSpoolEntry(remoteSpoolEnvelopeSchema.parse(body).entry);
         expect(entry.kind).toBe('observation');
@@ -101,21 +93,18 @@ describe('Windsurf MCP identity through the shared capture path', () => {
     });
   }
 
-  function configureCapture(runtime: 'worker' | 'server', skipTools: string,
+  function configureCapture(skipTools: string,
     overrides: Partial<ReturnType<typeof SettingsDefaultsManager.getAllDefaults>> = {}) {
     settings.mockReturnValue({
       ...SettingsDefaultsManager.getAllDefaults(),
-      CLAUDE_MEM_RUNTIME: runtime, CLAUDE_MEM_SKIP_TOOLS: skipTools,
+      CLAUDE_MEM_SKIP_TOOLS: skipTools,
       CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false', CLAUDE_MEM_GROK_BOT_INJECT_ENABLED: 'false',
-      CLAUDE_MEM_SERVER_URL: 'http://127.0.0.1:1',
-      CLAUDE_MEM_SERVER_API_KEY: 'fixture-key', CLAUDE_MEM_SERVER_PROJECT_ID: 'fixture-project',
       ...overrides,
     });
     resetHookSettingsCacheForTesting();
   }
 
-  async function capture(runtime: 'worker' | 'server', input: ReturnType<typeof nativeCall>) {
-    if (runtime === 'server') return observationHandler.execute(input);
+  async function capture(input: ReturnType<typeof nativeCall>) {
     return ingestObservation({ contentSessionId: input.sessionId,
       platformSource: input.platform, cwd: input.cwd, toolName: input.toolName!,
       nativeToolName: input.nativeToolName,
@@ -167,7 +156,7 @@ describe('Windsurf MCP identity through the shared capture path', () => {
   });
 
   it('preserves the exact native name through the live worker handoff', async () => {
-    configureCapture('worker', 'search');
+    configureCapture('search');
     for (const tool of ['search', 'search__issues']) {
       await observationHandler.execute(nativeCall('corp__github', tool));
       await settleHookSpoolNudges();
@@ -184,7 +173,7 @@ describe('Windsurf MCP identity through the shared capture path', () => {
   });
 
   it('preserves the exact native name through the remote worker envelope', async () => {
-    configureCapture('worker', 'search', {
+    configureCapture('search', {
       CLAUDE_MEM_HOOK_SPOOL_TRANSPORT: 'http', CLAUDE_MEM_WORKER_INGEST_TOKEN: 'fixture-token',
     });
     for (const tool of ['search', 'search__issues']) {
@@ -201,88 +190,54 @@ describe('Windsurf MCP identity through the shared capture path', () => {
     expect(message.tool_name).toBe('mcp__corp__github__search__issues');
   });
 
-  it('retains the native name when a server failure falls back to the worker', async () => {
-    configureCapture('server', '');
-    serverStatus = 503;
-    // The hook has its settings snapshot; the worker reads its current setting
-    // independently when the fallback reaches ingestion.
-    settings.mockReturnValue({ ...loadFromFileOnce(), CLAUDE_MEM_SKIP_TOOLS: 'search' });
-    await observationHandler.execute(nativeCall('corp__github', 'search'));
-    await settleHookSpoolNudges();
-    expect(requests).toEqual(['/v1/events', '/api/sessions/observations']);
-    expect(workerEvents[0]).toMatchObject({ tool_name: 'mcp__corp__github__search', native_tool_name: 'search' });
+  it('preserves native bare-name exclusions', async () => {
+    configureCapture(' SEARCH , Search__Issues ');
+    for (const server of ['github', 'docs', 'corp__github', undefined]) {
+      for (const tool of ['search', 'search__issues']) {
+        const input = nativeCall(server, tool);
+        // Older clients send only the bare tool name, without the new field.
+        if (server === undefined) delete input.nativeToolName;
+        const result = await capture(input);
+        expect(result).toMatchObject({ status: 'skipped', reason: 'tool_excluded' });
+      }
+    }
+    expect(requests).toEqual([]);
     expect(manager.getMessageBuffer().getPendingCount(sessionId)).toBe(0);
   });
 
-  for (const runtime of ['worker', 'server'] as const) {
-    it(`preserves native bare-name exclusions in the ${runtime} capture path`, async () => {
-      configureCapture(runtime, ' SEARCH , Search__Issues ');
-      for (const server of ['github', 'docs', 'corp__github', undefined]) {
-        for (const tool of ['search', 'search__issues']) {
-          const input = nativeCall(server, tool);
-          // Older clients send only the bare tool name, without the new field.
-          if (server === undefined) delete input.nativeToolName;
-          const result = await capture(runtime, input);
-          if (runtime === 'worker') {
-            expect(result).toMatchObject({ status: 'skipped', reason: 'tool_excluded' });
-          }
-        }
-      }
-      expect(requests).toEqual([]);
-      expect(manager.getMessageBuffer().getPendingCount(sessionId)).toBe(0);
-    });
+  it('keeps qualified exclusions specific to their MCP server', async () => {
+    configureCapture(' MCP__GITHUB__Search ');
+    const result = await capture(nativeCall('github', 'search'));
+    expect(result).toMatchObject({ status: 'skipped', reason: 'tool_excluded' });
+    expect(requests).toEqual([]);
+    expect(manager.getMessageBuffer().getPendingCount(sessionId)).toBe(0);
 
-    it(`keeps qualified exclusions specific to their MCP server in ${runtime} capture`, async () => {
-      configureCapture(runtime, ' MCP__GITHUB__Search ');
-      const result = await capture(runtime, nativeCall('github', 'search'));
-      if (runtime === 'worker') {
-        expect(result).toMatchObject({ status: 'skipped', reason: 'tool_excluded' });
-      }
-      expect(requests).toEqual([]);
-      expect(manager.getMessageBuffer().getPendingCount(sessionId)).toBe(0);
+    for (const tool of ['search', 'mcp__github__search']) {
+      await capture(nativeCall('docs', tool));
+    }
+    const expectedNames = ['mcp__docs__search', 'mcp__docs__mcp__github__search'];
+    const messages = Array.from({ length: 2 }, () => manager.getMessageBuffer().claimNextMatching(sessionId, () => true)!);
+    expect(messages.map(message => message.tool_name)).toEqual(expectedNames);
+  });
 
-      for (const tool of ['search', 'mcp__github__search']) {
-        await capture(runtime, nativeCall('docs', tool));
-      }
-      const expectedNames = ['mcp__docs__search', 'mcp__docs__mcp__github__search'];
-      if (runtime === 'server') {
-        expect(requests).toEqual(['/v1/events', '/v1/events']);
-        expect(serverEvents.map(event => event.payload.tool_name)).toEqual(expectedNames);
-      } else {
-        const messages = Array.from({ length: 2 }, () => manager.getMessageBuffer().claimNextMatching(sessionId, () => true)!);
-        expect(messages.map(message => message.tool_name)).toEqual(expectedNames);
-      }
-    });
+  it('does not treat a suffix of a native tool name as an exclusion', async () => {
+    configureCapture('issues, mcp__github__search');
+    await capture(nativeCall('github', 'search__issues'));
+    const message = manager.getMessageBuffer().claimNextMatching(sessionId, () => true)!;
+    expect(message.tool_name).toBe('mcp__github__search__issues');
+  });
 
-    it(`does not treat a suffix of a native tool name as an exclusion in ${runtime} capture`, async () => {
-      configureCapture(runtime, 'issues, mcp__github__search');
-      await capture(runtime, nativeCall('github', 'search__issues'));
-      if (runtime === 'server') {
-        expect(requests).toEqual(['/v1/events']);
-        expect(serverEvents.map(event => event.payload.tool_name)).toEqual(['mcp__github__search__issues']);
-      } else {
-        const message = manager.getMessageBuffer().claimNextMatching(sessionId, () => true)!;
-        expect(message.tool_name).toBe('mcp__github__search__issues');
-      }
-    });
-
-    it(`leaves other hosts' qualified-name matching unchanged in ${runtime} capture`, async () => {
-      configureCapture(runtime, 'search');
-      const otherSessionId = store.createSDKSession('cursor-native', 'project', 'Investigate this issue.', undefined, 'cursor');
-      store.saveUserPrompt('cursor-native', 1, 'Investigate this issue.', otherSessionId);
-      try {
-        await capture(runtime, { sessionId: 'cursor-native', platform: 'cursor', cwd: workspace,
-          toolName: 'mcp__github__search', toolInput: { query: 'existing fix' }, toolResponse: 'Previous investigation details.' });
-        if (runtime === 'server') {
-          expect(requests).toEqual(['/v1/events']);
-          expect(serverEvents.map(event => event.payload.tool_name)).toEqual(['mcp__github__search']);
-        } else {
-          const message = manager.getMessageBuffer().claimNextMatching(otherSessionId, () => true)!;
-          expect(message.tool_name).toBe('mcp__github__search');
-        }
-      } finally {
-        manager.discardBufferedWork(otherSessionId);
-      }
-    });
-  }
+  it("leaves other hosts' qualified-name matching unchanged", async () => {
+    configureCapture('search');
+    const otherSessionId = store.createSDKSession('cursor-native', 'project', 'Investigate this issue.', undefined, 'cursor');
+    store.saveUserPrompt('cursor-native', 1, 'Investigate this issue.', otherSessionId);
+    try {
+      await capture({ sessionId: 'cursor-native', platform: 'cursor', cwd: workspace,
+        toolName: 'mcp__github__search', toolInput: { query: 'existing fix' }, toolResponse: 'Previous investigation details.' });
+      const message = manager.getMessageBuffer().claimNextMatching(otherSessionId, () => true)!;
+      expect(message.tool_name).toBe('mcp__github__search');
+    } finally {
+      manager.discardBufferedWork(otherSessionId);
+    }
+  });
 });

@@ -24,7 +24,6 @@ import { flushResponseThen } from './flushResponseThen.js';
 import { getUptimeSeconds } from '../../shared/uptime.js';
 import { dependencyStatusLabels, snapshotDependencyHealth, type DependencyHealthSnapshot, type DependencyStatus } from '../../shared/dependency-health.js';
 import { globalRateLimitStore } from '../worker/RateLimitStore.js';
-import type { ObservationQueueHealth, ObservationQueueHealthLaneSnapshot } from '../../server/queue/queue-health-types.js';
 import { clearWindowsListenSocketInherit } from '../../shared/windows-listen-socket.js';
 import { TERMINAL_INIT_PHASES, type InitPhaseSource, type InitPhaseState } from './init-phase.js';
 import { RUNTIME_SKILLS } from '../../shared/runtime-skills.js';
@@ -120,8 +119,8 @@ export interface ServerOptions {
   getInitializationComplete: () => boolean;
   /**
    * Boot progress for GET /api/ready (the worker's InitPhaseTracker). Absent
-   * (server runtime, tests) ⇒ the phase is derived from
-   * getInitializationComplete(): `ready` or `starting`, re-checked on each ping.
+   * (tests) ⇒ the phase is derived from getInitializationComplete(): `ready` or
+   * `starting`, re-checked on each ping.
    */
   initPhaseSource?: InitPhaseSource;
   /** Test hook: /api/ready keep-alive cadence. Default 2000 ms. */
@@ -132,51 +131,24 @@ export interface ServerOptions {
   onShutdown: (reason?: 'stop' | 'restart') => Promise<void>;
   onRestart: () => Promise<void>;
   workerPath: string;
-  runtime?: string;
   memorySearch?: true;
   getAiStatus: () => AiStatus;
   getDependencyHealth?: () => DependencyHealthSnapshot;
   getMeaningSearchStatus?: () => Promise<MeaningSearchStatus> | undefined;
-  preBodyParserRoutes?: RouteHandler[];
-  getQueueHealth?: () => ObservationQueueHealth | null | Promise<ObservationQueueHealth | null>;
-  // #2572 — when true, install a minimal set of hardening response headers
-  // (the same headers helmet's defaults emit) before any route runs. Opt-in so
-  // the in-plugin worker runtime is unchanged; the server runtime sets it.
-  securityHeaders?: boolean;
   /**
    * Local API token mode (#5141). When present, a guard runs before everything else
    * and refuses every request without the token, loopback too, except the exact
    * routes in shared/local-api-token.ts. A browser page opened with `?token=` keeps
-   * working: see createLocalApiTokenGuard. Absent (the default, and the server
-   * runtime's choice) ⇒ nothing is mounted and behavior is unchanged.
+   * working: see createLocalApiTokenGuard. Absent (the default) ⇒ nothing is
+   * mounted and behavior is unchanged.
    */
   localApiToken?: LocalApiTokenOptions;
   /**
-   * Worker only: trusted browser origins and Host names (plan-23 step 4). When
-   * present, a DNS-rebinding Host check runs before CORS, and CORS also admits
-   * same-host and explicitly allowlisted origins. The server runtime leaves it
-   * unset: it authenticates with API keys and serves public DNS names.
+   * Trusted browser origins and Host names (plan-23 step 4). When present, a
+   * DNS-rebinding Host check runs before CORS, and CORS also admits same-host
+   * and explicitly allowlisted origins.
    */
   originPolicy?: WorkerOriginPolicy;
-}
-
-// #2572 — hand-rolled security headers.
-//
-// We deliberately do NOT add `helmet` as a dependency: it is not currently in
-// package.json, and the only headers we need for the server runtime are a small
-// static set that helmet itself emits by default. Hand-rolling them keeps the
-// dependency surface (and the esbuild bundle) unchanged while still closing the
-// hardening gap. If helmet is ever added for richer policy, this can delegate.
-export function applySecurityHeaders(res: Response): void {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('X-DNS-Prefetch-Control', 'off');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-  res.setHeader('Origin-Agent-Cluster', '?1');
-  // Helmet removes this fingerprinting header by default.
-  res.removeHeader('X-Powered-By');
 }
 
 /**
@@ -184,37 +156,11 @@ export function applySecurityHeaders(res: Response): void {
  * know the worker is up, the installer and the port logic identify the worker
  * by it, and it is the one route the local API token exempts
  * (shared/local-api-token.ts). So it publishes the state a probe reads, not
- * the deployment's internals. #6195 drew the same line for `/v1/info`; here
- * the internals are the provider auth method (whether authentication is
- * configured at all), the queue backend's address and key namespace, error
- * text, and the absolute paths of the worker and each dependency's resolved
- * executable.
+ * the deployment's internals: the provider auth method (whether authentication
+ * is configured at all), error text, and the absolute paths of the worker and
+ * each dependency's resolved executable.
  * Those stay on the loopback-only `/api/admin/doctor`.
  */
-/**
- * The queue answer a probe reads: the engine, Redis's up/down status (the
- * probe answers 503 when Redis is down, so a prober needs to see that Redis is
- * the cause) and the per-lane counts. Never the backend's host, port, mode or
- * key prefix, and never error text, which can quote the address: a Redis
- * error and a lane's `unavailableReason` both stay on the doctor route.
- */
-function probeQueueHealth(
-  queue: ObservationQueueHealth | null,
-): {
-  engine: 'bullmq';
-  redis: { status: ObservationQueueHealth['redis']['status'] };
-  lanes?: Array<Omit<ObservationQueueHealthLaneSnapshot, 'unavailableReason'>>;
-} | null {
-  if (!queue) return null;
-  return {
-    engine: queue.engine,
-    redis: { status: queue.redis.status },
-    ...(queue.lanes
-      ? { lanes: queue.lanes.map(({ unavailableReason: _unavailableReason, ...lane }) => lane) }
-      : {}),
-  };
-}
-
 /**
  * The dependency rows a probe reads. `message` is the fixed public label for
  * the status (the words `claude-mem status` prints), not the recorded error:
@@ -276,14 +222,11 @@ export class Server {
     this.options = options;
     this.app = express();
     this.app.disable('x-powered-by');
-    // Position zero is load-bearing: /api/auth/*splat (setupPreBodyParserRoutes),
-    // the express.static mount (setupMiddleware), /api/admin/* (setupCoreRoutes)
-    // and every route registered later all mount after this point. Anything
-    // mounted afterwards leaves earlier routes uncovered.
+    // Position zero is load-bearing: the express.static mount (setupMiddleware),
+    // /api/admin/* (setupCoreRoutes) and every route registered later all mount
+    // after this point. Anything mounted afterwards leaves earlier routes uncovered.
     this.setupLocalApiTokenGuard();
-    this.setupSecurityHeaders();
     this.setupCors();
-    this.setupPreBodyParserRoutes();
     this.setupMiddleware();
     this.setupCoreRoutes();
   }
@@ -404,10 +347,9 @@ export class Server {
 
   private setupMiddleware(): void {
     // Idle-exit request tracking, ahead of the body parsers and every route
-    // registered from here on. The local API token guard, security headers,
-    // host/CORS guards and the /api/auth routes mount before it (position
-    // zero belongs to the token guard), so a request that only they answer
-    // is not counted; none of those stays open.
+    // registered from here on. The local API token guard and the host/CORS
+    // guards mount before it (position zero belongs to the token guard), so a
+    // request that only they answer is not counted; none of those stays open.
     this.app.use((_req: Request, res: Response, next: () => void) => {
       this.trackRequestActivity(res);
       next();
@@ -423,16 +365,6 @@ export class Server {
     this.app.use(createLocalApiTokenGuard(this.options.localApiToken));
   }
 
-  private setupSecurityHeaders(): void {
-    if (!this.options.securityHeaders) {
-      return;
-    }
-    this.app.use((_req: Request, res: Response, next: () => void) => {
-      applySecurityHeaders(res);
-      next();
-    });
-  }
-
   private setupCors(): void {
     if (this.options.originPolicy) {
       this.app.use(createWorkerHostGuard(this.options.originPolicy));
@@ -441,10 +373,6 @@ export class Server {
       this.app.use(createForeignPageDeleteGuard(this.options.originPolicy));
     }
     this.app.use(createCorsMiddleware(this.options.originPolicy));
-  }
-
-  private setupPreBodyParserRoutes(): void {
-    this.options.preBodyParserRoutes?.forEach(handler => handler.setupRoutes(this.app));
   }
 
   /**
@@ -537,18 +465,12 @@ export class Server {
   }
 
   private setupCoreRoutes(): void {
-    this.app.get('/api/health', async (_req: Request, res: Response) => {
-      const queueHealth = this.options.getQueueHealth
-        ? await this.options.getQueueHealth()
-        : null;
-      const queueDegraded = queueHealth?.engine === 'bullmq' && queueHealth.redis.status === 'error';
+    this.app.get('/api/health', (_req: Request, res: Response) => {
       const dependencyHealth = this.options.getDependencyHealth
         ? this.options.getDependencyHealth()
         : snapshotDependencyHealth();
-      const probeQueue = probeQueueHealth(queueHealth);
-      res.status(queueDegraded ? 503 : 200).json({
-        status: queueDegraded ? 'degraded' : 'ok',
-        ...(this.options.runtime ? { runtime: this.options.runtime } : {}),
+      res.status(200).json({
+        status: 'ok',
         ...(this.options.memorySearch ? { capabilities: MEMORY_SEARCH_CAPABILITY } : {}),
         version: BUILT_IN_VERSION,
         uptime: getUptimeSeconds(this.startTime),
@@ -564,7 +486,6 @@ export class Server {
         ai: { provider: this.options.getAiStatus().provider },
         dependencies: probeDependencies(dependencyHealth),
         rateLimits: globalRateLimitStore.getMostRecentByWindow(),
-        ...(probeQueue ? { queue: probeQueue } : {}),
       });
     });
 
@@ -676,9 +597,6 @@ export class Server {
       const minutes = Math.floor((uptimeSeconds % 3600) / 60);
       const formattedUptime = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
       const meaningSearch = await this.options.getMeaningSearchStatus?.();
-      const queueHealth = this.options.getQueueHealth
-        ? await this.options.getQueueHealth()
-        : null;
 
       res.json({
         supervisor: {
@@ -697,7 +615,6 @@ export class Server {
           // answer. This route is loopback-only, so `worker status` can read it
           // here without publishing it to every peer on the network.
           ...(this.options.workerPath ? { workerPath: this.options.workerPath } : {}),
-          ...(queueHealth ? { queue: queueHealth } : {}),
           ...(meaningSearch ? { meaningSearch } : {}),
         },
       });

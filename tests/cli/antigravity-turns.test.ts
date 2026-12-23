@@ -23,7 +23,6 @@ import { spooledEntries, useTempHookSpoolDataDir } from '../helpers/temp-hook-sp
 import { fileHistoryQueryPaths } from '../../src/cli/handlers/file-context.js';
 import { extractObservationFileEvidence } from '../../src/services/worker/agents/ResponseProcessor.js';
 import type { SettingsDefaults } from '../../src/shared/SettingsDefaultsManager.js';
-import type { RuntimeContext } from '../../src/services/hooks/runtime-selector.js';
 import type { NormalizedHookInput } from '../../src/cli/types.js';
 
 // agy fires PreInvocation before every model call of a turn (#5078). Only the
@@ -190,7 +189,6 @@ describe('PreInvocation private prompts', () => {
     setSessionInitDependenciesForTesting({
       shouldTrackProject: () => true,
       loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'true' } as SettingsDefaults),
-      resolveRuntimeContext: () => ({ runtime: 'worker' } as RuntimeContext),
       getSessionInitRequestTimeoutMs: () => 12000,
       executeWithWorkerFallback: async (path, method, body) => {
         calls.push({ path, method, body });

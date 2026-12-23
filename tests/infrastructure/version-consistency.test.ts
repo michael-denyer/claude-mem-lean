@@ -69,7 +69,6 @@ describe('Version Consistency', () => {
       'plugin/.devin-plugin/plugin.json',
       'plugin/.qoder-plugin/plugin.json',
       'plugin/package.json',
-      'plugin/server-runtime/package.json',
     ]);
   });
 
@@ -122,7 +121,7 @@ describe('Version Consistency', () => {
   }
 
   // transcript-watcher.cjs carried the version only for telemetry, which this fork removed.
-  for (const bundle of ['worker-service.cjs', 'mcp-server.cjs', 'server-service.cjs']) {
+  for (const bundle of ['worker-service.cjs', 'mcp-server.cjs']) {
     it(`should have the release version injected into built ${bundle}`, () => {
       const bundlePath = path.join(projectRoot, 'plugin/scripts', bundle);
       expect(existsSync(bundlePath)).toBe(true);

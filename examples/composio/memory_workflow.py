@@ -119,7 +119,7 @@ async def run(composio, server, project, user_id):
     worker_keys = ("CLAUDE_MEM_DATA_DIR", "CLAUDE_MEM_WORKER_PORT", "CLAUDE_MEM_WORKER_HOST",
                    "CLAUDE_MEM_MODES_DIR", "CLAUDE_CONFIG_DIR", "DO_NOT_TRACK")
     env = {key: os.environ[key] for key in worker_keys if key in os.environ}
-    env.update(CLAUDE_MEM_RUNTIME="worker", CLAUDE_MEM_WORKER_AUTOSTART="false")
+    env.update(CLAUDE_MEM_WORKER_AUTOSTART="false")
     params = StdioServerParameters(command="node", args=[str(server)], env=env)
     async with asyncio.timeout(60):
         async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as memory:

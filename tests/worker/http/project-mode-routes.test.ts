@@ -85,7 +85,6 @@ describe('session-init hook', () => {
     setSessionInitDependenciesForTesting({
       shouldTrackProject: () => true,
       loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }) as any,
-      resolveRuntimeContext: () => ({ runtime: 'worker' }) as any,
       isWorkerFallback: () => false,
       executeWithWorkerFallback: (async (route: string, _method: string, body: Record<string, unknown>) => {
         if (route === '/api/sessions/init') bodies.push(body);

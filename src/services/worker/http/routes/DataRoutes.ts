@@ -80,8 +80,7 @@ const stringArrayLike = z.preprocess((value) => {
 // array is bounded because every id is a full row (narrative, facts, concepts,
 // file lists) on the way back — an unbounded list is a way to page the whole
 // table in one request. 100 matches the ceiling the adapters already advertise
-// (`pi-extension` maxItems, `recall-mcp-server` maxItems) and the server
-// `/v1/observations/batch` schema.
+// (`pi-extension` maxItems, `recall-mcp-server` maxItems).
 const OBSERVATIONS_BATCH_MAX_IDS = 100;
 
 const observationsBatchSchema = z.object({

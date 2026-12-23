@@ -54,7 +54,7 @@ async def memory_session(server: str, cwd: str):
     if not script.is_absolute() or not script.is_file() or not directory.is_dir() or not node:
         raise ValueError("Choose an absolute MCP script, an existing checkout and Node.js.")
     params = StdioServerParameters(command=node, args=[str(script)], cwd=str(directory.resolve()),
-        env={**os.environ, "CLAUDE_MEM_RUNTIME": "worker", "CLAUDE_MEM_WORKER_AUTOSTART": "false"})
+        env={**os.environ, "CLAUDE_MEM_WORKER_AUTOSTART": "false"})
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

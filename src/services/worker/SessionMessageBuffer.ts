@@ -64,7 +64,7 @@ export interface DrainOptions {
 
 /**
  * Per-session in-RAM observation buffer. This replaces the durable
- * `pending_messages` SQLite queue (and the BullMQ engine that mirrored it).
+ * `pending_messages` SQLite queue.
  *
  * Why in-RAM and not durable: a buffered message is one tool-use fragment fed
  * to a stateful, non-deterministic reducer (the memory agent batches N

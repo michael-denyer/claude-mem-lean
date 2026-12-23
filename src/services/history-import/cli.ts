@@ -64,7 +64,7 @@ export async function runHistoricalChatImport(args: string[]): Promise<void> {
     if (!values.apply) console.log('Preview complete. Add --apply to generate observations with a local Ollama model.');
     return;
   }
-  if (settings.CLAUDE_MEM_RUNTIME !== 'worker' || settings.CLAUDE_MEM_WORKER_URL.trim()) {
+  if (settings.CLAUDE_MEM_WORKER_URL.trim()) {
     throw new Error('Historical import writes to a local SQLite worker. Run this command on the machine holding the local database.');
   }
 

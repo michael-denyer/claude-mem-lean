@@ -107,8 +107,7 @@ const RULES_CONTEXT_PATH = path.join(homedir(), '.agents', 'rules', 'claude-mem-
 const HOOK_NAME = 'claude-mem';
 // agy hook timeouts are in SECONDS ("Execution timeout in seconds. Defaults to
 // 30"). The pre-#4196 installer wrote 10000 here as if it were milliseconds,
-// which agy read as ~2.7 hours instead of 10 seconds. The limit itself lives in
-// host-hook-limits.ts, where the server-runtime SessionStart budget reads it.
+// which agy read as ~2.7 hours instead of 10 seconds.
 const HOOK_TIMEOUT_SECONDS = ANTIGRAVITY_HOOK_TIMEOUT_MS / 1000;
 // PreToolUse/PostToolUse are the only events that use the grouped
 // { matcher, hooks } shape; the rest are flat handler arrays (agy 1.2.13

@@ -62,7 +62,7 @@ try {
   process.env.CLAUDE_MEM_WORKER_URL = `http://127.0.0.1:${address.port}`;
   const { projects, timelineSkip } = await resolveSessionStartProjects({
     CLAUDE_MEM_CONTEXT_PROJECTS: 'all', CLAUDE_MEM_EXCLUDED_PROJECTS: `${excludedPath},ignore-*`,
-  }, ['combined', 'current'], 'worker');
+  }, ['combined', 'current']);
   assert.deepEqual(projects, ['__proto__', 'legacy', 'current']);
   assert.equal(timelineSkip, null);
 

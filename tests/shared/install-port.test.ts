@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { getDefaultServerPort, getDefaultWorkerPort, getInstallPortOffset } from '../../src/shared/install-port.js';
+import { getDefaultWorkerPort, getInstallPortOffset } from '../../src/shared/install-port.js';
 
 describe('install port defaults', () => {
   let dataDir: string;
@@ -22,7 +22,6 @@ describe('install port defaults', () => {
     expect(first).toBe(getInstallPortOffset(dataDir, options));
     expect(getDefaultWorkerPort(dataDir, options)).toBeGreaterThanOrEqual(37700);
     expect(getDefaultWorkerPort(dataDir, options)).toBeLessThan(37800);
-    expect(getDefaultServerPort(dataDir, options)).toBe(37877 + first);
   });
 
 
@@ -44,7 +43,6 @@ describe('install port defaults', () => {
     writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ CLAUDE_MEM_WORKER_PORT: '37777' }));
 
     expect(getDefaultWorkerPort(dataDir, { platform: 'win32', uid: null })).toBe(37777);
-    expect(getDefaultServerPort(dataDir, { platform: 'win32', uid: null })).toBe(37954);
   });
 
   it('preserves the old Windows port offset when 37777 is saved as a JSON number', () => {
@@ -53,18 +51,5 @@ describe('install port defaults', () => {
     writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ CLAUDE_MEM_WORKER_PORT: 37777 }));
 
     expect(getDefaultWorkerPort(dataDir, { platform: 'win32', uid: null })).toBe(37777);
-    expect(getDefaultServerPort(dataDir, { platform: 'win32', uid: null })).toBe(37954);
-  });
-
-  it('preserves the legacy Windows server URL after the worker port changes', () => {
-    const options = { platform: 'win32' as const, uid: null };
-    const expectedWorkerPort = getDefaultWorkerPort(dataDir, options);
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
-      CLAUDE_MEM_WORKER_PORT: '39999',
-      CLAUDE_MEM_SERVER_URL: 'http://127.0.0.1:37954',
-    }));
-
-    expect(getDefaultWorkerPort(dataDir, options)).toBe(expectedWorkerPort);
-    expect(getDefaultServerPort(dataDir, options)).toBe(37954);
   });
 });

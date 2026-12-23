@@ -3,15 +3,13 @@ import { stripMemoryTags, TAG_NAMES } from '../utils/tag-stripping.js';
 
 /**
  * A session's opening prompt as a Sessions row serves it: `first_prompt` on GET /api/sessions, from the worker's
- * SQLite catalog (SessionStore.getSessionCatalog) and the server runtime's Postgres one (ServerViewerRoutes) alike. The
- * viewer names a session by it when the session has no custom title and no summary, labelled "First prompt"
- * (sessionName in src/ui/viewer/utils/sessions.ts). It is the session's first prompt as recorded; the app does not
+ * SQLite catalog (SessionStore.getSessionCatalog). The viewer names a session by it when the session has no custom title
+ * and no summary, labelled "First prompt" (sessionName in src/ui/viewer/utils/sessions.ts). It is the session's first prompt as recorded; the app does not
  * record who typed it, so it can be an agent's instructions as well as a person's words.
  */
 
 /**
- * The longest opening prompt a row carries, in characters: a title's length, the cut the server runtime's sessions
- * route already made when it showed the prompt as a title (reused, not a new limit). A stored prompt can be 4,000
+ * The longest opening prompt a row carries, in characters: a title's length. A stored prompt can be 4,000
  * characters (MAX_STORED_PROMPT_CHARS), so without it a 100-row page would carry up to 400 KB of prompt text that a row
  * never shows. A longer prompt is cut with "…", so the row says it was cut.
  */
@@ -24,7 +22,7 @@ const OPEN_MEMORY_TAG = new RegExp(`<(?:${TAG_NAMES.join('|')})(?=[\\s>/])`, 'i'
  * A stored prompt with nothing private left in it. Today the worker strips a session's opening prompt of its memory
  * tags before storing it (`sdk_sessions.user_prompt`, through normalizeStoredPromptText), but older rows, imports and
  * synced copies may still hold them. So a catalog query reads the whole stored prompt, up to MAX_STORED_PROMPT_CHARS
- * (the SQLite store's own cap, which the server runtime's read reuses), and this removes every balanced memory block
+ * (the store's own cap), and this removes every balanced memory block
  * (stripMemoryTags), then drops everything from a tag still open, which a cut can leave inside a block.
  */
 export function promptWithoutMemoryTags(stored: string): string {

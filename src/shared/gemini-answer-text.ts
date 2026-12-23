@@ -17,9 +17,6 @@ export interface GeminiPart {
  * A response whose every part is reasoning has no answer at all; returning ''
  * lets the caller report the empty response it is, instead of storing
  * deliberation as an observation.
- *
- * Shared by the worker's GeminiProvider and the server runtime's
- * GeminiObservationProvider, which may not import from each other.
  */
 export function readGeminiAnswerText(parts: GeminiPart[] | undefined): string {
   if (!Array.isArray(parts)) return '';

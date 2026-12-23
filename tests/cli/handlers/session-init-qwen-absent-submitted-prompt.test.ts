@@ -81,7 +81,6 @@ describe('sessionInitHandler Qwen sends with no submitted_prompt field', () => {
     setSessionInitDependenciesForTesting({
       shouldTrackProject: () => true,
       loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }),
-      resolveRuntimeContext: () => ({ runtime: 'worker' }),
       isWorkerFallback: () => false,
       readHookEnvironment: () => hookEnvironment,
       executeWithWorkerFallback: async (apiPath: string, method: string, body: unknown) => {
@@ -153,7 +152,6 @@ describe('Qwen session prompts through the real session routes', () => {
       setSessionInitDependenciesForTesting({
         shouldTrackProject: () => true,
         loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }),
-        resolveRuntimeContext: () => ({ runtime: 'worker' }),
         isWorkerFallback: () => false,
         readHookEnvironment: () => hookEnvironment,
         executeWithWorkerFallback: async (apiPath: string, method: string, body: unknown) => {

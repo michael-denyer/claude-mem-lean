@@ -29,7 +29,6 @@ import {
 } from '../install/setup-runtime.js';
 import { formatUsageSummaryLines, readUsageSummary } from '../install/usage-summary.js';
 import { playBanner } from '../banner.js';
-import { normalizeRuntimeFlag } from './server-runtime-setup.js';
 import { ErrorSeverity } from '../install/error-taxonomy.js';
 import {
   clearLastInstallError,
@@ -1141,13 +1140,6 @@ export function mergeSettings(
 }
 
 type ProviderId = 'claude' | 'codex' | 'gemini' | 'openrouter' | 'openai-compatible' | 'host';
-// Phase 1d: Persisted DB literals (`server_beta_schema_migrations`, job_type
-// enums, `server-beta-worker` lockedBy marker) are intentionally preserved in
-// the source code; runtime-selector dual-accepts both `'server'` and
-// `'server-beta'` settings values, but the installer writes the new canonical
-// form `'server'` going forward (settings keys: CLAUDE_MEM_SERVER_{URL,
-// API_KEY,PROJECT_ID}).
-type RuntimeId = 'worker' | 'server';
 
 /** Read only persisted values: environment secrets must never be copied to disk. */
 function readPersistedInstallerSettings(): Record<string, unknown> {
@@ -1178,149 +1170,6 @@ function resolveClaudeAuthMethod(): 'subscription' | 'api-key' | 'gateway' {
   if (env.ANTHROPIC_BASE_URL?.trim()) return 'gateway';
   if (env.ANTHROPIC_API_KEY?.trim()) return 'api-key';
   return 'subscription';
-}
-
-const DEFAULT_SERVER_RUNTIME_BASE_URL = 'http://127.0.0.1:37877';
-
-function requireSupportedRuntime(selectedIDEs: string[], runtime: RuntimeId): void {
-  if (runtime === 'server' && selectedIDEs.some(id => id === 'pi' || id === 'dsh')) {
-    log.error('Pi and DeepSeek Harness currently require --runtime worker.');
-    process.exit(1);
-  }
-}
-
-async function promptRuntime(options: InstallOptions, selectedIDEs: string[]): Promise<RuntimeId> {
-  if (options.update && options.runtime === undefined) {
-    // Older installs used the worker before this setting existed. In particular,
-    // do not run server bootstrap again: that can replace a saved URL or key.
-    const stored = readPersistedInstallerSettings().CLAUDE_MEM_RUNTIME;
-    const runtime = normalizeRuntimeFlag(typeof stored === 'string' ? stored : 'worker');
-    if (runtime !== null) {
-      requireSupportedRuntime(selectedIDEs, runtime);
-      return runtime;
-    }
-    // An unrecognised runtime still needs the ordinary selection/validation.
-  }
-  // #2543 — non-interactive runtime selection via `--runtime`. When the flag is
-  // present we never prompt and never fall back to the worker path: we resolve
-  // the requested runtime deterministically and, for the server runtime, plan +
-  // execute the server-specific setup (Docker stack, key gen, IDE MCP config).
-  if (options.runtime !== undefined) {
-    const requested = normalizeRuntimeFlag(options.runtime);
-    if (requested === null) {
-      log.error(`Unknown --runtime: ${options.runtime}. Allowed: worker, server`);
-      process.exit(1);
-    }
-    requireSupportedRuntime(selectedIDEs, requested);
-    if (requested === 'server') {
-      await setupServerRuntimeNonInteractive(options);
-      return 'server';
-    }
-    mergeSettings({ CLAUDE_MEM_RUNTIME: 'worker' });
-    return 'worker';
-  }
-
-  if (!isInteractive) {
-    mergeSettings({ CLAUDE_MEM_RUNTIME: 'worker' });
-    return 'worker';
-  }
-
-  const selected = await p.select<RuntimeId>({
-    message: 'Which runtime should claude-mem start after install?',
-    options: [
-      { value: 'worker', label: 'Worker', hint: 'stable compatibility path' },
-      { value: 'server', label: 'Server (beta)', hint: 'REST V1, API keys, team-ready storage' },
-    ],
-    initialValue: 'worker',
-  });
-
-  // @clack/prompts 1.8: isCancel narrows to unique CANCEL_SYMBOL, not generic symbol.
-  if (p.isCancel(selected) || typeof selected === 'symbol') {
-    p.cancel('Installation cancelled.');
-    process.exit(0);
-  }
-
-  requireSupportedRuntime(selectedIDEs, selected);
-  mergeSettings({
-    CLAUDE_MEM_RUNTIME: selected,
-  });
-
-  if (selected === 'server') {
-    await maybeBootstrapServerApiKey();
-  }
-  return selected;
-}
-
-// #2543 — set up the server runtime non-interactively. Docker stack bring-up
-// is config-only here (we log the command an operator must run / a CI
-// provisioner executes); key generation reuses the same bootstrap path as the
-// interactive flow (createServerApiKey via server-bootstrap), and the IDE MCP
-// config target is recorded in settings so hooks resolve the server runtime.
-async function setupServerRuntimeNonInteractive(options: InstallOptions): Promise<void> {
-  const serverBaseUrl = (options.serverUrl ?? '').trim() || DEFAULT_SERVER_RUNTIME_BASE_URL;
-
-  mergeSettings({ CLAUDE_MEM_RUNTIME: 'server', CLAUDE_MEM_SERVER_URL: serverBaseUrl });
-
-  log.info(
-    'Server runtime selected. Bring up the bundled stack with '
-      + '`docker compose up -d postgres valkey claude-mem-server claude-mem-worker` '
-      + `(pg + redis/valkey). The server listens at ${serverBaseUrl}.`,
-  );
-
-  // The server mounts its MCP endpoint at `<baseUrl>/v1/mcp` over HTTP (vs. the
-  // worker's stdio transport); trailing slashes are trimmed so we never emit
-  // `http://host//v1/mcp`.
-  log.info(
-    `IDE MCP config target for the server runtime: http ${serverBaseUrl.replace(/\/+$/, '')}/v1/mcp`,
-  );
-
-  await maybeBootstrapServerApiKey();
-}
-
-async function maybeBootstrapServerApiKey(): Promise<void> {
-  // Only attempt if Postgres is configured. Without DATABASE_URL we cannot
-  // reach the api_keys table — the operator must configure the server first
-  // and rerun `claude-mem server keys rotate`.
-  if (!process.env.CLAUDE_MEM_SERVER_DATABASE_URL) {
-    log.warn(
-      'Skipping local hook API key bootstrap: CLAUDE_MEM_SERVER_DATABASE_URL is not set. '
-        + 'Run `npx claude-mem server keys rotate` after configuring Postgres to provision a key.',
-    );
-    return;
-  }
-  try {
-    await bootstrapAndPersistServerApiKey();
-  } catch (error: unknown) {
-    // [ANTI-PATTERN IGNORED]: the failure is already surfaced to the user via the interactive-aware log.warn wrapper below (p.log.warn in a TTY, console.warn otherwise), including the manual remediation command.
-    log.warn(
-      `Failed to bootstrap server API key: ${error instanceof Error ? error.message : String(error)}. `
-        + 'Hooks will fall back to the worker until you run `npx claude-mem server keys rotate`.',
-    );
-  }
-}
-
-async function bootstrapAndPersistServerApiKey(): Promise<void> {
-  const { bootstrapServerApiKey, revokeServerApiKey, persistServerSettings } = await import(
-    '../../services/hooks/server-bootstrap.js'
-  );
-  const result = await bootstrapServerApiKey();
-  const persisted = persistServerSettings(USER_SETTINGS_PATH, {
-    apiKey: result.rawKey,
-    projectId: result.projectId,
-  });
-  if (persisted) {
-    log.info(
-      `Provisioned local hook API key (project=${result.projectId.slice(0, 8)}…). `
-        + 'Settings saved with mode 0600.',
-    );
-    return;
-  }
-  // The key exists server-side but no hook can use it: revoke it rather than
-  // leave an orphaned live credential, and say how to recover.
-  await revokeServerApiKey(result.apiKeyId).catch((error: unknown) => {
-    log.warn(`Could not revoke the unpersisted server API key: ${error instanceof Error ? error.message : String(error)}`);
-  });
-  log.warn('Server API key was provisioned but settings.json could not be updated. Repair or restore ~/.claude-mem/settings.json and rerun the installer.');
 }
 
 /** Exported for tests: the provider step of `install` and `update`. */
@@ -1550,11 +1399,6 @@ export interface InstallOptions {
   model?: string;
   noAutoStart?: boolean;
   disableAutoMemory?: boolean;
-  // #2543 — non-interactive runtime selection. `server` is the operator-facing
-  // alias for the canonical `server-beta` runtime id.
-  runtime?: 'worker' | 'server' | 'server-beta';
-  // Base URL the server runtime (and the injected IDE MCP config) targets.
-  serverUrl?: string;
 }
 
 /** The worker stop's wait, as the abort messages state it. */
@@ -1983,12 +1827,9 @@ export function describeWorkerStart(result: WorkerStartResult): string {
 export function shouldSkipWorkerAutostart(input: {
   interactive: boolean;
   noAutoStart?: boolean;
-  runtime: RuntimeId;
   alreadyInstalled: boolean;
 }): boolean {
-  // The server runtime is brought up via its own stack (Docker pg+redis +
-  // `claude-mem server start`), never the worker-service spawner (#2543).
-  if (input.noAutoStart || input.runtime === 'server') return true;
+  if (input.noAutoStart) return true;
   return !input.interactive && !input.alreadyInstalled;
 }
 
@@ -2021,13 +1862,6 @@ export async function runInstallCommand(options: InstallOptions = {}): Promise<v
 }
 
 async function runInstallCommandInner(options: InstallOptions, summary: InstallSummary): Promise<void> {
-  // Explicit host/runtime incompatibility must refuse before provider getters,
-  // runtime settings persistence, or server API-key bootstrap.
-  if (options.ide && options.runtime !== undefined) {
-    const requested = normalizeRuntimeFlag(options.runtime);
-    if (requested !== null) requireSupportedRuntime([canonicalIntegrationId(options.ide)], requested);
-  }
-
   const version = readPluginVersion();
   // Snapshot before settings getters can fill defaults: a legacy install's
   // saved provider still counts as setup.
@@ -2146,8 +1980,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   } else {
     selectedIDEs = ['claude-code'];
   }
-
-  const selectedRuntime = await promptRuntime(options, selectedIDEs);
 
   let workerStartResult: WorkerStartResult = 'dead';
   // Claude Code consumes the marketplace plugin system directly, so any selection
@@ -2309,7 +2141,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   const autoStartSkipped = shouldSkipWorkerAutostart({
     interactive: isInteractive,
     noAutoStart: options.noAutoStart,
-    runtime: selectedRuntime,
     alreadyInstalled,
   });
   // CLAUDE_MEM_WORKER_AUTOSTART=false: its own manager runs the worker, so a
@@ -2318,11 +2149,8 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
 
   await runTasks([
     {
-      title: selectedRuntime === 'server' ? 'Starting server daemon' : 'Starting worker daemon',
+      title: 'Starting worker daemon',
       task: async (message) => {
-        if (selectedRuntime === 'server') {
-          return `Server runtime selected — start it with ${styleText('bold', 'npx claude-mem server start')} ${styleText('dim', '(or via Docker compose)')}`;
-        }
         if (autoStartSkipped) {
           return options.noAutoStart
             ? `Skipped (--no-auto-start)`
@@ -2330,8 +2158,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
         }
         const port = Number(getSetting('CLAUDE_MEM_WORKER_PORT'));
         const scriptPath = installedWorkerScriptPath(version);
-        // selectedRuntime is narrowed to 'worker' here: the server case
-        // returned above and never reaches the worker-service spawner.
         message(workerStartProgressMessage(workerManagedExternally));
         // Stop any worker that came up during install with the previous
         // provider so the RAM queue cannot mix old/new settings. Runtime
@@ -2422,15 +2248,13 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   const workerAlive = finalWorkerState !== 'dead' || workerReady;
   const workerFailedToStart = !autoStartSkipped && !workerManagedExternally && !workerAlive;
   const workerBootFailure = workerFailedToStart ? getLastWorkerBootFailure() : undefined;
-  const runtimeLabel = selectedRuntime === 'server' ? 'Server' : 'Worker';
-  const runtimeStartCommand = selectedRuntime === 'server' ? 'npx claude-mem server start' : 'npx claude-mem start';
   const workerBaseUrl = `http://${workerUrlHost}:${actualPort}`;
   const configuredWorkerBaseUrl = `http://${workerUrlHost}:${workerPort}`;
   const workerHeadline = autoStartSkipped
-    ? `${styleText('yellow', '!')} ${runtimeLabel} autostart skipped — start it manually with ${styleText('bold', runtimeStartCommand)}`
+    ? `${styleText('yellow', '!')} Worker autostart skipped — start it manually with ${styleText('bold', 'npx claude-mem start')}`
     : workerReady || finalWorkerState === 'ready'
-      ? `${styleText('green', '✓')} ${runtimeLabel} running at ${styleText('underline', workerBaseUrl)}`
-      : `${styleText('yellow', '⏳')} ${runtimeLabel} starting at ${styleText('underline', workerBaseUrl)} — give it ~30s, then refresh`;
+      ? `${styleText('green', '✓')} Worker running at ${styleText('underline', workerBaseUrl)}`
+      : `${styleText('yellow', '⏳')} Worker starting at ${styleText('underline', workerBaseUrl)} — give it ~30s, then refresh`;
   const nextStepsHeadline = workerFailedToStart
     ? `${styleText('red', '✗')} Worker did not start on port ${styleText('cyan', String(workerPort))}${workerBootFailure ? `: ${workerBootFailure}` : ''} — run ${styleText('bold', 'npx claude-mem doctor')}, then ${styleText('bold', 'npx claude-mem start')}`
     : autoStartSkipped || workerAlive

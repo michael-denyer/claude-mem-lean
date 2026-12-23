@@ -37,7 +37,7 @@ type Translate = (english: string) => string;
 /**
  * Where a session's name comes from, in the order sessionName (the one writer) tries them. The one list: the words for
  * each are SESSION_NAME_SOURCE_WORDS, and the tests take the list from here.
- * - `custom-title`: a title set on purpose (dsh-plugin's customTitle, a synced set_title, the server runtime's title).
+ * - `custom-title`: a title set on purpose (dsh-plugin's customTitle, a synced set_title).
  * - `summary`: the request of the session's newest summary.
  * - `first-prompt`: the session's first prompt as recorded (`first_prompt`). The app does not record who typed it (an
  *   agent's instructions can open a session), so its words say "First prompt", never whose.

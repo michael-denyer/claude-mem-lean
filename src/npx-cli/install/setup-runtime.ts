@@ -816,15 +816,9 @@ function runBunShimInstall(invocation: CommandInvocation, cwd: string): Promise<
   });
 }
 
-/**
- * `optional` also installs the server-runtime workspace's embedder, about
- * 300 MB. Plugin installs select only the root workspace, preserving native
- * optional dependencies such as sharp's platform packages.
- */
 export async function installPluginDependencies(
   targetDir: string,
   bunPath: string,
-  options: { optional?: boolean } = {},
 ): Promise<void> {
   if (!existsSync(join(targetDir, 'package.json'))) {
     throw new Error(`installPluginDependencies: no package.json at ${targetDir}`);
@@ -838,7 +832,7 @@ export async function installPluginDependencies(
   // installer's clack spinner for the duration of the install, which reads as a
   // stall. Native executables still use execFile without a shell; Windows
   // .cmd/.bat shims need the same cmd-aware invocation as the version probe.
-  const invocation = commandInvocation(bunPath, ['install', '--frozen-lockfile', '--ignore-scripts', ...(options.optional ? [] : ['--filter', 'claude-mem-plugin'])]);
+  const invocation = commandInvocation(bunPath, ['install', '--frozen-lockfile', '--ignore-scripts']);
   const runBunInstall = (): Promise<void> =>
     new Promise<void>((resolve, reject) => {
       execFile(invocation.command, invocation.args, {
@@ -860,16 +854,6 @@ export async function installPluginDependencies(
   }
 
   verifyCriticalModules(targetDir);
-}
-
-export function hasServerEmbedder(pluginRoot: string): boolean {
-  return existsSync(join(pluginRoot, 'node_modules', '@huggingface', 'transformers', 'package.json'));
-}
-
-/** Install the server's embedder into a plugin root that lacks it. */
-export async function ensureServerEmbedder(pluginRoot: string, bunPath: string): Promise<void> {
-  if (hasServerEmbedder(pluginRoot)) return;
-  await installPluginDependencies(pluginRoot, bunPath, { optional: true });
 }
 
 /**

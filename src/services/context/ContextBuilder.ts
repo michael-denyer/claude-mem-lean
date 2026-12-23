@@ -69,8 +69,6 @@ import {
   renderObserverQuotaCooldownNotice,
 } from '../../shared/observer-health.js';
 import { cooldownAppliesToCurrentAccount, isOtherActiveSessionScopeHold } from '../../shared/quota-cooldown.js';
-import { resolveRuntimeContext, type ServerRuntimeContext } from '../hooks/runtime-selector.js';
-import { fetchServerContextRows, type ServerContextRows } from './ServerContextRows.js';
 import { ModeManager } from '../domain/ModeManager.js';
 import { getContextReadWorker } from './ContextReadWorkerClient.js';
 import type { ContextReadOptions, ContextReadResult } from './ContextReadProtocol.js';
@@ -194,7 +192,7 @@ function buildAgentContextOutput(
   retainSummaryDetail: boolean,
 ): string {
   const parts = selectContextParts(observations, summaries, config, cwd, sessionId, retainSummaryDetail);
-  const output: string[] = [...renderHeader(config, false)];
+  const output: string[] = [...renderHeader(false)];
   for (const section of [leads.healthWarning, leads.workStateSection]) {
     if (section) output.push(section, '');
   }
@@ -218,7 +216,7 @@ function buildHumanContextOutput(
   retainSummaryDetail: boolean,
 ): RenderedContext {
   const parts = selectContextParts(observations, summaries, config, cwd, sessionId, retainSummaryDetail);
-  const output: string[] = [...renderHeader(config, true)];
+  const output: string[] = [...renderHeader(true)];
 
   const previousStart = output.join('\n').length + 1;
   output.push(...renderPreviouslySection(parts.priorMessages, true));
@@ -551,7 +549,7 @@ function resolveContextScope(input: ContextInput | undefined, configSnapshot?: C
   const config = configSnapshot ? { ...configSnapshot } : loadContextConfig();
   if (input?.includePriorMessage === false) config.showLastMessage = false;
   const cwd = input?.cwd ?? process.cwd();
-  // Callers that name the projects (the worker route, the server-runtime hook)
+  // Callers that name the projects (the worker route)
   // need no lookup, and resolving a real cwd runs git on every render.
   const projects = input?.projects?.length ? input.projects : getProjectContext(cwd).allProjects;
   const project = projects[projects.length - 1];
@@ -568,9 +566,8 @@ function resolveContextScope(input: ContextInput | undefined, configSnapshot?: C
 }
 
 /**
- * Render rows that were already fetched. DB-free: the SQLite path and the server
- * runtime both end here, so both get the same renderer, budget fitter, health
- * warning and stats. Empty rows render the empty state.
+ * Render rows that were already fetched. DB-free. Empty rows render the empty
+ * state.
  */
 export function renderContextFromRows(
   rows: { observations: Observation[]; summaries: SessionSummary[] },
@@ -596,12 +593,12 @@ export function renderContextFromRows(
   if (observations.length === 0 && summaries.length === 0) {
     if (forHuman) {
       return {
-        text: prependObserverHealthWarning(healthWarningForContext(input, true), renderHumanEmptyState(renderHeader(config, true))),
+        text: prependObserverHealthWarning(healthWarningForContext(input, true), renderHumanEmptyState(renderHeader(true))),
         stats: null,
       };
     }
     const healthWarning = healthWarningForContext(input);
-    return { text: renderAgentEmptyState(renderHeader(config, false), [healthWarning, workStateSection]), stats: null };
+    return { text: renderAgentEmptyState(renderHeader(false), [healthWarning, workStateSection]), stats: null };
   }
 
   const renderAgentBlock = (items: Observation[], cfg: ContextConfig, healthWarning: string): string =>
@@ -625,81 +622,6 @@ export function renderContextFromRows(
   );
 }
 
-interface ServerContextRead {
-  scope: ContextScope;
-  /** Null when the server could not answer. */
-  rows: ServerContextRows | null;
-}
-
-/** One /v1/context read, scoped to this cwd's project keys through the route's folder filter. */
-async function readServerContext(
-  runtime: ServerRuntimeContext,
-  input: ContextInput | undefined,
-  timeoutMs?: number,
-): Promise<ServerContextRead> {
-  const scope = resolveContextScope(input);
-  // Server ids are UUIDs that no tool can fetch by id (get_observations reads
-  // the local SQLite store), so the block prints 8-char display refs and points
-  // at observation_search instead (plan-24 step 3).
-  scope.config.fetchByIdSupported = false;
-  const rows = await fetchServerContextRows(runtime, {
-    config: scope.config,
-    project: scope.project,
-    folderProjects: scope.projects,
-    platformSource: scope.platformSource,
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-  });
-  return { scope, rows };
-}
-
-function renderServerContext(
-  read: ServerContextRead,
-  input: ContextInput | undefined,
-  forHuman: boolean,
-): { text: string; stats: ContextInjectStats | null } {
-  if (!read.rows) {
-    return { text: healthWarningForContext(input, forHuman), stats: null };
-  }
-  return renderContextFromRows(read.rows, input, forHuman, read.scope);
-}
-
-/**
- * Session-start context for the server runtime, read from the shared store.
- *
- * Never opens the local SQLite file: in server runtime the writes go to the
- * server, so the local corpus is stale. A successful empty answer renders the
- * empty state. When the server cannot answer, the result is empty (plus any
- * health warning) and a `[server-fallback]` line is logged; stale local rows are
- * never substituted. Rows are scoped to this cwd's project keys through the
- * route's folder filter.
- */
-export async function generateServerContextWithStats(
-  runtime: ServerRuntimeContext,
-  input?: ContextInput,
-  forHuman: boolean = false
-): Promise<{ text: string; stats: ContextInjectStats | null }> {
-  return renderServerContext(await readServerContext(runtime, input), input, forHuman);
-}
-
-/**
- * The SessionStart hook's server-runtime block, called straight from the hook
- * process with no worker. ONE /v1/context read per session start: the model
- * block and, when asked, the colored terminal copy both render from its rows
- * (#3227 read the store once per rendering). `timeoutMs` is what the host's
- * SessionStart limit leaves for the read (serverSessionStartBudgetMs).
- */
-export async function generateServerSessionStartContext(
-  runtime: ServerRuntimeContext,
-  input: ContextInput,
-  options: { withTerminalRender: boolean; timeoutMs: number },
-): Promise<{ model: string; terminal: string | null }> {
-  const read = await readServerContext(runtime, input, options.timeoutMs);
-  return {
-    model: renderServerContext(read, input, false).text,
-    terminal: options.withTerminalRender ? renderServerContext(read, input, true).text : null,
-  };
-}
-
 /**
  * Which commits this read leaves out (CLAUDE_MEM_BRANCH_SCOPED_MEMORY), or
  * null to show everything. A scope already on the input is used as is; a head
@@ -717,11 +639,6 @@ export async function generateContextWithStats(
   forHuman: boolean = false,
   options: ContextReadOptions = {},
 ): Promise<ContextReadResult> {
-  const runtime = resolveRuntimeContext();
-  if (runtime.runtime === 'server') {
-    return generateServerContextWithStats(runtime, input, forHuman);
-  }
-
   if (options.execution === 'worker') {
     const config = options.config ?? loadContextConfig(options.mode);
     // Git runs here, never in the read worker: it only reads the database.

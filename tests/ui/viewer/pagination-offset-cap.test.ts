@@ -32,7 +32,7 @@ function serve(answer: () => Response) {
   return { offsets, stop: () => server.stop(true) };
 }
 
-// The server runtime caps the feed offset; its last allowed page says so
+// The worker caps the feed offset; its last allowed page says so
 // instead of hasMore, and a refused request must not be offered for retry.
 describe('viewer pagination at the server offset cap', () => {
   it('stops paging after a page that reports offsetCapReached', async () => {

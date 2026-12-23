@@ -1,9 +1,5 @@
-// CLAUDE_MEM_SKIP_TOOLS matching, shared by every capture path so the setting
-// means the same thing whichever runtime the user picked:
-//   - the worker ingest path (src/services/worker/http/shared.ts), and
-//   - the hook handlers' server-runtime branches (observation.ts, file-edit.ts),
-//     which send events straight to the server and never pass through worker
-//     ingest.
+// CLAUDE_MEM_SKIP_TOOLS matching, applied by the worker
+// ingest path (src/services/worker/http/shared.ts).
 //
 // Matching is case-insensitive, because hosts spell the same tool differently
 // and adapters rename some (OpenCode's `read` arrives as `Read`). A user's

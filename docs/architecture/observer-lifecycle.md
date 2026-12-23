@@ -108,11 +108,6 @@ no prior age/count cap, quota preservation, and a periodic cooldown sweep.
 
 - `tool_uses`, original transcripts, media evidence, and saved observations
   preserve source/result data. They must not trigger automatic paid backfill.
-- `src/server/jobs/ServerJobQueue.ts` is the separately selected server runtime
-  (`CLAUDE_MEM_QUEUE_ENGINE=bullmq`), with durable generation jobs and bounded
-  attempts. It is not used by the local observer. Its durable job contract is
-  not permission to add persistence to the local capture path. Converting that
-  explicitly selected server API to live-only capture is a separate migration.
 - Metadata events (session end, subagent stop, advisor-call records,
   deliverable records, usage records) may be delivered durably. They may not
   regenerate the original observation backlog as a side effect.

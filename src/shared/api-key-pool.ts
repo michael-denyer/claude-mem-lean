@@ -123,13 +123,8 @@ export function retryPolicyForPool(poolSize: number): { nonRetryableKinds?: read
 /**
  * The shape this module needs from a classified provider error.
  *
- * Read structurally rather than by importing `ClassifiedProviderError`, for two
- * reasons: `src/shared/` should not take a runtime dependency on
- * `src/services/worker/`, and the server runtime deliberately keeps its own
- * error-classification module
- * (`src/server/generation/providers/shared/error-classification.ts`) with the
- * same `kind` / `retryAfterMs` contract. A structural read serves both without
- * either importing the other.
+ * Read structurally rather than by importing `ClassifiedProviderError`:
+ * `src/shared/` should not take a runtime dependency on `src/services/worker/`.
  */
 interface ClassifiedLike {
   kind: string;

@@ -79,7 +79,7 @@ for (const fixture of cases) {
       child = Bun.spawn(['python3', '-B', '-c', DRIVER, JSON.stringify({
         helpers: resolve('tests/hermes'), plugin: resolve('hermes/claude-mem'), cwd,
         name: fixture.name, input: fixture.input,
-      })], { env: { ...process.env, CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_DATA_DIR: cwd,
+      })], { env: { ...process.env, CLAUDE_MEM_DATA_DIR: cwd,
         CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_PORT: String((server.address() as { port: number }).port) },
         stdout: 'pipe', stderr: 'pipe' });
       const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);

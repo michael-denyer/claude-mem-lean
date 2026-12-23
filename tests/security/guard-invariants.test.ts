@@ -29,7 +29,6 @@ import {
 import {
   logSafeToolSummary,
   stripMemoryTags,
-  stripMemoryTagsFromJsonStrings,
   stripSystemReminderBlocks,
   stripTags,
 } from '../../src/utils/tag-stripping.js';
@@ -307,14 +306,6 @@ describe('the tag stripper is the choke point it claims to be', () => {
 
   it('leaves an unclosed tag in ordinary prose alone', () => {
     expect(stripMemoryTags('explain how <private> works')).toBe('explain how <private> works');
-  });
-
-  it('strips every string in a structured payload without mutating the caller\'s value', () => {
-    const payload = { note: 'a<private>s</private>b', list: ['x<claude-mem-context>c</claude-mem-context>'], nested: { deep: '<persisted-output>o</persisted-output>' } };
-    const stripped = stripMemoryTagsFromJsonStrings(payload);
-
-    expect(stripped).toEqual({ note: 'ab', list: ['x'], nested: { deep: '' } });
-    expect(payload.note).toBe('a<private>s</private>b');
   });
 
   it('keeps a private block out of a tool log line', () => {

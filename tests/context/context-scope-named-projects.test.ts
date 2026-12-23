@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// The worker route and the server-runtime hook name the projects they render.
+// The worker route names the projects it renders.
 // Resolving the cwd's project context on top of that ran `git rev-parse` (plus
 // the remote lookup in git-remote naming mode) on every render, for a result
 // nothing read. With the host's real cwd that is a real git process per render.

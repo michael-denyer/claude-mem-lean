@@ -18,7 +18,7 @@ import type { ObserverRecoveryRunner } from '../../observer-recovery.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
 import { gapsQuerySchema } from '../../observer-gaps-query.js';
 import { backfillOptions, type TitansBackfill } from '../../../history-import/titans-backfill.js';
-import { hasForwardedClientHeaders, hasLoopbackHostHeader, isLocalhost } from '../../../../server/middleware/request-auth-helpers.js';
+import { hasForwardedClientHeaders, hasLoopbackHostHeader, isLocalhost } from '../../../server/request-auth-helpers.js';
 import { isForeignBrowserRead } from './SettingsRoutes.js';
 
 function requireRecoveryLocal(req: Request, res: Response, next: NextFunction): void {

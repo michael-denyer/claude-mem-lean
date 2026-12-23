@@ -382,7 +382,7 @@ describe('Server wiring', () => {
     }
   });
 
-  it('leaves the server runtime (no policy) reachable by its public DNS name', async () => {
+  it('adds no host check when no policy is given', async () => {
     const instance = server();
     const port = await start(instance);
     try {

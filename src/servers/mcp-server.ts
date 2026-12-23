@@ -43,27 +43,11 @@ import { marketplaceDirectoryCandidates } from '../shared/known-marketplace-loca
 import { dirname, join, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import {
-  ServerClientError,
-  isServerClientError,
-  type ServerAddObservationRequest,
-  type ServerContextObservationsRequest,
-  type ServerRecordEventRequest,
-  type ServerSearchObservationsRequest,
-} from '../services/hooks/server-client.js';
-import {
-  selectRuntime,
-  buildServerContext,
-  type SelectedRuntime,
-  type ServerRuntimeContext,
-} from '../services/hooks/runtime-selector.js';
 import { normalizePlatformSource, withDefaultPlatformSource } from '../shared/platform-source.js';
 import {
-  getAdvertisedMcpToolsForRuntime,
   REPO_INDEX_TOOL_NAMES,
   withoutDisabledWorkStateTools,
   withoutUnenrolledRepoIndexTools,
-  withRuntimeRecallSchemas,
   WORK_STATE_TOOL_NAMES,
 } from './mcp-tool-visibility.js';
 import { loadFromFileOnce, readLocalApiToken } from '../shared/hook-settings.js';
@@ -75,8 +59,8 @@ import { withCheckoutProjects } from './checkout-search-scope.js';
 import { parseProjectList, projectsQueryValues } from '../shared/project-list.js';
 import { postCorpusRequestOverSse } from './corpus-worker-stream.js';
 import { withWorkerRestartOnRefusedConnection } from './worker-restart.js';
-import { ProgressiveSearchError, progressiveSearchToolError } from '../shared/progressive-search.js';
-import { formatMcpPayload, formatWorkerMcpResponse, formatWorkStateMcpResponse, mcpTextResult, workerFailureText, serverFailureText, type McpTextPurpose, type McpTextResult } from './mcp-text-format.js';
+import { progressiveSearchToolError } from '../shared/progressive-search.js';
+import { formatWorkerMcpResponse, formatWorkStateMcpResponse, mcpTextResult, workerFailureText, type McpTextPurpose, type McpTextResult } from './mcp-text-format.js';
 import { getRequestCwd, runWithCwd } from './request-context.js';
 import { readBranchHead } from '../utils/git-head.js';
 import { parseHttpArgs, startMcpHttpServer, type CwdResolver, type McpHttpOptions } from './mcp-http.js';
@@ -171,7 +155,7 @@ async function callWorker(endpoint: string, opts: WorkerCallOptions = {}): Promi
     // `claude-mem stop`); a refused connection starts it once and resends.
     return await withWorkerRestartOnRefusedConnection(
       () => requestWorker(endpoint, opts),
-      startWorkerAfterRefusedConnection,
+      ensureWorkerConnection,
     );
   } catch (error: unknown) {
     logger.error('SYSTEM', '← Worker API error', { endpoint }, error instanceof Error ? error : new Error(String(error)));
@@ -232,16 +216,6 @@ async function requestWorker(endpoint: string, opts: WorkerCallOptions): Promise
   return formatWorkerMcpResponse(workerResultPurpose(endpoint, Boolean(opts.body)), await response.json());
 }
 
-/**
- * Start the worker after it refused a tool call. Same rule as startup: with
- * CLAUDE_MEM_RUNTIME=server the MCP server never starts it, and
- * ensureWorkerStarted itself honors CLAUDE_MEM_WORKER_AUTOSTART=false.
- */
-async function startWorkerAfterRefusedConnection(): Promise<boolean> {
-  if (selectRuntime() === 'server') return false;
-  return ensureWorkerConnection();
-}
-
 async function verifyWorkerConnection(): Promise<boolean> {
   try {
     const response = await workerHttpRequest('/api/health');
@@ -252,210 +226,8 @@ async function verifyWorkerConnection(): Promise<boolean> {
   }
 }
 
-// Phase 8 — runtime selection for MCP tools.
-// In server mode, observation_* tools talk to the server `/v1`
-// endpoints via the SAME ServerClient hooks use. This guarantees we
-// share the REST core for writes and searches; we never duplicate the
-// event-insert + outbox + enqueue logic on the MCP side.
-//
-// We deliberately resolve the runtime per-call (cheap; reads cached
-// settings) so the user can flip CLAUDE_MEM_RUNTIME without restarting
-// the MCP server.
-type ServerToolContext = ServerRuntimeContext;
-
-interface ServerUnavailable {
-  // Phase 1a (cmem-sdk rename): canonical runtime literal is `'server'`.
-  runtime: 'server';
-  available: false;
-  reason: string;
-}
-
-interface ServerAvailable extends ServerToolContext {
-  available: true;
-}
-
-type ServerResolution = ServerAvailable | ServerUnavailable;
-
-function resolveServerToolContext(): ServerResolution | null {
-  const runtime: SelectedRuntime = selectRuntime();
-  // Phase 1a (cmem-sdk rename): canonical runtime literal is `'server'`.
-  // `selectRuntime()` accepts legacy `'server-beta'` settings and returns
-  // `'server'` for either.
-  if (runtime !== 'server') {
-    return null;
-  }
-  const ctx = buildServerContext();
-  if (!ctx) {
-    return {
-      runtime: 'server',
-      available: false,
-      reason: 'server runtime is selected but configuration is incomplete (missing url, api key, or project id)',
-    };
-  }
-  return { ...ctx, available: true };
-}
-
-function formatToolError(error: unknown): { content: Array<{ type: 'text'; text: string }>; isError: true } {
-  if (isServerClientError(error)) {
-    const text = error.kind === 'transport' && error.message.includes(' requires CLAUDE_MEM_RUNTIME=server.')
-      ? error.message : serverFailureText(error.kind, error.status);
-    return { content: mcpTextResult(text).content, isError: true };
-  }
-  return {
-    content: [{
-      type: 'text' as const,
-      text: `Tool error: ${error instanceof Error ? error.message : String(error)}`,
-    }],
-    isError: true as const,
-  };
-}
-
-function requireServerForObservationTool(toolName: string): ServerAvailable {
-  const resolution = resolveServerToolContext();
-  if (!resolution) {
-    throw new ServerClientError(
-      'transport',
-      `${toolName} requires CLAUDE_MEM_RUNTIME=server. Current runtime is "worker"; use the existing search/timeline/get_observations tools for worker-mode memory access.`,
-    );
-  }
-  if (!resolution.available) {
-    throw new ServerClientError('missing_api_key', `${toolName}: ${resolution.reason}`);
-  }
-  return resolution;
-}
-
-function wrapHandler<Args>(
-  toolName: string,
-  execute: (args: Args) => Promise<{ content: Array<{ type: 'text'; text: string }> }>,
-): (args: Args) => Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
-  return async (args: Args) => {
-    try {
-      return await execute(args);
-    } catch (error) {
-      if (isServerClientError(error)) logger.warn('SYSTEM', `${toolName} failed`, { errorKind: error.kind, status: error.status });
-      else logger.warn('SYSTEM', `${toolName} failed`, undefined, error instanceof Error ? error : new Error(String(error)));
-      return formatToolError(error);
-    }
-  };
-}
-
-interface ObservationAddArgs {
-  projectId?: string;
-  serverSessionId?: string | null;
-  contentSessionId?: string | null;
-  platformSource?: string | null;
-  kind?: string;
-  content: string;
-  metadata?: Record<string, unknown>;
-}
-
-const handleObservationAdd = wrapHandler('observation_add', async (args: ObservationAddArgs) => {
-  const ctx = requireServerForObservationTool('observation_add');
-  if (typeof args?.content !== 'string' || args.content.trim().length === 0) {
-    throw new Error('observation_add: "content" is required');
-  }
-  const projectId = args.projectId && args.projectId.trim().length > 0 ? args.projectId : ctx.projectId;
-  const request: ServerAddObservationRequest = {
-    projectId,
-    content: args.content,
-    ...(args.serverSessionId !== undefined ? { serverSessionId: args.serverSessionId } : {}),
-    ...(args.contentSessionId !== undefined ? { contentSessionId: args.contentSessionId } : {}),
-    ...(args.platformSource !== undefined ? { platformSource: args.platformSource } : {}),
-    ...(args.kind !== undefined ? { kind: args.kind } : {}),
-    ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
-  };
-  const response = await ctx.client.addObservation(request);
-  return formatMcpPayload('observation-add', response);
-});
-
-interface ObservationRecordEventArgs {
-  projectId?: string;
-  serverSessionId?: string | null;
-  contentSessionId?: string | null;
-  memorySessionId?: string | null;
-  platformSource?: string | null;
-  sourceType?: 'hook' | 'worker' | 'provider' | 'server' | 'api';
-  eventType: string;
-  payload?: unknown;
-  occurredAtEpoch?: number;
-  generate?: boolean;
-}
-
 function normalizeMcpPlatformSource(value: string | null): string | null {
   return typeof value === 'string' ? normalizePlatformSource(value) : null;
-}
-
-const handleObservationRecordEvent = wrapHandler('observation_record_event', async (args: ObservationRecordEventArgs) => {
-  const ctx = requireServerForObservationTool('observation_record_event');
-  if (typeof args?.eventType !== 'string' || args.eventType.trim().length === 0) {
-    throw new Error('observation_record_event: "eventType" is required');
-  }
-  const projectId = args.projectId && args.projectId.trim().length > 0 ? args.projectId : ctx.projectId;
-  const request: ServerRecordEventRequest = {
-    projectId,
-    sourceType: args.sourceType ?? 'api',
-    eventType: args.eventType,
-    occurredAtEpoch: typeof args.occurredAtEpoch === 'number' ? args.occurredAtEpoch : Date.now(),
-    ...(args.serverSessionId !== undefined ? { serverSessionId: args.serverSessionId } : {}),
-    ...(args.contentSessionId !== undefined ? { contentSessionId: args.contentSessionId } : {}),
-    ...(args.memorySessionId !== undefined ? { memorySessionId: args.memorySessionId } : {}),
-    ...(args.platformSource !== undefined ? { platformSource: normalizeMcpPlatformSource(args.platformSource) } : {}),
-    ...(args.payload !== undefined ? { payload: args.payload } : {}),
-    ...(args.generate !== undefined ? { generate: args.generate } : {}),
-  };
-  const response = await ctx.client.recordEvent(request);
-  return formatMcpPayload('event', response);
-});
-
-interface ObservationSearchArgs {
-  projectId?: string;
-  query: string;
-  limit?: number;
-  platformSource?: string | null;
-}
-
-const handleObservationSearch = wrapHandler('observation_search', async (args: ObservationSearchArgs) => {
-  const ctx = requireServerForObservationTool('observation_search');
-  if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
-    throw new Error('observation_search: "query" is required');
-  }
-  const projectId = args.projectId && args.projectId.trim().length > 0 ? args.projectId : ctx.projectId;
-  const request: ServerSearchObservationsRequest = {
-    projectId,
-    query: args.query,
-    ...(args.limit !== undefined ? { limit: args.limit } : {}),
-    ...(args.platformSource !== undefined ? { platformSource: normalizeMcpPlatformSource(args.platformSource) } : {}),
-  };
-  const response = await ctx.client.searchObservations(request);
-  return formatMcpPayload('server-search', response);
-});
-
-interface ObservationContextArgs {
-  projectId?: string;
-  // Optional: omit for "recent" (recency-ordered) context instead of a
-  // relevance-ranked search (plan-24 step 4, #2991).
-  query?: string;
-  limit?: number;
-  platformSource?: string | null;
-}
-
-const handleObservationContext = wrapHandler('observation_context', async (args: ObservationContextArgs) => {
-  const ctx = requireServerForObservationTool('observation_context');
-  const hasQuery = typeof args?.query === 'string' && args.query.trim().length > 0;
-  const projectId = args.projectId && args.projectId.trim().length > 0 ? args.projectId : ctx.projectId;
-  const request: ServerContextObservationsRequest = {
-    projectId,
-    ...(hasQuery ? { query: args.query } : {}),
-    ...(args.limit !== undefined ? { limit: args.limit } : {}),
-    ...(args.platformSource !== undefined ? { platformSource: normalizeMcpPlatformSource(args.platformSource) } : {}),
-  };
-  const response = await ctx.client.contextObservations(request);
-  return formatMcpPayload('context', response);
-});
-
-interface ObservationGenerationStatusArgs {
-  jobId?: string;
-  job_id?: string;
 }
 
 interface SessionStartContextArgs {
@@ -502,16 +274,6 @@ async function handleSessionStartContext(
   });
 }
 
-const handleObservationGenerationStatus = wrapHandler('observation_generation_status', async (args: ObservationGenerationStatusArgs) => {
-  const ctx = requireServerForObservationTool('observation_generation_status');
-  const jobId = (args?.jobId ?? args?.job_id ?? '').trim();
-  if (!jobId) {
-    throw new Error('observation_generation_status: "jobId" is required');
-  }
-  const response = await ctx.client.getJobStatus(jobId);
-  return formatMcpPayload('job', response);
-});
-
 async function ensureWorkerConnection(): Promise<boolean> {
   if (await verifyWorkerConnection()) {
     return true;
@@ -545,19 +307,18 @@ async function ensureWorkerConnection(): Promise<boolean> {
 // Plan mode lets an MCP tool run without a prompt only when it declares
 // readOnlyHint (#3483). The File Read Gate sends Claude to smart_outline,
 // smart_unfold and get_observations, so those must work in plan mode too.
-// Tools that write (work_state_write, observation_add, the corpus builders and
+// Tools that write (work_state_write, save_memory, the corpus builders and
 // query_corpus, which appends to the corpus session) keep prompting.
 const READ_ONLY_TOOL_ANNOTATIONS = { readOnlyHint: true } as const;
 
-// The local worker scopes reads by `project` and does not apply `projectId`, so
-// a call carrying only projectId would not be limited to that project. Refuse
-// it, as the server runtime refuses local-only arguments. A call that also names
-// a nonblank `project` is still scoped and goes through; the worker drops a
-// blank project name, so a blank one must not let projectId through.
+// The worker scopes reads by `project` and does not apply `projectId`, so a call
+// carrying only projectId would silently read every project. Refuse it. A call
+// that also names a nonblank `project` is still scoped and goes through; the
+// worker drops a blank project name, so a blank one must not let projectId through.
 function workerProjectIdRefusal(tool: string, args: { project?: unknown; projectId?: unknown } | undefined) {
   const scopedByProject = typeof args?.project === 'string' && args.project.trim() !== '';
   if (args?.projectId === undefined || scopedByProject) return null;
-  return mcpTextResult(`Local ${tool} scopes by project (the worker project name); projectId selects a server project and is not applied here. Pass project instead; this request was not sent to the local worker.`, true);
+  return mcpTextResult(`${tool} scopes by project (the project name); projectId is not supported. Pass project instead; this request was not sent to the worker.`, true);
 }
 
 interface McpToolDefinition {
@@ -683,13 +444,10 @@ const tools: McpToolDefinition[] = [
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
       try {
-        if (selectRuntime() === 'server') {
-          throw new ProgressiveSearchError('unsupported_runtime', 'Use the hosted claude-mem MCP connection for server memory, or select worker runtime for local dumb_search.');
-        }
         const body = withCheckoutProjects(args ?? {}, currentCheckout());
         const response = await withWorkerRestartOnRefusedConnection(() => workerHttpRequest('/api/dumb-search', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        }), startWorkerAfterRefusedConnection);
+        }), ensureWorkerConnection);
         if (!response.ok) throw new Error(`Worker API error (${response.status})`);
         const result = await response.json() as McpTextResult;
         return {
@@ -704,7 +462,7 @@ const tools: McpToolDefinition[] = [
   },
   {
     name: 'save_memory',
-    description: 'Save an explicit durable note, decision, correction or handoff into worker-mode claude-mem. Use this for your own note taking after searching memory for duplicates. Include project when the note belongs to a specific project. Server runtime uses observation_add to write to the selected server.',
+    description: 'Save an explicit durable note, decision, correction or handoff into claude-mem. Use this for your own note taking after searching memory for duplicates. Include project when the note belongs to a specific project.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -717,7 +475,6 @@ const tools: McpToolDefinition[] = [
       additionalProperties: false,
     },
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') return mcpTextResult('save_memory requires worker runtime. To save a note in the selected server, use observation_add with content and optional projectId.', true);
       // The worker can serve multiple hosts. Only this MCP process knows its launch source.
       const metadata = withDefaultPlatformSource(args?.metadata, process.env.CLAUDE_MEM_PLATFORM_SOURCE);
       // Send the checkout so the worker applies CLAUDE_MEM_EXCLUDED_PROJECTS to
@@ -733,7 +490,7 @@ const tools: McpToolDefinition[] = [
   },
   {
     name: 'important_workflow',
-    description: `SMART SEARCH (DEFAULT): Use the mem-search skill in three steps; no auto or guided modes. In server runtime, search, timeline, and get_observations use the configured server project.
+    description: `SMART SEARCH (DEFAULT): Use the mem-search skill in three steps; no auto or guided modes.
 1. search(query) → Get index with IDs (~50-100 tokens/result)
 2. timeline(anchor=ID) → Get context around interesting results
 3. get_observations([IDs]) → Fetch selected details ONLY for filtered IDs
@@ -745,7 +502,7 @@ NEVER fetch full details without filtering first: an index row is ~50-100 tokens
       properties: {}
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
-    handler: async () => selectRuntime() === 'server' ? mcpTextResult('Smart search (default): 1. search({query}) for the server index. 2. timeline({anchor: ID}) for context around interesting results. 3. get_observations({ids}) for only records selected after reviewing the index and timeline. These tools use the configured server project; optional projectId selects another authorized server project. No auto or guided modes. Dumb search is unavailable in this runtime.') : ({
+    handler: async () => ({
       content: [{
         type: 'text' as const,
         text: `# Smart Search (Default)
@@ -794,8 +551,7 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
         includeTranscripts: { type: 'boolean', description: 'For an explicit project on the first page, include local archived events even when memory matched. Default on a miss only. False skips the archive. Local archiving is on by default and honors capture settings. Expand E hits via get_transcript_segment.' },
         deep: { type: 'boolean', description: 'Opt-in local raw-tool search when observations have no matches. Requires CLAUDE_MEM_TOOL_USES_SEARCH_ENABLED; first page only. Results use T IDs; fetch selected numeric IDs with get_tool_uses.' },
         limit: { type: 'number', description: 'Max results (default 20)' },
-        project: { type: 'string', description: 'Worker project name' },
-        projectId: { type: 'string', description: 'Server project ID; defaults to the configured server project' },
+        project: { type: 'string', description: 'Project name' },
         platformSource: { type: 'string', description: "Filter by platform source (e.g. claude, codex, cursor) — restricts results to that agent's own memory" },
         type: { type: 'string', description: "Document category to search: 'observations', 'sessions', or 'prompts' (default: all). Any other value is treated as an observation-type filter (alias for obs_type)." },
         obs_type: { type: 'string', description: 'Filter observations by their type (e.g. bugfix, feature). Comma-separated for multiple.' },
@@ -808,22 +564,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') {
-        if (args?.deep !== undefined && args.deep !== false) return mcpTextResult('Raw-tool deep search is local-only; no local worker request was made.', true);
-        const ctx = requireServerForObservationTool('search');
-        const unsupported = ['includeTranscripts', 'project', 'obs_type', 'dateStart', 'dateEnd', 'offset', 'orderBy']
-          .filter(key => args?.[key] !== undefined);
-        if (unsupported.length || (args?.type !== undefined && args.type !== 'observations')) {
-          return mcpTextResult('Server search supports query, projectId, limit, and platformSource. Remove unsupported local filters; this request was not sent to the local worker.', true);
-        }
-        if (typeof args?.query !== 'string' || !args.query.trim()) return mcpTextResult('Server search requires a nonempty query.', true);
-        return formatMcpPayload('server-search', await ctx.client.searchObservations({
-          projectId: args.projectId || ctx.projectId,
-          query: args.query,
-          ...(args.limit !== undefined ? { limit: args.limit } : {}),
-          ...(args.platformSource !== undefined ? { platformSource: normalizeMcpPlatformSource(args.platformSource) } : {}),
-        }));
-      }
       return workerProjectIdRefusal('search', args)
         ?? await callWorker('/api/search', { query: { ...withCheckoutProjects(args ?? {}, currentCheckout()), ...branchHeadQuery() } });
     }
@@ -834,34 +574,23 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
     inputSchema: {
       type: 'object',
       properties: {
-        anchor: { type: ['number', 'string'], description: 'Observation ID to center the timeline around (string ID in server runtime)' },
+        anchor: { type: ['number', 'string'], description: 'Observation ID to center the timeline around' },
         query: { type: 'string', description: 'Query to find anchor automatically' },
         depth_before: { type: 'number', description: 'Items before anchor (default 3)' },
         depth_after: { type: 'number', description: 'Items after anchor (default 3)' },
-        project: { type: 'string', description: 'Worker project name' },
-        projectId: { type: 'string', description: 'Server project ID; defaults to the configured server project' }
+        project: { type: 'string', description: 'Project name' }
       },
       additionalProperties: true
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') {
-        const ctx = requireServerForObservationTool('timeline');
-        if ((typeof args?.anchor !== 'string' && typeof args?.anchor !== 'number') || !String(args.anchor).trim()) return mcpTextResult('Server timeline requires an anchor ID from search.', true);
-        if (args?.project !== undefined || args?.query !== undefined) return mcpTextResult('Server timeline uses anchor and optional projectId; local project and query arguments are unsupported.', true);
-        return formatMcpPayload('server-timeline', await ctx.client.timelineObservations({
-          projectId: args.projectId || ctx.projectId, anchorId: String(args.anchor),
-          ...(args.depth_before !== undefined ? { depthBefore: args.depth_before } : {}),
-          ...(args.depth_after !== undefined ? { depthAfter: args.depth_after } : {}),
-        }));
-      }
       return workerProjectIdRefusal('timeline', args)
         ?? await callWorker('/api/timeline', { query: { ...withCheckoutProjects(args ?? {}, currentCheckout()), ...branchHeadQuery() } });
     }
   },
   {
     name: 'get_observations',
-    description: 'Step 3: Fetch selected useful details for the IDs chosen after reviewing the index and timeline. Any shortening is marked. Params: ids (required), orderBy, limit, project (worker) or projectId (server). At most 100 ids per call; split larger selections across several calls.',
+    description: 'Step 3: Fetch selected useful details for the IDs chosen after reviewing the index and timeline. Any shortening is marked. Params: ids (required), orderBy, limit, project. At most 100 ids per call; split larger selections across several calls.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -869,24 +598,17 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
           type: 'array',
           maxItems: 100,
           items: { type: ['number', 'string'] },
-          description: 'Array of selected observation IDs to fetch (at most 100; split larger selections). String IDs in server runtime.'
+          description: 'Array of selected observation IDs to fetch (at most 100; split larger selections).'
         },
-        orderBy: { type: 'string', enum: ['date_desc', 'date_asc'], description: 'Sort order (worker)' },
-        limit: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: 'Max observations to return (worker)' },
-        project: { type: 'string', description: 'Worker project name' },
-        projectId: { type: 'string', description: 'Server project ID; defaults to the configured server project' }
+        orderBy: { type: 'string', enum: ['date_desc', 'date_asc'], description: 'Sort order' },
+        limit: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: 'Max observations to return' },
+        project: { type: 'string', description: 'Project name' }
       },
       required: ['ids'],
       additionalProperties: true
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') {
-        const ctx = requireServerForObservationTool('get_observations');
-        if (!Array.isArray(args?.ids) || !args.ids.length || args.ids.some((id: unknown) => (typeof id !== 'string' && typeof id !== 'number') || !String(id).trim())) return mcpTextResult('Select nonempty observation IDs from search and timeline.', true);
-        if (args?.project !== undefined || args?.orderBy !== undefined || args?.limit !== undefined) return mcpTextResult('Server get_observations uses ids and optional projectId; local filters are unsupported.', true);
-        return formatMcpPayload('observations', await ctx.client.selectedObservations({ projectId: args.projectId || ctx.projectId, ids: args.ids.map(String) }));
-      }
       return workerProjectIdRefusal('get_observations', args)
         ?? await callWorker('/api/observations/batch', { body: withCheckoutProjects(args ?? {}, currentCheckout()) });
     }
@@ -912,7 +634,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') return mcpTextResult('Raw tool I/O is unavailable in server runtime. Use selected server observations; no local worker request was made.', true);
       return await callWorker('/api/tool-uses/batch', { body: withCheckoutProjects(args ?? {}, currentCheckout()) });
     }
   },
@@ -935,7 +656,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') return mcpTextResult('Conversation transcripts are unavailable in server runtime. They are kept only by the local worker; no local worker request was made.', true);
       if (['sessionDbId', 'promptNumber', 'question', 'cursor'].some(key => args?.[key] !== undefined)) {
         if (!args.project || !args.sessionDbId || !args.promptNumber || !args.question || args.observation_id !== undefined || args.query !== undefined) {
           return mcpTextResult('For archived events use project, sessionDbId, promptNumber and question without observation_id or query.', true);
@@ -964,7 +684,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
       additionalProperties: false,
     },
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') return mcpTextResult('Transcript re-observation is local-only. No worker request was made.', true);
       const { project, question, sessionDbId, from, to, cursor, apply = false } = args ?? {};
       // Some MCP hosts send unchecked arguments. Never drop a filter to start a broader analysis.
       if (Object.keys(args ?? {}).some(key => !['project', 'question', 'sessionDbId', 'from', 'to', 'cursor', 'apply'].includes(key))
@@ -1000,7 +719,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
       additionalProperties: false,
     },
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') return mcpTextResult('Transcript notes are local-only. No local worker request was made.', true);
       return callWorker('/api/transcript/meta', { body: args ?? {} });
     }
   },
@@ -1024,7 +742,7 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
   },
   {
     name: 'session_start_context',
-    description: 'Render the exact worker-mode SessionStart context for a project. Calls /api/context/inject and returns the same text hooks inject at startup. Params: project OR projects, platformSource, full, colors.',
+    description: 'Render the exact SessionStart context for a project. Calls /api/context/inject and returns the same text hooks inject at startup. Params: project OR projects, platformSource, full, colors.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1044,93 +762,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => handleSessionStartContext(args ?? {}),
-  },
-  // Phase 8 — observation_* tools backed by server REST core.
-  {
-    name: 'observation_add',
-    description: 'Insert a manual observation directly into server storage. Calls /v1/memories — does NOT enqueue generation. Server runtime only. Params: content (required), projectId (optional, falls back to settings), serverSessionId, kind, metadata.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string', description: 'Project id (falls back to CLAUDE_MEM_SERVER_PROJECT_ID)' },
-        serverSessionId: { type: 'string', description: 'Optional server_session_id to attach the observation to' },
-        kind: { type: 'string', description: 'Observation kind (default: manual)' },
-        content: { type: 'string', description: 'Observation content (required)' },
-        metadata: { type: 'object', description: 'Free-form metadata object', additionalProperties: true },
-      },
-      required: ['content'],
-      additionalProperties: false,
-    },
-    handler: async (args: any) => handleObservationAdd(args ?? {}),
-  },
-  {
-    name: 'observation_record_event',
-    description: 'Record an agent event into the server. Calls /v1/events — server inserts the event row, the outbox row, and enqueues a generation job atomically. Server runtime only.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string' },
-        eventType: { type: 'string', description: 'Event type (required), e.g. PostToolUse, UserPromptSubmit' },
-        sourceType: { type: 'string', enum: ['hook', 'worker', 'provider', 'server', 'api'] },
-        serverSessionId: { type: 'string' },
-        contentSessionId: { type: 'string' },
-        memorySessionId: { type: 'string' },
-        platformSource: { type: 'string', description: 'Optional platform source for session linkage and event scoping' },
-        payload: { description: 'Event payload (any JSON value)' },
-        occurredAtEpoch: { type: 'number', description: 'Unix epoch millis (defaults to now)' },
-        generate: { type: 'boolean', description: 'If false, skip generation job (default: true)' },
-      },
-      required: ['eventType'],
-      additionalProperties: false,
-    },
-    handler: async (args: any) => handleObservationRecordEvent(args ?? {}),
-  },
-  {
-    name: 'observation_search',
-    description: 'Search generated observations by keyword (Postgres full-text) and, when the server has search by meaning (pgvector, CLAUDE_MEM_SERVER_VECTOR_SEARCH), by meaning (embedding similarity), fused by reciprocal rank. A natural-language question works. Search by meaning has no relevance cutoff, so it always returns the nearest matches; keyword-only search returns only observations containing a query term. Calls /v1/search. Server runtime only. Params: query (required), projectId (optional), platformSource, limit (default 20, max 100).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string' },
-        query: { type: 'string', description: 'Search query (required)' },
-        platformSource: { type: 'string', description: 'Optional platform source filter, e.g. claude, codex, cursor' },
-        limit: { type: 'number', description: 'Max results (default 20, max 100)' },
-      },
-      required: ['query'],
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
-    handler: async (args: any) => handleObservationSearch(args ?? {}),
-  },
-  {
-    name: 'observation_context',
-    description: 'Get top-N relevant observations for context injection. Returns matched observations AND a pre-joined context string suitable for prompt injection. Calls /v1/context. Server runtime only. Omit "query" for recency-ordered "recent" context instead of a relevance-ranked search.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string' },
-        query: { type: 'string', description: 'Optional search query. Omit for recency-ordered recent context.' },
-        platformSource: { type: 'string', description: 'Optional platform source filter, e.g. claude, codex, cursor' },
-        limit: { type: 'number', description: 'Max observations (default 10 with a query, 50 without; max 200)' },
-      },
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
-    handler: async (args: any) => handleObservationContext(args ?? {}),
-  },
-  {
-    name: 'observation_generation_status',
-    description: 'Look up the status of an observation generation job by id. Calls /v1/jobs/:id. Server runtime only. Returns a concise job receipt.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        jobId: { type: 'string', description: 'Generation job id (required)' },
-      },
-      required: ['jobId'],
-      additionalProperties: false,
-    },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
-    handler: async (args: any) => handleObservationGenerationStatus(args ?? {}),
   },
   {
     name: 'smart_search',
@@ -1399,12 +1030,6 @@ Optional Dumb search: \`dumb_search({query, project})\`. Doesn’t reason about 
     },
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args: any) => {
-      if (selectRuntime() === 'server') {
-        return mcpTextResult(
-          'repo_index_trace requires worker runtime. Switch to local worker runtime or use built-in Read/Grep/Glob tools.',
-          true,
-        );
-      }
       const result = await repositoryTrace({
         cwd: getRequestCwd(),
         query: typeof args?.query === 'string' ? args.query : '',
@@ -1436,13 +1061,11 @@ function createMcpServer(getCwd?: CwdResolver): Server {
   const workStateWriteForm = WORK_STATE_WRITE_FORMS[
     isWorkStateBatchEnabled(loadFromFileOnce().CLAUDE_MEM_WORK_STATE_BATCH_ENABLED) ? 'true' : 'false'
   ];
-  const runtime = selectRuntime();
   const toolInstructions = mcpServerInstructions({
     language: ModeManager.getInstance().languageForMode(loadFromFileOnce().CLAUDE_MEM_MODE),
-    runtime,
     workStateEnabled: workStateRuleIncluded,
     memoryInstructionsEnabled: loadFromFileOnce().CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED !== 'false',
-    repoIndexEnabled: runtime === 'worker' && repoIndexTraceEnabled(),
+    repoIndexEnabled: repoIndexTraceEnabled(),
   });
   const instructions = claudeCodeAlreadyLoadsInstructions(toolInstructions) ? '' : toolInstructions;
   const server = new Server(
@@ -1462,12 +1085,8 @@ function createMcpServer(getCwd?: CwdResolver): Server {
   if (stdioCwd) server.setNotificationHandler(RootsListChangedNotificationSchema, async () => stdioCwd.markRootsStale());
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const runtime = selectRuntime();
     const advertisedTools = withoutUnenrolledRepoIndexTools(
-      withoutDisabledWorkStateTools(
-        withRuntimeRecallSchemas(getAdvertisedMcpToolsForRuntime(tools, runtime), runtime),
-        workStateEnabled(),
-      ),
+      withoutDisabledWorkStateTools(tools, workStateEnabled()),
       repoIndexTraceEnabled(),
     );
     return {
@@ -1502,12 +1121,6 @@ function createMcpServer(getCwd?: CwdResolver): Server {
     }
 
     if ((REPO_INDEX_TOOL_NAMES as readonly string[]).includes(tool.name)) {
-      if (selectRuntime() === 'server') {
-        return mcpTextResult(
-          'repo_index_trace requires worker runtime. Switch to local worker runtime or use built-in Read/Grep/Glob tools.',
-          true,
-        );
-      }
       if (!repoIndexTraceEnabled()) {
         const result = await repositoryTrace({ cwd: '', query: '' });
         return mcpTextResult(result.text);
@@ -1624,16 +1237,6 @@ function checkMarketplaceMarker(): void {
 
 function scheduleWorkerAutostart(): void {
   setTimeout(async () => {
-    // Phase 8 — when CLAUDE_MEM_RUNTIME=server (or legacy `server-beta`,
-    // normalized to `'server'` by selectRuntime), MCP must NOT auto-start
-    // the worker. observation_* tools talk to the server runtime directly;
-    // the legacy worker-backed tools (search/timeline/get_observations)
-    // will simply error with a helpful message until the user switches
-    // runtime.
-    if (selectRuntime() === 'server') {
-      logger.info('SYSTEM', 'MCP runtime=server — skipping worker auto-start', undefined, {});
-      return;
-    }
     const workerAvailable = await ensureWorkerConnection();
     if (!workerAvailable) {
       logger.error('SYSTEM', 'Worker not available', undefined, {});

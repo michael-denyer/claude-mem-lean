@@ -2,18 +2,12 @@
  * Embedding models, and what each one fixes about the stores that hold its
  * vectors.
  *
- * The server defaults to all-MiniLM-L6-v2, the historical Chroma model.
- * It is English-only: its 30k-entry vocabulary
- * reduces Chinese, Japanese and Korean text to single characters or [UNK],
- * which is where the CJK recall gap measured in #3422 comes from (plan-25,
+ * all-MiniLM-L6-v2, the historical Chroma model, is English-only: its 30k-entry
+ * vocabulary reduces Chinese, Japanese and Korean text to single characters or
+ * [UNK], which is where the CJK recall gap measured in #3422 comes from (plan-25,
  * #3982). This table exists so other models, multilingual ones especially,
  * can be evaluated against it by adding an entry rather than editing the
- * embedder and the schema separately. A model's vector length is not a free
- * choice: the server's Postgres column is declared vector(dims), so the
- * schema reads it from here (see applyVectorSchema).
- *
- * CLAUDE_MEM_EMBEDDING_MODEL selects the server entry. The local worker uses
- * the separate model and weights below.
+ * embedder. The worker uses WORKER_DEFAULT_EMBEDDING_MODEL below.
  */
 export interface EmbeddingModel {
   /** Hugging Face repository transformers.js loads. */
@@ -22,7 +16,7 @@ export interface EmbeddingModel {
   dtype: 'fp32' | 'q8';
   /** mean: the average over real tokens; cls: the first token's vector. */
   pooling: 'mean' | 'cls';
-  /** Vector length; sizes the server's vector(n) column. */
+  /** Vector length. */
   dims: number;
   /**
    * Tokens per input, [CLS] and [SEP] included: the length the model was
@@ -149,16 +143,5 @@ export const WORKER_MODEL_FILES: Record<EmbeddingModelName, { revision: string; 
 
 export const DEFAULT_EMBEDDING_MODEL: EmbeddingModel = EMBEDDING_MODELS['all-MiniLM-L6-v2'];
 
-/** The model a CLAUDE_MEM_EMBEDDING_MODEL value names; an unknown name is an error. */
-export function resolveEmbeddingModel(name: string): EmbeddingModel {
-  const model = (EMBEDDING_MODELS as Record<string, EmbeddingModel>)[name.trim()];
-  if (!model) {
-    throw new Error(
-      `CLAUDE_MEM_EMBEDDING_MODEL="${name}" is not a known embedding model; ` +
-      `use one of ${Object.keys(EMBEDDING_MODELS).join(', ')}`,
-    );
-  }
-  return model;
-}
 /** A failed model load can be attempted again on demand after this interval. */
 export const LOAD_RETRY_MS = 5 * 60_000;

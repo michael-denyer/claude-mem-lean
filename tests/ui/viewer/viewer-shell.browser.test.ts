@@ -14,7 +14,7 @@ failOnCiWithoutChrome('CI requires Chrome for Memory\'s bar, its menu and its to
 /**
  * Memory's bar: the brain mark and its name, Memory as the page shown, and "…". Its "…" menu holds Settings, Memory
  * logs, Show welcome card, Documentation, the theme and the language. The lean fork draws no My Work place, at /viewer
- * or in the server runtime's bar at /.
+ * or at /.
  */
 const bundle = () => compileBrowserFixture(`
   import React from 'react';
@@ -157,7 +157,7 @@ const BAR_FACTS = `(() => {
   } finally { opened?.page.close(); await opened?.chrome.close(); opened?.server.stop(true); }
 }, 90_000);
 
-(chromeExecutablePath ? it : it.skip)('the server runtime serves Memory alone at /, so its bar is the mark and Memory, with no My Work place', async () => {
+(chromeExecutablePath ? it : it.skip)('serves Memory alone at / too, so its bar is the mark and Memory, with no My Work place', async () => {
   let opened: Awaited<ReturnType<typeof openMemory>> | undefined;
   try {
     opened = await openMemory('/', 1440, 900, 'claude-mem-viewer-runtime-');

@@ -10,7 +10,6 @@ import {
   sessionStartCardSlotPath,
 } from '../../../src/shared/session-start-card-slot.js';
 import { paths } from '../../../src/shared/paths.js';
-import { serverSessionStartBudgetMs } from '../../../src/shared/host-hook-limits.js';
 import {
   contextCacheDir,
   contextCacheKeys,
@@ -23,12 +22,10 @@ import * as realHookSettings from '../../../src/shared/hook-settings.js';
 import * as realOauthToken from '../../../src/shared/oauth-token.js';
 import * as realProjectName from '../../../src/utils/project-name.js';
 import * as realWorkerUtils from '../../../src/shared/worker-utils.js';
-import * as runtimeSelector from '../../../src/services/hooks/runtime-selector.js';
 import * as contextBuilder from '../../../src/services/context/ContextBuilder.js';
 import { loadContextConfig } from '../../../src/services/context/ContextConfigLoader.js';
 import { queryObservationsMulti, querySummariesMulti } from '../../../src/services/context/ObservationCompiler.js';
 import { ModeManager } from '../../../src/services/domain/ModeManager.js';
-import { ServerClient } from '../../../src/services/hooks/server-client.js';
 import { normalizePlatformSource } from '../../../src/shared/platform-source.js';
 import { SessionStore } from '../../../src/services/sqlite/SessionStore.js';
 
@@ -311,23 +308,12 @@ describe('contextHandler SessionStart path', () => {
         prefix: 'session-start-exclusions-',
         env: dataDir => ({
           CLAUDE_CONFIG_DIR: path.join(dataDir, 'config'), CLAUDE_MEM_WORKER_AUTOSTART: 'false',
-          CLAUDE_MEM_RUNTIME: 'worker', DO_NOT_TRACK: '1',
+          DO_NOT_TRACK: '1',
         }),
       });
     }, 10_000);
-
-    it('does not ask the local catalog in server runtime', async () => {
-      const { resolveSessionStartProjects } = await import('../../../src/cli/handlers/context.js');
-      calls.length = 0;
-      const projects = await resolveSessionStartProjects(
-        { CLAUDE_MEM_CONTEXT_PROJECTS: 'all', CLAUDE_MEM_EXCLUDED_PROJECTS: '' },
-        ['parent-project', 'repo-project'],
-        'server',
-      );
-      expect(projects).toEqual({ projects: ['parent-project', 'repo-project'], timelineSkip: null, cacheFallbackProjects: null });
-      expect(calls.some(call => call[0] === '/api/projects')).toBe(false);
-    });
   });
+
   it('explicitly omits an oversized old-worker body without cutting its records', async () => {
     staleReason = 'expired keychain entry';
     workerContext = 'recent observation\n'.repeat(600).slice(0, 10_000);
@@ -604,33 +590,6 @@ describe('contextHandler SessionStart path', () => {
       undefined,
       { requireOk: true, workerStartupTimeoutMs: 15_000, timeoutMs: 2_000 },
     ]]);
-  });
-
-  it('passes the Codex host budget to the server context renderer', async () => {
-    const runtime = {
-      runtime: 'server' as const,
-      projectId: 'server-project',
-      serverBaseUrl: 'http://127.0.0.1:0',
-      client: new ServerClient({ serverBaseUrl: 'http://127.0.0.1:0', apiKey: 'test-key' }),
-    };
-    const runtimeSpy = spyOn(runtimeSelector, 'resolveRuntimeContext').mockReturnValue(runtime);
-    const renderSpy = spyOn(contextBuilder, 'generateServerSessionStartContext').mockResolvedValue({ model: '', terminal: null });
-    calls.length = 0;
-    try {
-      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
-      const result = await contextHandler.execute({ sessionId: 'codex-server-budget', cwd: process.cwd(), platform: 'codex' });
-      expect(renderSpy).toHaveBeenCalledTimes(1);
-      expect(renderSpy.mock.calls[0][0]).toBe(runtime);
-      expect(renderSpy.mock.calls[0][2]).toEqual({
-        withTerminalRender: false,
-        timeoutMs: serverSessionStartBudgetMs('codex'),
-      });
-      expect(calls).toEqual([]);
-      expect(result.hookSpecificOutput).toEqual({ hookEventName: 'SessionStart', additionalContext: '' });
-    } finally {
-      renderSpy.mockRestore();
-      runtimeSpy.mockRestore();
-    }
   });
 
   it('keeps the existing worker lifecycle behavior for Claude', async () => {

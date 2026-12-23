@@ -6,10 +6,8 @@ import { describe, it, expect, beforeEach, afterEach, afterAll, spyOn, mock } fr
 import * as gitHead from '../../../src/utils/git-head.js';
 import * as realHookSettings from '../../../src/shared/hook-settings.js';
 import * as realWorkerUtils from '../../../src/shared/worker-utils.js';
-import * as realRuntimeSelector from '../../../src/services/hooks/runtime-selector.js';
 const realHookSettingsSnapshot = { ...realHookSettings };
 const realWorkerUtilsSnapshot = { ...realWorkerUtils };
-const realRuntimeSelectorSnapshot = { ...realRuntimeSelector };
 
 // Mutable settings the handler sees via loadFromFileOnce() (used by both
 // shouldTrackProject and shouldSkipAgentObservation). Tests reset it per case.
@@ -38,37 +36,8 @@ mock.module('../../../src/shared/worker-utils.js', () => ({
   workerHttpRequest: () => Promise.resolve(new Response('{"status":"draining"}', { status: 202 })),
 }));
 
-// Mutable runtime context so individual cases can flip between the `worker` and
-// `server` runtimes. The skip check must run BEFORE this branch, so a
-// skipped subagent observation must reach neither dispatchToWorker nor recordEvent.
-interface RecordEventCall {
-  event: unknown;
-  options?: { timeoutMs?: number };
-}
-
-const recordEventLog: RecordEventCall[] = [];
-let recordEventError: Error | null = null;
-let mockRuntime: Record<string, unknown> = { runtime: 'worker' };
-const serverRuntime = () => ({
-  runtime: 'server',
-  projectId: 'proj-test',
-  serverBaseUrl: 'http://127.0.0.1:0',
-  client: {
-    recordEvent: (event: unknown, options?: { timeoutMs?: number }) => {
-      recordEventLog.push({ event, options });
-      if (recordEventError) return Promise.reject(recordEventError);
-      return Promise.resolve();
-    },
-  },
-});
-mock.module('../../../src/services/hooks/runtime-selector.js', () => ({
-  resolveRuntimeContext: () => mockRuntime,
-  logServerFallback: () => {},
-}));
-
 import { logger } from '../../../src/utils/logger.js';
 import { codexAdapter } from '../../../src/cli/adapters/codex.js';
-import { ServerClientError } from '../../../src/services/hooks/server-client.js';
 import { spooledEntries, useTempHookSpoolDataDir } from '../../helpers/temp-hook-spool.js';
 
 /** Observations handed to the worker (via the hook spool). */
@@ -84,9 +53,6 @@ let tempSpool: ReturnType<typeof useTempHookSpoolDataDir>;
 beforeEach(() => {
   tempSpool = useTempHookSpoolDataDir();
   awaitedWorkerCallLog.length = 0;
-  recordEventLog.length = 0;
-  recordEventError = null;
-  mockRuntime = { runtime: 'worker' };
   mockSettings = {
     CLAUDE_MEM_EXCLUDED_PROJECTS: '',
     CLAUDE_MEM_SKIP_SUBAGENT_OBSERVATIONS: 'false',
@@ -112,7 +78,6 @@ afterEach(() => {
 afterAll(() => {
   mock.module('../../../src/shared/hook-settings.js', () => realHookSettingsSnapshot);
   mock.module('../../../src/shared/worker-utils.js', () => realWorkerUtilsSnapshot);
-  mock.module('../../../src/services/hooks/runtime-selector.js', () => realRuntimeSelectorSnapshot);
 });
 
 const baseInput = (over: Record<string, unknown> = {}) => ({
@@ -173,7 +138,6 @@ describe('observationHandler — subagent observation filtering (#2736)', () => 
     await observationHandler.execute(codexInput());
 
     expect(await spooled()).toHaveLength(0);
-    expect(recordEventLog).toHaveLength(0);
   });
 
   it('spools a main-session observation for the worker (defaults)', async () => {
@@ -238,99 +202,10 @@ describe('observationHandler — subagent observation filtering (#2736)', () => 
     expect((await spooled()).length).toBe(1);
   });
 
-  // The skip check sits AHEAD of the runtime branch, so it must protect the
-  // server runtime too — not just the worker dispatch. These cases would
-  // fail if the check were ever moved down into the worker-only branch.
-  it('skips before the server runtime branch — recordEvent is never called', async () => {
-    mockRuntime = serverRuntime();
-    mockSettings.CLAUDE_MEM_SKIP_SUBAGENT_OBSERVATIONS = 'true';
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-    const result = await observationHandler.execute(
-      baseInput({ agentId: 'agent-1', agentType: 'workflow-subagent' })
-    );
-    expect(result.continue).toBe(true);
-    expect(result.exitCode).toBe(0);
-    expect(recordEventLog.length).toBe(0); // never reached the provider via the server runtime
-    expect((await spooled()).length).toBe(0);
-  });
-
-  it('still records main-session observations on the server runtime', async () => {
-    mockRuntime = serverRuntime();
-    mockSettings.CLAUDE_MEM_SKIP_SUBAGENT_OBSERVATIONS = 'true';
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-    const result = await observationHandler.execute(baseInput()); // no agentId
-    expect(result.continue).toBe(true);
-    expect(recordEventLog.length).toBe(1);
-    expect(recordEventLog[0]?.options).toBeUndefined();
-    expect((await spooled()).length).toBe(0);
-  });
-
-  it('bounds Codex server observations while preserving the success path', async () => {
-    mockRuntime = serverRuntime();
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-
-    const result = await observationHandler.execute(baseInput({ platform: 'codex' }));
-
-    expect(result.continue).toBe(true);
-    expect(recordEventLog).toHaveLength(1);
-    expect(recordEventLog[0]?.options).toEqual({ timeoutMs: 2_000 });
-    expect(await spooled()).toHaveLength(0);
-  });
-
-  it('falls back to exactly one worker spool entry within the bounded server deadline', async () => {
-    mockRuntime = serverRuntime();
-    recordEventError = new ServerClientError('timeout', 'server request timed out');
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-
-    const result = await observationHandler.execute(baseInput({ platform: 'codex' }));
-
-    expect(result.continue).toBe(true);
-    expect(recordEventLog).toHaveLength(1);
-    expect(recordEventLog[0]?.options).toEqual({ timeoutMs: 2_000 });
-    expect(await spooled()).toHaveLength(1);
-  });
-
   it('keeps <private> tool input out of the INFO log', async () => {
     const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
     await observationHandler.execute(baseInput({ toolInput: { command: 'echo <private>canary</private>' } }));
 
     expect(loggedDataIn.join('\n')).not.toContain('canary');
-  });
-
-  it('honors CLAUDE_MEM_SKIP_TOOLS on the server runtime (worker ingest never sees server events)', async () => {
-    mockRuntime = serverRuntime();
-    mockSettings.CLAUDE_MEM_SKIP_TOOLS = 'TodoWrite, bash';
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-    const result = await observationHandler.execute(baseInput()); // toolName 'Bash'
-    expect(result.continue).toBe(true);
-    expect(recordEventLog.length).toBe(0);
-    expect((await spooled()).length).toBe(0);
-  });
-
-  it('honors CLAUDE_MEM_SKIP_BASH_PATTERNS on the server runtime', async () => {
-    mockRuntime = serverRuntime();
-    mockSettings.CLAUDE_MEM_SKIP_BASH_PATTERNS = '^(ls|cat)\\b';
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-
-    const skipped = await observationHandler.execute(baseInput()); // command 'ls'
-    expect(skipped.continue).toBe(true);
-    expect(recordEventLog).toHaveLength(0);
-
-    await observationHandler.execute(baseInput({ toolInput: { command: 'git status' } }));
-    expect(recordEventLog).toHaveLength(1);
-    expect((await spooled()).length).toBe(0);
-  });
-
-  it('applies CLAUDE_MEM_SKIP_BASH_PATTERNS_MATCH_EVERY_SEGMENT on the server runtime', async () => {
-    mockRuntime = serverRuntime();
-    mockSettings.CLAUDE_MEM_SKIP_BASH_PATTERNS = '^(ls|cat)\\b';
-    mockSettings.CLAUDE_MEM_SKIP_BASH_PATTERNS_MATCH_EVERY_SEGMENT = 'true';
-    const { observationHandler } = await import('../../../src/cli/handlers/observation.js');
-
-    await observationHandler.execute(baseInput({ toolInput: { command: 'ls && cat a' } }));
-    expect(recordEventLog).toHaveLength(0);
-
-    await observationHandler.execute(baseInput({ toolInput: { command: 'cat a && rm -rf b' } }));
-    expect(recordEventLog).toHaveLength(1);
   });
 });

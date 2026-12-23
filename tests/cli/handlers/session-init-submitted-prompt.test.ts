@@ -45,7 +45,6 @@ describe('sessionInitHandler host-submitted prompt', () => {
     setSessionInitDependenciesForTesting({
       shouldTrackProject: () => true,
       loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }),
-      resolveRuntimeContext: () => ({ runtime: 'worker' }),
       isWorkerFallback: () => false,
       executeWithWorkerFallback: async (apiPath: string, method: string, body: unknown) => {
         workerCalls.push({ apiPath, method, body: body as Record<string, unknown> });

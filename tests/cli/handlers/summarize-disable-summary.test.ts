@@ -10,12 +10,10 @@ import { describe, it, expect, beforeEach, afterEach, afterAll, mock } from 'bun
 import * as realSpool from '../../../src/cli/spool-hook-event.js';
 import * as realKimiGate from '../../../src/shared/kimi-context-gate.js';
 import * as realHookSettings from '../../../src/shared/hook-settings.js';
-import * as realRuntimeSelector from '../../../src/services/hooks/runtime-selector.js';
 import * as realDeliverablesCapture from '../../../src/cli/deliverables-capture.js';
 const realSpoolSnapshot = { ...realSpool };
 const realKimiGateSnapshot = { ...realKimiGate };
 const realHookSettingsSnapshot = { ...realHookSettings };
-const realRuntimeSelectorSnapshot = { ...realRuntimeSelector };
 const realDeliverablesCaptureSnapshot = { ...realDeliverablesCapture };
 
 const spooledEvents: string[] = [];
@@ -46,11 +44,6 @@ mock.module('../../../src/shared/hook-settings.js', () => ({
   }),
 }));
 
-mock.module('../../../src/services/hooks/runtime-selector.js', () => ({
-  ...realRuntimeSelectorSnapshot,
-  resolveRuntimeContext: () => ({ runtime: 'worker' }),
-}));
-
 mock.module('../../../src/cli/deliverables-capture.js', () => ({
   ...realDeliverablesCaptureSnapshot,
   captureDeliverables: (input: { sessionId?: string }) => {
@@ -62,7 +55,6 @@ afterAll(() => {
   mock.module('../../../src/cli/spool-hook-event.js', () => realSpoolSnapshot);
   mock.module('../../../src/shared/kimi-context-gate.js', () => realKimiGateSnapshot);
   mock.module('../../../src/shared/hook-settings.js', () => realHookSettingsSnapshot);
-  mock.module('../../../src/services/hooks/runtime-selector.js', () => realRuntimeSelectorSnapshot);
   mock.module('../../../src/cli/deliverables-capture.js', () => realDeliverablesCaptureSnapshot);
 });
 

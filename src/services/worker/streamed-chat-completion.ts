@@ -300,8 +300,7 @@ async function readBodyText(chunks: AsyncIterable<Uint8Array>, maxBytes: number)
 /**
  * POST a chat-completions request and return its reply in the non-streamed
  * shape. Resends once with `max_completion_tokens` when the endpoint refuses
- * `max_tokens` (#4003), exactly as fetchWithOpenRouterTokenCompatibility does
- * for a JSON request, and once without `stream` / `stream_options` when the
+ * `max_tokens` (#4003), and once without `stream` / `stream_options` when the
  * endpoint refuses those. Both refusals are 400s: refused before work, free.
  */
 export async function sendChatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionExchange> {

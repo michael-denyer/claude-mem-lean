@@ -76,7 +76,7 @@ def memory_client(server: str, cwd: str, *, timeout: float = 30, lifetime: float
     positive_seconds(lifetime)
     params = StdioServerParameters(
         command="node", args=[str(Path(server).resolve())], cwd=str(Path(cwd).resolve()),
-        env={**os.environ, "CLAUDE_MEM_RUNTIME": "worker", "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
+        env={**os.environ, "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
     )
 
     @asynccontextmanager

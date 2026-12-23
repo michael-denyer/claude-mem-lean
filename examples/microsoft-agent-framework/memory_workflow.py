@@ -24,7 +24,7 @@ def memory_connection() -> MCPStdioTool:
         raise FileNotFoundError("Node.js executable was not found on PATH; install Node.js or fix PATH.")
     return MCPStdioTool(
         name="claude-mem", command=node, args=[str(script)],
-        env={**os.environ, "CLAUDE_MEM_RUNTIME": "worker", "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
+        env={**os.environ, "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
         allowed_tools=["save_memory", "search", "timeline", "get_observations"],
         # The SDK otherwise drops parameters absent from the advertised schema.
         additional_tool_argument_names={

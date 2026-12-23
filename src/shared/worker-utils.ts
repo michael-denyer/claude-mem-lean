@@ -154,7 +154,7 @@ export async function fetchWithTimeout(url: string, init: RequestInit = {}, time
     return await workerFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err: unknown) {
     // Preserve the historical timeout-error message ("...timed out...") that
-    // callers match on (hook-command.ts, server-beta-client.ts) — the
+    // callers match on (hook-command.ts) — the
     // DOMException text is runtime-dependent, so normalize it here.
     if (err instanceof DOMException && err.name === 'TimeoutError') {
       throw new WorkerRequestTimeoutError(timeoutMs);
@@ -850,9 +850,8 @@ function comparablePath(p: string): string {
  * root than the resolved one — the leftover-alias case of #6228, where the
  * worker runs out of the marketplace clone while installs resolve to the
  * cache. Realpaths are compared when they exist, so a root reached through
- * a symlink does not warn about itself. An empty path is no answer: the
- * server runtime reports `workerPath: ''`, and resolving '' compares the
- * current directory, which would warn about nothing.
+ * a symlink does not warn about itself. An empty path is no answer: resolving
+ * '' compares the current directory, which would warn about nothing.
  */
 export function isWorkerScriptOutsideRoot(scriptPath: string, resolvedRoot: string): boolean {
   if (!scriptPath) return false;

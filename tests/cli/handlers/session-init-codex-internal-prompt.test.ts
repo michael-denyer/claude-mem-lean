@@ -31,7 +31,6 @@ describe('session-init hook: internal helper prompts', () => {
     setSessionInitDependenciesForTesting({
       shouldTrackProject: () => true,
       loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }),
-      resolveRuntimeContext: () => ({ runtime: 'worker' }),
       isWorkerFallback: () => false,
       executeWithWorkerFallback: async (apiPath: string) => {
         workerCalls.push(apiPath);

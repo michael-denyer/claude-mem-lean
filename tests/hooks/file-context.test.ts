@@ -46,15 +46,14 @@ mock.module('../../src/shared/SettingsDefaultsManager.js', () => ({
 // loadFromFileOnce. Spread the real module so none of its exports vanish for
 // later test files; keep CLAUDE_MEM_EXCLUDED_PROJECTS for shouldTrackProject.
 let fileReadGateSetting: string | undefined = 'true';
-// #4558 — runtime-selector reads CLAUDE_MEM_RUNTIME and the server keys
-// through the same loadFromFileOnce; tests flip this to exercise server mode.
-let runtimeSettings: Record<string, string> = {};
+// Extra settings a test turns on.
+let extraSettings: Record<string, string> = {};
 mock.module('../../src/shared/hook-settings.js', () => ({
   ...realHookSettingsSnapshot,
   loadFromFileOnce: () => ({
     CLAUDE_MEM_EXCLUDED_PROJECTS: '',
     CLAUDE_MEM_FILE_READ_GATE_ENABLED: fileReadGateSetting,
-    ...runtimeSettings,
+    ...extraSettings,
   }),
 }));
 
@@ -175,7 +174,7 @@ beforeEach(() => {
   gatedFile = join(tmpDir, 'gated.ts');
   writeFileSync(gatedFile, GATED_FILE_CONTENT);
   fileReadGateSetting = 'true';
-  runtimeSettings = {};
+  extraSettings = {};
   treeSitterCliAvailable = true;
   workerFallbackCalls.length = 0;
   workspaceContainmentChecks.length = 0;
@@ -735,7 +734,7 @@ describe('PreToolUse memory lookups carry the calling platform source', () => {
   });
 
   it('omits the platform source from both requests when the cross-harness hand-off is enabled', async () => {
-    runtimeSettings = { CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES: 'true' };
+    extraSettings = { CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES: 'true' };
 
     await memorySearchHandler.execute(inputFor('memory_search'));
     expect(workerFallbackCalls.length).toBeGreaterThan(0);
@@ -745,50 +744,6 @@ describe('PreToolUse memory lookups carry the calling platform source', () => {
     await fileContextHandler.execute(inputFor('Read'));
     expect(workerFallbackCalls.length).toBeGreaterThan(0);
     expect(workerFallbackCalls.every(call => !call.url.includes('platformSource'))).toBe(true);
-  });
-});
-
-describe('fileContextHandler — #4558 (server runtime)', () => {
-  const serverSettings = {
-    CLAUDE_MEM_RUNTIME: 'server',
-    CLAUDE_MEM_SERVER_URL: 'https://mem.example.test',
-    CLAUDE_MEM_SERVER_API_KEY: 'test-key',
-    CLAUDE_MEM_SERVER_PROJECT_ID: 'proj-1',
-  };
-
-  it('never calls the worker in server runtime, so no local worker is lazy-spawned', async () => {
-    runtimeSettings = serverSettings;
-    fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
-      makeObservationsResponse([{ id: 1, created_at_epoch: Date.now() + 60_000 }])
-    );
-
-    const result = await fileContextHandler.execute({
-      sessionId: 'sess',
-      cwd: tmpDir,
-      toolName: 'Read',
-      toolInput: { file_path: testFile },
-    });
-
-    expect(result).toEqual({ continue: true, suppressOutput: true });
-    expect(workerFallbackCalls).toHaveLength(0);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('still queries the worker when server runtime is incomplete and falls back to worker', async () => {
-    runtimeSettings = { CLAUDE_MEM_RUNTIME: 'server' };
-    fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
-      makeObservationsResponse([{ id: 1, created_at_epoch: Date.now() + 60_000 }])
-    );
-
-    const result = await fileContextHandler.execute({
-      sessionId: 'sess',
-      cwd: tmpDir,
-      toolName: 'Read',
-      toolInput: { file_path: testFile },
-    });
-
-    expect(workerFallbackCalls).toHaveLength(1);
-    expect(result.hookSpecificOutput?.additionalContext).toContain('prior observations');
   });
 });
 
@@ -1368,7 +1323,7 @@ function timelineRow(text: string, id: number): string | undefined {
 
 describe('fileContextHandler — line anchors (#4943)', () => {
   beforeEach(() => {
-    runtimeSettings = { CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'true' };
+    extraSettings = { CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'true' };
   });
 
   it.each([
@@ -1529,7 +1484,7 @@ describe('fileContextHandler — line anchors off: main\'s output (#4943 guard)'
   }
 
   it.each([undefined, 'false', 'TRUE', '1', 'yes'])('with the setting %p, stored line anchors change nothing', async (setting) => {
-    runtimeSettings = setting === undefined ? {} : { CLAUDE_MEM_LINE_ANCHORS_ENABLED: setting };
+    extraSettings = setting === undefined ? {} : { CLAUDE_MEM_LINE_ANCHORS_ENABLED: setting };
 
     for (const [label, read, epoch] of READS) {
       const history = historyWithAnchors(epoch());
@@ -1551,9 +1506,9 @@ describe('fileContextHandler — line anchors off: main\'s output (#4943 guard)'
 
     for (const [label, read, epoch] of READS) {
       const rows = anchoredRows(history(epoch()));
-      runtimeSettings = {};
+      extraSettings = {};
       const off = await execute(rows, read());
-      runtimeSettings = { CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'true' };
+      extraSettings = { CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'true' };
       const on = await execute(rows, read());
 
       expect([label, withoutClock(on)]).toEqual([label, withoutClock(off)]);

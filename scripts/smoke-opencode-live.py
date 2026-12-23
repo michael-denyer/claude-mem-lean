@@ -139,7 +139,7 @@ def clean_env(root, port):
         CLAUDE_MEM_PROVIDER="openai-compatible",
         CLAUDE_MEM_OPENAI_COMPAT_API_KEY="fixture",
         CLAUDE_MEM_OPENAI_COMPAT_MODEL="fixture",
-        CLAUDE_MEM_RUNTIME="worker", CI="1", DO_NOT_TRACK="1", OPENCODE_DISABLE_AUTOUPDATE="true",
+        CI="1", DO_NOT_TRACK="1", OPENCODE_DISABLE_AUTOUPDATE="true",
         OPENCODE_DISABLE_DEFAULT_PLUGINS="true", OPENCODE_DISABLE_MODELS_FETCH="true",
     )
     return env

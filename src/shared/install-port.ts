@@ -5,10 +5,8 @@ import { join, resolve, win32 } from 'path';
 import { expandHome } from './expand-home.js';
 
 const WORKER_PORT_BASE = 37700;
-const SERVER_PORT_BASE = 37877;
 const LEGACY_WINDOWS_WORKER_PORT = '37777';
 const LEGACY_WINDOWS_PORT_OFFSET = 77;
-const LEGACY_WINDOWS_SERVER_PORT = 37954;
 
 function defaultDataDir(): string {
   return process.env.CLAUDE_MEM_DATA_DIR || join(homedir(), '.claude-mem');
@@ -37,20 +35,6 @@ function hasLegacyWindowsWorkerPort(dataDir: string): boolean {
   return String(readSettings(dataDir)?.CLAUDE_MEM_WORKER_PORT ?? '').trim() === LEGACY_WINDOWS_WORKER_PORT;
 }
 
-function hasLegacyWindowsServerPort(dataDir: string): boolean {
-  const settings = readSettings(dataDir);
-  return ['CLAUDE_MEM_SERVER_URL', 'CLAUDE_MEM_SERVER_BETA_URL'].some(key => {
-    const value = settings?.[key];
-    if (typeof value !== 'string') return false;
-
-    try {
-      return new URL(value).port === String(LEGACY_WINDOWS_SERVER_PORT);
-    } catch {
-      return false;
-    }
-  });
-}
-
 export function getInstallPortOffset(
   dataDir = defaultDataDir(),
   options: { platform?: NodeJS.Platform; uid?: number | null } = {},
@@ -61,7 +45,7 @@ export function getInstallPortOffset(
     : options.uid;
   if (uid !== null) return ((uid % 100) + 100) % 100;
 
-  // Keep server URLs aligned with Windows installs that saved the old default.
+  // Windows installs that saved the old default port keep it.
   if (platform === 'win32' && hasLegacyWindowsWorkerPort(dataDir)) return LEGACY_WINDOWS_PORT_OFFSET;
 
   const expandedDataDir = expandHome(dataDir, platform);
@@ -97,16 +81,4 @@ export function parseWorkerPortValue(raw: unknown): number | null {
   const port = Number(text);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   return port;
-}
-
-export function getDefaultServerPort(dataDir = defaultDataDir(), options: { platform?: NodeJS.Platform; uid?: number | null } = {}): number {
-  const platform = options.platform ?? process.platform;
-  const uid = options.uid === undefined
-    ? (typeof process.getuid === 'function' ? process.getuid() : null)
-    : options.uid;
-  if (platform === 'win32' && uid === null && hasLegacyWindowsServerPort(dataDir)) {
-    return LEGACY_WINDOWS_SERVER_PORT;
-  }
-
-  return SERVER_PORT_BASE + getInstallPortOffset(dataDir, options);
 }

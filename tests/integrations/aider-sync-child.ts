@@ -78,7 +78,6 @@ async function main(): Promise<number> {
   process.env.CLAUDE_MEM_WORKER_PORT = String(port);
   process.env.CLAUDE_MEM_WORKER_HOST = '127.0.0.1';
   process.env.CLAUDE_MEM_WORKER_AUTOSTART = 'false';
-  process.env.CLAUDE_MEM_RUNTIME = 'worker';
   const syncCode = await refreshAiderMemoryFile({ configPath });
   const memoryContent = existsSync(memoryFile) ? readFileSync(memoryFile, 'utf-8') : null;
 

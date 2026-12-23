@@ -22,46 +22,6 @@ function readIndexRequest(request: Request): Record<string, unknown> {
 
 describe('memory PreToolUse transport and platform output', () => {
   for (const platform of ['claude-code', 'codex']) {
-    it(`leaves ${platform} native memory searches alone for environment server selection`, async () => {
-      const root=mkdtempSync(path.join(tmpdir(),'cmem-memory-hook-server-')); roots.push(root);
-      const data=path.join(root,'data'),project=path.join(root,'project'),notes=path.join(root,'notes');
-      for(const directory of [data,project,notes]) mkdirSync(directory);
-      const requests:string[]=[];
-      server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){
-        requests.push(new URL(request.url).pathname);
-        return Response.json({status:'ok',content:[{type:'text',text:'Local notes must not supplement a server lookup.'}]});
-      }});
-      const settings={
-        CLAUDE_MEM_RUNTIME:'worker',
-        CLAUDE_MEM_WORKER_PORT:String(server.port),CLAUDE_MEM_WORKER_HOST:'127.0.0.1',CLAUDE_MEM_WORKER_AUTOSTART:'true',
-        CLAUDE_MEM_MEMORY_WATCH_ROOTS:JSON.stringify([{path:notes,project:'personal'}]),
-        // Server credentials intentionally absent: selected server mode must
-        // never fall back into worker-only memory supplementation.
-        CLAUDE_MEM_SERVER_URL:'',CLAUDE_MEM_SERVER_API_KEY:'',CLAUDE_MEM_SERVER_PROJECT_ID:'',
-      };
-      writeFileSync(path.join(data,'settings.json'),JSON.stringify(settings));
-      const env:Record<string,string>={};
-      for(const [key,value] of Object.entries(process.env)) if(value!==undefined&&!key.startsWith('CLAUDE_MEM_')) env[key]=value;
-      env.CLAUDE_MEM_DATA_DIR=data;env.CLAUDE_CONFIG_DIR=path.join(root,'claude');env.DO_NOT_TRACK='1';
-      env.CLAUDE_MEM_RUNTIME=' SERVER ';
-      for(const input of [
-        {tool_name:'memory_search',tool_input:{query:'previous timeout preference'}},
-        {tool_name:'Bash',tool_input:{command:`rg timeout '${notes.replace(/\\/g,'/')}'`}},
-      ]) {
-        const child=Bun.spawn([process.execPath,entry,'hook',platform,'file-context'],{cwd:project,env,stdin:'pipe',stdout:'pipe',stderr:'pipe'});
-        children.push(child);
-        child.stdin.write(JSON.stringify({session_id:'memory-server-runtime-test',cwd:project,hook_event_name:'PreToolUse',...input}));child.stdin.end();
-        const [stdout,stderr,status]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);
-        expect(status).toBe(0);
-        expect(stderr).toBe('');
-        const output=JSON.parse(stdout);
-        expect(output.hookSpecificOutput?.additionalContext).toBeUndefined();
-        expect(output.hookSpecificOutput?.permissionDecision).toBeUndefined();
-      }
-      expect(requests).toEqual([]);
-      expect(existsSync(path.join(data,'worker.pid'))).toBe(false);
-    });
-
     it(`registers scoped Bash memory reads through the actual ${platform} hook command`, async () => {
       const plugin=path.resolve(import.meta.dir,'../../plugin');
       if (platform === 'codex' && !existsSync(path.join(plugin, 'node_modules'))) {

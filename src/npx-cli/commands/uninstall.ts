@@ -22,51 +22,15 @@ import {
 } from '../utils/claude-auto-memory.js';
 import { writeTextFileAtomic } from '../../shared/atomic-json.js';
 import { isShellRcSkipRequested, SKIP_SHELL_RC_ENV_VAR } from '../../launcher/install-launcher.js';
-import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
-import { USER_SETTINGS_PATH, resolveDataDir } from '../../shared/paths.js';
-import { updateSettingsDocument } from '../../shared/settings-document.js';
+import { resolveDataDir } from '../../shared/paths.js';
 import { shutdownWorkerAndWait, type ShutdownResult } from '../../services/install/shutdown-helper.js';
 import { getWorkerPort } from '../../shared/worker-utils.js';
-import {
-  normalizeRuntimeFlag,
-  SERVER_RUNTIME_SETTINGS_KEYS,
-  type InstallRuntimeId,
-} from './server-runtime-setup.js';
 import {
   currentLauncherHostEnvironment,
   removeInstalledLauncher,
   resolveLauncherBinaryPath,
   type LauncherRemovalResult,
 } from '../../launcher/install-launcher.js';
-
-// #2568 — read the runtime the operator installed so uninstall can dispatch to
-// the matching teardown. The worker path is the default and is unchanged: only
-// when the recorded runtime is the server runtime do we run the extra teardown.
-function readSelectedRuntime(): InstallRuntimeId {
-  try {
-    const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
-    return normalizeRuntimeFlag(settings.CLAUDE_MEM_RUNTIME) ?? 'worker';
-  } catch (error: unknown) {
-    const err = error instanceof Error ? error : new Error(String(error));
-    console.warn('[uninstall] Could not read selected runtime from settings, defaulting to worker:', err);
-    return 'worker';
-  }
-}
-
-export function clearServerRuntimeSettings(
-  keys: readonly string[],
-  settingsPath: string = USER_SETTINGS_PATH,
-): boolean {
-  if (!existsSync(settingsPath)) return true;
-  const result = updateSettingsDocument(settingsPath, {}, {}, document => {
-    for (const key of keys) delete document[key];
-  });
-  if (result.status === 'refused') {
-    console.warn('[uninstall] Could not write settings during server runtime cleanup:', result.error instanceof Error ? result.error.message : String(result.error));
-    return false;
-  }
-  return true;
-}
 
 function removeMarketplaceDirectory(): boolean {
   const marketplaceDir = marketplaceDirectory();
@@ -448,28 +412,6 @@ export async function runUninstallCommand(): Promise<void> {
     else if (notice) p.log.info(notice.message);
   } catch (error: unknown) {
     console.warn('[uninstall] Worker shutdown attempt failed:', error instanceof Error ? error.message : String(error));
-  }
-
-  // #2568 — server-runtime teardown. Gated on the installed/selected runtime so
-  // the worker uninstall path is completely unchanged. The bundled Docker
-  // compose stack lives under the marketplace dir; if it's present we treat the
-  // stack as locally managed and instruct teardown (the actual `docker compose
-  // down -v` is an operator/CI side effect, not run from this Node process).
-  const selectedRuntime = readSelectedRuntime();
-  if (selectedRuntime === 'server') {
-    if (existsSync(join(marketplaceDirectory(), 'docker-compose.yml'))) {
-      p.log.info(
-        'Server runtime detected. Tear down the bundled stack with '
-          + '`docker compose down -v --remove-orphans` (stops + removes pg + redis/valkey).',
-      );
-    } else {
-      p.log.info('Server runtime detected (externally managed stack — leaving Docker/pg/redis untouched).');
-    }
-    if (clearServerRuntimeSettings(SERVER_RUNTIME_SETTINGS_KEYS)) {
-      p.log.info('Server runtime settings cleared from ~/.claude-mem/settings.json.');
-    } else {
-      p.log.error('Could not clear server runtime settings from ~/.claude-mem/settings.json. Repair the file and rerun uninstall.');
-    }
   }
 
   // DSH may link the local package. Remove it while the marketplace package

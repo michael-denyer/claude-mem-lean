@@ -21,12 +21,6 @@ import { observerConfigDirForHook } from '../../shared/observer-account.js';
 import { referencesPastConversation, SEMANTIC_CONTEXT_MIN_QUERY_CHARS } from '../../shared/semantic-context.js';
 import { isQwenCodeHookEvent } from '../claude-code-host.js';
 import { isCodexInternalPrompt, isGrokBotInternalPrompt, isInternalProtocolPayload, stripMemoryTags } from '../../utils/tag-stripping.js';
-import {
-  resolveRuntimeContext as defaultResolveRuntimeContext,
-  logServerFallback as defaultLogServerFallback,
-  type ServerRuntimeContext,
-} from '../../services/hooks/runtime-selector.js';
-import { isServerClientError } from '../../services/hooks/server-client.js';
 import { readProjectModeId } from '../../utils/project-mode-file.js';
 import { branchHeadBody, readBranchHead } from '../../utils/git-head.js';
 
@@ -55,8 +49,6 @@ const defaultDependencies = {
   isWorkerFallback: defaultIsWorkerFallback,
   consumeWorkerOutageNotice: defaultConsumeWorkerOutageNotice,
   loadFromFileOnce: defaultLoadFromFileOnce,
-  resolveRuntimeContext: defaultResolveRuntimeContext,
-  logServerFallback: defaultLogServerFallback,
   shouldTrackProject: defaultShouldTrackProject,
   readHookEnvironment: (): NodeJS.ProcessEnv => process.env,
 };
@@ -65,9 +57,7 @@ let dependencies = defaultDependencies;
 
 // #3434 / plan-17 step 3: UserPromptSubmit is synchronous, so the whole
 // session-init round-trip spends ONE budget (getSessionInitRequestTimeoutMs)
-// that stays inside the host's 15 s hook timeout. The server runtime gets half
-// of it, so a server fallback still leaves the worker path a real share.
-const SESSION_INIT_SERVER_TIMEOUT_DIVISOR = 2;
+// that stays inside the host's 15 s hook timeout.
 const SESSION_INIT_MIN_REMAINING_TIMEOUT_MS = 500;
 const CODEX_SESSION_INIT_REQUEST_TIMEOUT_MS = 2_000;
 
@@ -82,8 +72,7 @@ export function setSessionInitDependenciesForTesting(
  * unreachable, answered 429/5xx, or the budget ran out before the call. Only
  * recordSessionPrompt throws this; the hook handler stays fail-open.
  *
- * A rejection that does not pass (a server-runtime 4xx, a reply the hook
- * cannot read) is not thrown: a retry could never succeed, and the transcript
+ * A rejection that does not pass (a reply the hook cannot read) is not thrown: a retry could never succeed, and the transcript
  * watcher would stop on that turn for good, holding back every later turn in
  * the file. It is logged and the turn moves on.
  */
@@ -222,63 +211,8 @@ const sessionInit = {
     // Sharing affects reads only. Session ownership and hook timeouts stay host-specific.
     const semanticSource = settings.CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES === 'true' ? undefined : platformSource;
 
-    const runtime = dependencies.resolveRuntimeContext();
     const sessionInitStartedAt = Date.now();
     const sessionInitTimeoutMs = dependencies.getSessionInitRequestTimeoutMs();
-    // Phase 1a (cmem-sdk rename): `runtime.runtime` is the canonical `'server'`
-    // value. Legacy `'server-beta'` is normalized inside `selectRuntime()`.
-    if (runtime.runtime === 'server') {
-      try {
-        await startServerSession(
-          runtime,
-          input,
-          sessionId,
-          platformSource,
-          project,
-          prompt,
-          Math.max(
-            SESSION_INIT_MIN_REMAINING_TIMEOUT_MS,
-            Math.floor(sessionInitTimeoutMs / SESSION_INIT_SERVER_TIMEOUT_DIVISOR),
-          ),
-        );
-        if (semanticInject) {
-          const additionalContext = await fetchServerSemanticContext(
-            runtime,
-            sessionId,
-            semanticQuery,
-            settings.CLAUDE_MEM_SEMANTIC_INJECT_LIMIT,
-            semanticSource,
-            projectContext.allProjects,
-            remainingSessionInitTimeoutMs(sessionInitStartedAt, sessionInitTimeoutMs),
-          );
-          if (additionalContext) {
-            return {
-              continue: true,
-              suppressOutput: true,
-              hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext },
-            };
-          }
-        }
-        return { continue: true, suppressOutput: true };
-      } catch (error: unknown) {
-        if (isServerClientError(error) && error.isFallbackEligible()) {
-          dependencies.logServerFallback(error.kind, {
-            status: error.status,
-            message: error.message,
-            route: '/v1/sessions/start',
-          });
-          // fall through to worker fallback
-        } else {
-          // Not thrown for recordSessionPrompt either: a rejection that does
-          // not pass would stop the transcript watcher on this turn for good
-          // (see SessionPromptNotRecordedError).
-          logger.error('HOOK', 'Server session-start failed (non-recoverable)', {
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return { continue: true, suppressOutput: true, exitCode: HOOK_EXIT_CODES.SUCCESS };
-        }
-      }
-    }
 
     logger.debug('HOOK', 'session-init: Calling /api/sessions/init', { contentSessionId: sessionId, project });
     const initTimeoutMs = remainingSessionInitTimeoutMs(sessionInitStartedAt, sessionInitTimeoutMs);
@@ -424,74 +358,6 @@ const sessionInit = {
     };
   }
 };
-
-async function startServerSession(
-  runtime: ServerRuntimeContext,
-  input: NormalizedHookInput,
-  sessionId: string,
-  platformSource: string,
-  project: string,
-  prompt: string,
-  timeoutMs: number,
-): Promise<void> {
-  await runtime.client.startSession({
-    projectId: runtime.projectId,
-    externalSessionId: sessionId,
-    contentSessionId: sessionId,
-    agentId: input.agentId ?? null,
-    agentType: input.agentType ?? null,
-    platformSource,
-    metadata: { project, prompt },
-  }, { timeoutMs });
-  logger.info('HOOK', 'session-init: server session started', {
-    contentSessionId: sessionId,
-    project,
-  });
-}
-
-/**
- * The server's /v1/context/semantic answer for a prompt, or '' when it has
- * none, the budget is spent, or the call fails: injection never holds up or
- * fails the prompt.
- */
-async function fetchServerSemanticContext(
-  runtime: ServerRuntimeContext,
-  sessionId: string,
-  prompt: string,
-  limit: string | number,
-  platformSource: string | undefined,
-  folderProjects: string[],
-  timeoutMs: number,
-): Promise<string> {
-  if (timeoutMs < SESSION_INIT_MIN_REMAINING_TIMEOUT_MS) {
-    logger.warn('HOOK', 'session-init: skipping semantic injection because the prompt budget is spent', {
-      remainingMs: timeoutMs,
-    });
-    return '';
-  }
-  try {
-    const result = await runtime.client.semanticContext({
-      projectId: runtime.projectId,
-      query: prompt,
-      limit: parseSemanticInjectLimit(limit),
-      ...(platformSource ? { platformSource } : {}),
-      folderProjects,
-      contentSessionId: sessionId,
-    }, { timeoutMs });
-    return result.context ?? '';
-  } catch (error: unknown) {
-    logger.warn('HOOK', 'session-init: server semantic injection failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return '';
-  }
-}
-
-function parseSemanticInjectLimit(value: string | number): number {
-  const parsed = typeof value === 'number' ? value : Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) return 5;
-  return parsed;
-}
 
 function remainingSessionInitTimeoutMs(startedAt: number, timeoutMs: number): number {
   return Math.max(0, timeoutMs - (Date.now() - startedAt));

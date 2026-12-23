@@ -30,7 +30,7 @@ const saved = await savedResponse.json();
 if (saved.success !== true || !Number.isInteger(saved.id)) throw new Error('The worker did not confirm a saved memory.');
 console.error(`Saved memory #${saved.id} in ${project}; recalling it through elizaOS MCP.`);
 const runtime = new AgentRuntime({ character: { name: 'Claude-Mem example', bio: 'Synthetic explicit memory example', settings: { mcp: { servers: {
-  'claude-mem': { type: 'stdio', command: process.execPath, args: [server], cwd: process.cwd(), env: { CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_WORKER_URL: base.origin, CLAUDE_MEM_WORKER_PORT: base.port || '80' } },
+  'claude-mem': { type: 'stdio', command: process.execPath, args: [server], cwd: process.cwd(), env: { CLAUDE_MEM_WORKER_URL: base.origin, CLAUDE_MEM_WORKER_PORT: base.port || '80' } },
 } } } } });
 const service = await McpService.start(runtime);
 try {
