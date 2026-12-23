@@ -51,8 +51,7 @@ The prompts ask for a walkthrough of the file, and for a look over it before the
 The workers' settings keep the eval to the gate:
 
 - `CLAUDE_MEM_SKIP_TOOLS` lists every tool a session can call, claude-mem's MCP tools included, so no run queues observer work.
-- Chroma is off, semantic injection is off, telemetry is off, and logs are at DEBUG in `data/logs/`.
-- `CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH` is off. The workers keep your real HOME, and My Work's scheduled refresh would scan your transcripts and start a Claude Code agent run on your account about ten seconds after boot.
+- Chroma is off, semantic injection is off, and logs are at DEBUG in `data/logs/`.
 
 The real MCP server runs (`--mocks off`). The runner grants `mcp__plugin_claude-mem_mcp-search__*`, `Edit` and `ToolSearch` with `--allow-tools`. A grant applies to every case, so the question cases can see Edit too, and with it Write and NotebookEdit, which Claude Code grants along with Edit. They are not asked to edit.
 

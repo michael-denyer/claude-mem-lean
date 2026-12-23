@@ -960,8 +960,8 @@ export function syncObserverHealthQuotaCooldown(
     const holds: ObserverQuotaCooldown[] = [];
     const sessionScopedHolds: Array<{ provider: string; scope: string; endpointScope: string; until: number }> = [];
     for (const state of cooldowns.values()) {
-      // Neither the gateway's claim holder nor a refused credential is a quota
-      // pause to announce (see QuotaCooldownState.cause).
+      // A refused credential is not a quota pause to announce (see
+      // QuotaCooldownState.cause).
       if (state.cause === 'auth') continue;
       const until = state.armedAtMs + (cooldownMs ?? resolveQuotaCooldownMs(state.window));
       if (until <= nowMs) continue;

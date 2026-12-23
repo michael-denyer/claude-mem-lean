@@ -28,7 +28,6 @@ import { getCredential } from '../../shared/EnvManager.js';
 import type { SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { isLocalEndpointUrl } from '../../shared/local-endpoint-url.js';
 import { buildKeyPool } from '../../shared/api-key-pool.js';
-import { resolveOpenRouterChatCompletionsUrl } from '../../shared/openrouter-base-url.js';
 import {
   configuredOpenRouterEndpointClass,
   openRouterEndpointLabel,

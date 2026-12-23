@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { applyConfiguredSkillSelection, skillSelectionFailureMessage } from '../../shared/skill-selection.js';
 import { readProjectAttribution, replaceOwnedFiles } from '../../shared/owned-file-install.js';
 import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
@@ -1351,7 +1351,6 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
   // With no --provider, memory runs on the user's own Anthropic plan. Every
   // other provider is an explicit --provider choice.
   const selectedProvider: ProviderId = options.provider ?? 'claude';
-  options.providerSource ??= 'default';
 
   if (selectedProvider === 'claude') {
     useSubscriptionAuth();
@@ -1543,11 +1542,11 @@ export interface InstallOptions {
    */
   provider?: 'claude' | 'codex' | 'gemini' | 'openrouter' | 'openai-compatible' | 'host';
   /**
-   * How `provider` was decided. `flag` for an explicit `--provider`, `default`
-   * when a run with no flag fell back to claude, `persisted` when an update or
-   * non-interactive run reused the provider already in settings.
+   * How `provider` was decided. `flag` for an explicit `--provider`, `persisted`
+   * when an update or non-interactive run reused the provider already in
+   * settings, unset when a run with no flag fell back to claude.
    */
-  providerSource?: 'flag' | 'default' | 'persisted';
+  providerSource?: 'flag' | 'persisted';
   model?: string;
   noAutoStart?: boolean;
   disableAutoMemory?: boolean;
@@ -1851,7 +1850,6 @@ export function validateNonInteractiveProvider(
       return;
     }
     options.provider = 'claude';
-    options.providerSource = 'default';
     log.info('No --provider given on a non-interactive run: defaulting to your Anthropic plan (local memory).');
   }
 

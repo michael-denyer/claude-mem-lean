@@ -237,7 +237,7 @@ export async function startGeneratorWithProvider(
   // then leaves it alone: one failure is booked once.
   let failureBooked = false;
   // Set when the catch decided this paused session resumes on its own: at
-  // once on the Anthropic plan after a cmem fallback, or after a rate limit's
+  // once on the fallback provider, or after a rate limit's
   // Retry-After. The finally schedules it.
   let scheduledResume: { afterMs: number; source: string } | null = null;
   let generatorPromise: Promise<void>;
@@ -586,8 +586,7 @@ export async function startGeneratorWithProvider(
 
       // Paused work that nothing else is guaranteed to pick up resumes on its
       // own — without it, a session's last event (a summarize) stays in RAM:
-      //  - a cmem fallback (or a failed gateway re-probe) moves to the
-      //    Anthropic plan at once;
+      //  - a quota fallback moves to the fallback provider at once;
       //  - a rate limit that named a Retry-After resumes after it, a bounded
       //    number of times in a row (the catch decided which);
       //  - a recycle reset its batch to pending and dropped the conversation.

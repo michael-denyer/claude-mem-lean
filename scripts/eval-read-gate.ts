@@ -556,9 +556,6 @@ export function armSettings(arm: Pick<EvalArm, 'port' | 'gateEnabled' | 'dataDir
     CLAUDE_MEM_FILE_READ_GATE_ENABLED: arm.gateEnabled ? 'true' : 'false',
     CLAUDE_MEM_SKIP_TOOLS: SKIPPED_TOOL_NAMES.join(','),
     CLAUDE_MEM_SEMANTIC_INJECT: 'false',
-    // The worker keeps the real HOME, so My Work's scheduled refresh would scan
-    // your own transcripts and start a Claude Code agent run on your account
-    // about ten seconds after boot. No eval needs it.
     // Each arm measures keyword search with semantic indexing disabled.
     CLAUDE_MEM_SEARCH_BY_MEANING: 'false',
     CLAUDE_MEM_LOG_LEVEL: 'DEBUG',

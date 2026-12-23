@@ -25,7 +25,7 @@ import { paths } from '../../shared/paths.js';
 import { logger } from '../../utils/logger.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { PROVIDER_BY_SOURCE_SETTING, parseProviderBySource } from '../../shared/provider-by-source.js';
-import { scrubErrorMessage, type ObserverQuotaNoticeHold } from '../../shared/observer-health.js';
+import type { ObserverQuotaNoticeHold } from '../../shared/observer-health.js';
 import { hasAnthropicApiKey } from '../../shared/EnvManager.js';
 import { resolveOpenAICompatPreset } from '../../shared/openai-compat-presets.js';
 import { isGeminiAvailable, isGeminiSelected } from './GeminiProvider.js';
@@ -35,17 +35,14 @@ import { buildFailoverScopeFingerprint } from './openai-compat-failover.js';
 import { hasCodexChatGptLogin } from './CodexAppServerClient.js';
 import { CODEX_CLI_SETUP_RECHECK_COOLDOWN_MS, getDependencyStatus, isDependencyStatusInCooldown } from '../../shared/dependency-health.js';
 import { isCodexSelected } from './CodexProvider.js';
-import { isClassified, type ClassifiedProviderError } from './provider-errors.js';
 import { canClaudeServeAsFallback, claudeQuotaStandIn } from '../../shared/claude-fallback-readiness.js';
 import {
   cooldownAppliesToCurrentAccount,
   getQuotaCooldown,
   hashCooldownScope,
-  isQuotaCooldownActive,
   isQuotaCooldownHolding,
   normalizeEndpointForScope,
   recordQuotaExhausted,
-  releaseQuotaProbe,
   setProviderScopeResolver,
   setQuotaFallbackResolver,
   setUnservableProviderRouter,
@@ -220,8 +217,8 @@ type QuotaFallbackState = 'primary' | 'fallback' | 'credential' | 'probing' | 'b
 
 /**
  * Last state logged by `selectProviderForGenerator`. Module-level because
- * dispatch runs on every generator start and on the Telegram wrap-up: the log
- * is one line per CHANGE per primary, never one per call. Kept per primary because
+ * dispatch runs on every generator start: the log is one line per CHANGE per
+ * primary, never one per call. Kept per primary because
  * per-source dispatch runs several primaries side by side.
  */
 const quotaFallbackStates = new Map<SelectableProvider, QuotaFallbackState>();

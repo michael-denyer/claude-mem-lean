@@ -390,13 +390,8 @@ async function discoverCandidates(): Promise<string[]> {
 /**
  * Describe a configured CLAUDE_CODE_PATH for an error message without ambiguity.
  *
- * Telemetry scrubbing used to rewrite the home directory to `~` before an
- * error reached error tracking, so a real absolute path such as
- * /home/user/.local/bin/claude arrives tildified and looks exactly like a
- * literal `~` the user typed into settings — the tilde bug already fixed in
- * find-claude-executable (expandTilde below). Stating whether the value is the
- * raw setting or the tilde-expanded one stops a redacted `~` from being read as
- * a settings `~`, so the next person does not re-fix a fixed bug.
+ * It states whether the value is the raw setting or the tilde-expanded one, so
+ * the two are not confused.
  */
 function describeConfiguredPath(rawSetting: string, expandedPath: string): string {
   if (rawSetting === expandedPath) {

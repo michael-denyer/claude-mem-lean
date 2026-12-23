@@ -1,7 +1,5 @@
 
 import express, { Request, Response } from 'express';
-import * as fs from 'fs';
-import path from 'path';
 import { z } from 'zod';
 import { SearchManager } from '../../SearchManager.js';
 import type { SearchTelemetryEnvelope } from '../../SearchManager.js';
@@ -43,7 +41,6 @@ import { filterToActiveModeIds, loadContextConfig } from '../../../context/Conte
 import { ModeManager } from '../../../domain/ModeManager.js';
 import { platformModeId } from '../../session/session-mode.js';
 import { observerHealthWarning, withObserverHealthWarning } from '../../../context/ContextBuilder.js';
-import type { ContextInjectStats } from '../../../context/ContextBuilder.js';
 import {
   ALL_PLATFORM_SOURCES_CACHE_KEY,
   contextCacheKeys,
@@ -76,7 +73,6 @@ interface ContextInjectRequest {
 interface ContextInjectRender {
   /** The block with its time placeholders. */
   body: string;
-  stats: ContextInjectStats | null;
   cacheable: boolean;
   readKeys?: string[];
 }
@@ -854,7 +850,7 @@ export class SearchRoutes extends BaseRouteHandler {
         // hides: without this the health warning (applied inside
         // generateContextWithStats) never reached the user this early-return serves.
         const hint = withWorkState(withObserverHealthWarning(hintBody, forHuman));
-        return { body: hint, stats: null, cacheable };
+        return { body: hint, cacheable };
       }
     }
 
@@ -881,7 +877,7 @@ export class SearchRoutes extends BaseRouteHandler {
       reader: this.contextReader ?? undefined,
       ...contextModeOptions(request.projectMode, platformSource),
     });
-    return { body: contextResult.text, stats: contextResult.stats, cacheable,
+    return { body: contextResult.text, cacheable,
       ...(contextResult.readKeys ? { readKeys: contextResult.readKeys } : {}) };
   }
 

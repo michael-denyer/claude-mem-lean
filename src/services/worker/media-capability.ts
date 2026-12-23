@@ -3,7 +3,6 @@ import { PROTECTED_EXTRA_BODY_KEYS } from '../../shared/openrouter-extra-body.js
 import { MEDIA_LIMITS } from '../../shared/media-contract.js';
 import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
-import { logger } from '../../utils/logger.js';
 import { fetchOpenRouterModelCatalog, type OpenRouterCatalogModel } from './context-window.js';
 
 /**

@@ -173,7 +173,7 @@ export interface ActiveSession {
   stallResumeTimer?: ReturnType<typeof setTimeout>;
   /**
    * The resume a pause scheduled for itself: after a rate limit's Retry-After,
-   * or at once after a cmem fallback or a recycle. The periodic sweep leaves
+   * or at once after a provider fallback or a recycle. The periodic sweep leaves
    * the session to it while it is pending, and any generator start cancels it.
    */
   scheduledResumeTimer?: ReturnType<typeof setTimeout>;
