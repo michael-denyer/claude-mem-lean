@@ -107,6 +107,7 @@
           "configuration",
           "configuration/litellm-gateway",
           "configuration/custom-anthropic-backends",
+          "usage/backups",
           "modes",
           "development",
           "troubleshooting",
@@ -151,7 +152,6 @@
           "claude-agent-sdk",
           "composio-integration",
           "crewai-integration",
-          "dify-integration",
           "elizaos",
           "google-adk-integration",
           "haystack",
@@ -161,7 +161,6 @@
           "n8n",
           "omnigent-integration",
           "openai-agents-integration",
-          "outsystems-integration",
           "paperclip",
           "perplexity-integration",
           "pipecat",
@@ -173,14 +172,6 @@
           "vercel-ai-sdk",
           "vercel-chat",
           "zapier-integration"
-        ]
-      },
-      {
-        "group": "Hosted Server",
-        "icon": "cloud",
-        "pages": [
-          "hosted-server",
-          "usage/backups"
         ]
       },
       {

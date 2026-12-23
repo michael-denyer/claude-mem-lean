@@ -284,8 +284,6 @@ query="security NOT deprecated"  # all three words, "not" included: there are no
 
 Your own prompts are matched as one piece of text instead: the whole query must appear in the prompt as written, so `query="database migration"` misses a prompt that says "migration of the database". Keep prompt searches short.
 
-The [hosted server runtime](/hosted-server) searches observations with PostgreSQL full-text search, which has its own rules: words match by their English stem, `OR` combines alternatives, quotes require a phrase, a leading `-` excludes a word, and there is no matching inside longer words.
-
 ## Token Management
 
 ### Token Efficiency Best Practices

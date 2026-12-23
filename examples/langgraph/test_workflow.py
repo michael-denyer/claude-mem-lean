@@ -41,7 +41,6 @@ class WorkflowTests(unittest.TestCase):
             "CLAUDE_MEM_WORKER_PORT": str(cls.port),
             "CLAUDE_MEM_WORKER_HOST": "127.0.0.1",
             "CLAUDE_MEM_WORKER_AUTOSTART": "false",
-            "CLAUDE_MEM_RUNTIME": "worker",
             "CLAUDE_MEM_SEARCH_BY_MEANING": "false",
             "CLAUDE_MEM_TRANSCRIPTS_ENABLED": "false",
             "CLAUDE_MEM_MEDIA_CAPTURE_ENABLED": "false",

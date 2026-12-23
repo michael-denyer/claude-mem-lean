@@ -78,7 +78,7 @@ async def memory_tools(project: str, server: str, cwd: str, *, timeout: float = 
         raise ValueError("Deadlines must be finite and positive.")
     params = StdioServerParameters(
         command="node", args=[str(Path(server).resolve())], cwd=str(Path(cwd).resolve()),
-        env={**os.environ, "CLAUDE_MEM_RUNTIME": "worker", "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
+        env={**os.environ, "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
     )
     # Include connection/discovery in the overall deadline, not only tool requests.
     async with asyncio.timeout(lifetime):

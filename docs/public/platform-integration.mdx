@@ -961,7 +961,7 @@ Automatic capture strips privacy tags before storage:
 
 **Privacy Check:** Observations/summaries are skipped if the entire user prompt was wrapped in `<private>` tags.
 
-**Explicit saves:** on the local worker (the default runtime), `save_memory`, `POST /api/memory/save`, `claude-mem import`, `claude-mem memory ingest` and `work_state_write` store the text as sent, including `<private>` blocks. The server runtime (`CLAUDE_MEM_RUNTIME=server`) strips memory tags from explicitly saved memory items.
+**Explicit saves:** `save_memory`, `POST /api/memory/save`, `claude-mem import`, `claude-mem memory ingest` and `work_state_write` store the text as sent, including `<private>` blocks.
 </Info>
 
 ### Custom Error Classes
@@ -1493,7 +1493,7 @@ const userMessage = '<private>API key: sk-1234567890</private>';
 // This observation will be skipped (entire prompt is private)
 ```
 
-On the local worker (the default runtime), explicit saves keep the text as sent, including `<private>` blocks.
+Explicit saves keep the text as sent, including `<private>` blocks.
 </Info>
 
 ## Additional Resources

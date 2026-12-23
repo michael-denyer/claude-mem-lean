@@ -137,7 +137,7 @@ before setting its own local connection. Your normal worker is untouched.
   export CLAUDE_MEM_WORKER_HOST=127.0.0.1
   export CLAUDE_MEM_WORKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   export CLAUDE_MEM_MCP_SERVER="$PWD/plugin/scripts/mcp-server.cjs"
-  export CLAUDE_MEM_RUNTIME=worker CLAUDE_MEM_WORKER_AUTOSTART=false
+  export CLAUDE_MEM_WORKER_AUTOSTART=false
   export DO_NOT_TRACK=1
   export CLAUDE_MEM_SEARCH_BY_MEANING=false CLAUDE_MEM_TRANSCRIPTS_ENABLED=false
   export CLAUDE_MEM_MEDIA_CAPTURE_ENABLED=false CLAUDE_MEM_MEMORY_WATCH_ROOTS=

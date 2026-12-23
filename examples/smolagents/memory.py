@@ -83,7 +83,7 @@ def memory_tools(project: str, server: str, cwd: str, *, timeout: float = 30):
         raise ValueError("The timeout must be finite and positive.")
     params = StdioServerParameters(
         command="node", args=[str(Path(server).resolve())], cwd=str(Path(cwd).resolve()),
-        env={**os.environ, "CLAUDE_MEM_RUNTIME": "worker", "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
+        env={**os.environ, "CLAUDE_MEM_WORKER_AUTOSTART": "false"},
     )
     # Initialization and the first tool listing each have a request deadline.
     # Let their native stdio cleanup finish before MCPAdapt.start's watchdog

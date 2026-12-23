@@ -200,7 +200,7 @@ daemon wrapper that migrates existing Antigravity hooks.
   export CLAUDE_MEM_WORKER_HOST=127.0.0.1
   export CLAUDE_MEM_WORKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   export CLAUDE_MEM_MCP_SERVER="$PWD/plugin/scripts/mcp-server.cjs"
-  export CLAUDE_MEM_RUNTIME=worker CLAUDE_MEM_WORKER_AUTOSTART=false
+  export CLAUDE_MEM_WORKER_AUTOSTART=false
   export DO_NOT_TRACK=1
   python3 - <<'PYSETTINGS'
 import json, os

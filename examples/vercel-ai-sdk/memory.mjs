@@ -23,7 +23,7 @@ if (!valid || !server || !isAbsolute(server) || !existsSync(server)) {
       transport: new StdioMCPTransport({
         command: process.execPath,
         args: [server],
-        env: { ...process.env, CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_WORKER_AUTOSTART: 'false' },
+        env: { ...process.env, CLAUDE_MEM_WORKER_AUTOSTART: 'false' },
         stderr: 'ignore',
       }),
       initializationOptions: { timeout: 10_000 },

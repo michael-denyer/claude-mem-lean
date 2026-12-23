@@ -183,10 +183,6 @@ installer never writes these files for you.
   `amp.mcpServers`, not `mcpServers`, and that it is in the user settings
   file (not a workspace skill or `.amp/settings.json` you did not
   approve). Run `amp mcp doctor` and `amp tools show`.
-- **`save_memory` is not offered:** you are on the server runtime
-  (`CLAUDE_MEM_RUNTIME=server`), where `save_memory` is hidden and
-  `observation_add` is the write tool instead. On the default local worker
-  runtime `save_memory` is advertised.
 - **Agent never calls the tools:** mention `claude-mem` by name in the
   prompt, or disable unrelated tools for the thread. Tool calling
   reliability varies by model.

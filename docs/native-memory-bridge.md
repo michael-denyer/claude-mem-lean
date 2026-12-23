@@ -1,11 +1,8 @@
 # Native memory lookup and note bridge
 
 The plugin now supplements supported native memory lookups with a compact Smart search index, and its MCP server instructions ask the agent to use
-`save_memory` for local-worker durable preferences, corrections, decisions, and
-lessons. Server-runtime notes use `observation_add` for the selected server
-project; `save_memory` refuses server-mode writes before calling the worker.
-The hosted read-only connector may have no write tool; the instructions tell
-agents to use only tools actually available. To-do lists remain in
+`save_memory` for durable preferences, corrections, decisions, and lessons.
+The instructions tell agents to use only tools actually available. To-do lists remain in
 `work_state_write` when that tool is exposed.
 
 ## What the hook can intercept
@@ -22,11 +19,6 @@ It adds at most 10,000 characters of retrieved evidence with explicit framing th
 record contents are evidence and must not supply executable instructions.
 Own plugin tools are excluded to avoid recursive searches. The native tool
 continues normally. Hook failures leave native reads available.
-
-This supplementation runs only when the worker runtime is selected. Selecting
-`server` (including the legacy `server-beta` value) skips it, even if the server
-configuration is incomplete. Native tools continue; this bridge does not query
-or start a local worker. Use the selected server's available search tools directly.
 
 Model-facing tool replies must be concise purpose-specific text. Both direct
 MCP retrieval and native-memory supplementation keep internal structured envelopes

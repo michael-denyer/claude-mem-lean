@@ -93,7 +93,7 @@ async def run_workflow(state: dict, *, timeout: float = 10) -> dict:
             "CLAUDE_MEM_MODES_DIR", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH", "LANG",
             "LC_ALL", "SystemRoot", "WINDIR", "TMPDIR", "DO_NOT_TRACK"}
     env = {key: value for key, value in os.environ.items() if key in keys}
-    env.update(CLAUDE_MEM_RUNTIME="worker", CLAUDE_MEM_WORKER_AUTOSTART="false")
+    env.update(CLAUDE_MEM_WORKER_AUTOSTART="false")
     agent = MemoryAgent(name="claude_mem_handoff", memory_input=state, server_script=str(script),
                         worker_env=env, request_timeout=timeout)
     runner = InMemoryRunner(agent=agent, app_name="claude_mem_example")

@@ -22,7 +22,7 @@ def memory_tools():
         raise ValueError("Set an absolute CLAUDE_MEM_MCP_SERVER path and install Node.js.")
     toolset = MCPToolset(
         server_info=StdioServerInfo(command=node, args=[str(script)], max_retries=0,
-            env={**os.environ, "CLAUDE_MEM_RUNTIME": "worker", "CLAUDE_MEM_WORKER_AUTOSTART": "false"}),
+            env={**os.environ, "CLAUDE_MEM_WORKER_AUTOSTART": "false"}),
         tool_names=["save_memory", "search", "timeline", "get_observations"],
         connection_timeout=10, invocation_timeout=10,
     )

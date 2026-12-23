@@ -95,7 +95,7 @@ def memory_client(timeout: float = 10) -> MCPClient:
             "CLAUDE_MEM_MODES_DIR", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH", "LANG",
             "LC_ALL", "SystemRoot", "WINDIR", "TMPDIR", "DO_NOT_TRACK"}
     env = {key: value for key, value in os.environ.items() if key in keys}
-    env.update(CLAUDE_MEM_RUNTIME="worker", CLAUDE_MEM_WORKER_AUTOSTART="false")
+    env.update(CLAUDE_MEM_WORKER_AUTOSTART="false")
     return MCPClient(
         StdioTransport(command="node", args=[str(script)], env=env),
         connect_timeout=timeout, execution_timeout=timeout, discovery_timeout=timeout,

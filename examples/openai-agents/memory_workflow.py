@@ -24,7 +24,7 @@ def memory_server(script: str, timeout: float = 10, env=None) -> MCPServerStdio:
             "CLAUDE_MEM_MODES_DIR", "CLAUDE_CONFIG_DIR", "PATH", "LANG", "LC_ALL",
             "SystemRoot", "WINDIR", "DO_NOT_TRACK"}
     child_env = {key: value for key, value in source.items() if key in keys}
-    child_env.update(CLAUDE_MEM_RUNTIME="worker", CLAUDE_MEM_WORKER_AUTOSTART="false")
+    child_env.update(CLAUDE_MEM_WORKER_AUTOSTART="false")
     return MCPServerStdio(
         name="Claude-Mem",
         params={"command": "node", "args": [str(path)], "env": child_env},

@@ -46,7 +46,7 @@ $env:HERMES_HOME = "C:/path/to/selected-hermes-profile"
 npx claude-mem hermes install --mcp-only --project-cwd "C:/path/to/your-project"
 ```
 
-The command adds only `mcp_servers.claude-mem` (with `cwd` and `CLAUDE_MEM_RUNTIME: worker`) and records an ownership receipt. It leaves `memory.provider` unchanged and installs no provider files. It stops without changes if `memory.provider` is `claude-mem`, if `--project-cwd` is not an existing absolute directory, or if an `mcp_servers.claude-mem` entry it does not own already exists. Restart the backend afterwards. The manual steps below produce the same entry.
+The command adds only `mcp_servers.claude-mem` (with `cwd`) and records an ownership receipt. It leaves `memory.provider` unchanged and installs no provider files. It stops without changes if `memory.provider` is `claude-mem`, if `--project-cwd` is not an existing absolute directory, or if an `mcp_servers.claude-mem` entry it does not own already exists. Restart the backend afterwards. The manual steps below produce the same entry.
 
 ## Configure the model
 
@@ -84,11 +84,9 @@ mcp_servers:
       - "C:/path/to/claude-mem/plugin/scripts/mcp-server.cjs"
     cwd: "C:/path/to/your-project"
     enabled: true
-    env:
-      CLAUDE_MEM_RUNTIME: worker
 ```
 
-If your worker uses a custom data directory, add its matching `CLAUDE_MEM_DATA_DIR` under this entry's `env`. Preserve any existing worker connection settings. A source TypeScript file is not the installed MCP bundle.
+If your worker uses a custom data directory, add its matching `CLAUDE_MEM_DATA_DIR` under an `env` key in this entry. Preserve any existing worker connection settings. A source TypeScript file is not the installed MCP bundle.
 
 If `claude-mem` already exists, compare and update that entry once; do not create a duplicate YAML key. Preserve its prior contents for disconnect. Keep unrelated MCP entries and settings.
 
