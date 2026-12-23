@@ -166,7 +166,7 @@ your selected project and deduplicates across repeated demo runs.
 
 Run this Bash block from a source checkout with built bundles, Python 3, Git and
 Bun on `PATH`, and the example dependencies already installed. The subshell clears inherited `CLAUDE_MEM_*` variables and explicitly disables
-capture, search by meaning and auto-update before choosing a fresh
+capture and search by meaning before choosing a fresh
 data directory and free local port. Existing worker settings and the parent
 shell stay unchanged; the temporary worker exits when the block finishes.
 The exported worker entry starts the same HTTP/SQLite service without the CLI
@@ -175,25 +175,23 @@ daemon wrapper that migrates existing Antigravity hooks.
 ```bash
 (
   set -eu
-  # Keep inherited sync, capture and watcher settings out of this test worker.
+  # Keep inherited capture and watcher settings out of this test worker.
   for memory_test_setting in "${!CLAUDE_MEM_@}"; do
     unset "$memory_test_setting"
   done
   export CLAUDE_MEM_SEARCH_BY_MEANING=false CLAUDE_MEM_TRANSCRIPTS_ENABLED=false
-  export CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH=false CLAUDE_MEM_AUTO_UPDATE=false
   export CLAUDE_MEM_MEDIA_CAPTURE_ENABLED=false CLAUDE_MEM_MEMORY_WATCH_ROOTS=""
   export CLAUDE_MEM_DATA_DIR="$(mktemp -d)"
   export CLAUDE_MEM_WORKER_HOST=127.0.0.1
   export CLAUDE_MEM_WORKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   export CLAUDE_MEM_MCP_SERVER="$PWD/plugin/scripts/mcp-server.cjs"
   export CLAUDE_MEM_RUNTIME=worker CLAUDE_MEM_WORKER_AUTOSTART=false
-  export DO_NOT_TRACK=1 CLAUDE_MEM_TELEMETRY=false
+  export DO_NOT_TRACK=1
   python3 - <<'PYSETTINGS'
 import json, os
 from pathlib import Path
 settings = {key: "false" for key in (
     "CLAUDE_MEM_SEARCH_BY_MEANING", "CLAUDE_MEM_TRANSCRIPTS_ENABLED",
-    "CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH", "CLAUDE_MEM_AUTO_UPDATE",
     "CLAUDE_MEM_MEDIA_CAPTURE_ENABLED",
 )}
 settings.update(CLAUDE_MEM_MEMORY_WATCH_ROOTS="",

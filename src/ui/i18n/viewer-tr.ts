@@ -69,4 +69,8 @@ export const viewerTr: Record<string, string> = {
   "Serif": "Serif",
   "Monospace": "Eş aralıklı",
   "Comfortable": "Rahat",
+  "Off": "Kapalı",
+  "Open": "Aç",
+  "Show more": "Daha fazla göster",
+  "Default": "Varsayılan",
 };

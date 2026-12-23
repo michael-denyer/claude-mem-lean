@@ -559,7 +559,6 @@ export function armSettings(arm: Pick<EvalArm, 'port' | 'gateEnabled' | 'dataDir
     // The worker keeps the real HOME, so My Work's scheduled refresh would scan
     // your own transcripts and start a Claude Code agent run on your account
     // about ten seconds after boot. No eval needs it.
-    CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH: 'false',
     // Each arm measures keyword search with semantic indexing disabled.
     CLAUDE_MEM_SEARCH_BY_MEANING: 'false',
     CLAUDE_MEM_LOG_LEVEL: 'DEBUG',

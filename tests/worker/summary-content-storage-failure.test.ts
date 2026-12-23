@@ -68,7 +68,7 @@ describe('answered summaries do not buy inference to repair storage', () => {
             if (manager.getTotalQueueDepth() === 0) session.abortController.abort();
           } },
         } as unknown as GeneratorRunnerDependencies;
-        await startGeneratorWithProvider(session, 'gemini', 'observation', null, null, deps);
+        await startGeneratorWithProvider(session, 'gemini', 'observation', null, deps);
         await session.generatorPromise;
         expect(requests).toHaveLength(2);
         expect(requests[1]).toContain('Fresh summary');

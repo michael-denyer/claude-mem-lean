@@ -368,4 +368,13 @@ export const viewerJa: Record<string, string> = {
   "Comfortable": "ゆったり",
   "No matching memories found.": "一致する記憶がありません。",
   "completed": "完了",
+  "Could not load sessions: {error}": "セッションを読み込めませんでした（{error}）。",
+  "Failed to load {type}: {reason}": "{type}を読み込めませんでした（{reason}）。",
+  "Not deleted: the worker answered HTTP {status}.": "ワーカーが HTTP {status} を返したため、削除できませんでした。",
+  "Loading {type} timed out. Try again.": "{type}の読み込みがタイムアウトしました。もう一度お試しください。",
+  "Show more": "もっと見る",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this memory leaves the list.": "{seconds}秒以内にワーカーから応答がなかったため、待機を終了しました。削除が完了すると、この記憶は一覧から消えます。",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.": "削除の待機を終了しました。ワーカーが削除を完了すると、この記憶は一覧から消えます。",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this session leaves the list.": "削除の待機を終了しました。ワーカーが削除を完了すると、このセッションは一覧から消えます。",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this session leaves the list.": "{seconds}秒以内にワーカーから応答がなかったため、待機を終了しました。削除が完了すると、このセッションは一覧から消えます。",
 };

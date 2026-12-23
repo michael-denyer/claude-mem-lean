@@ -372,4 +372,13 @@ export const viewerKo: Record<string, string> = {
   "Comfortable": "넉넉하게",
   "No matching memories found.": "일치하는 메모리가 없습니다.",
   "completed": "완료됨",
+  "Could not load sessions: {error}": "세션을 불러오지 못했습니다: {error}",
+  "Failed to load {type}: {reason}": "{type} 데이터를 불러오지 못했습니다: {reason}",
+  "Not deleted: the worker answered HTTP {status}.": "삭제되지 않음: 워커가 HTTP {status} 상태로 응답했습니다.",
+  "Loading {type} timed out. Try again.": "{type} 불러오기 시간이 초과되었습니다. 다시 시도하세요.",
+  "Show more": "더 보기",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this memory leaves the list.": "워커가 {seconds}초 동안 응답하지 않아 뷰어가 기다리기를 멈췄습니다. 그래도 삭제가 완료되면 이 메모리는 목록에서 사라집니다.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.": "삭제 대기를 멈췄습니다. 그래도 워커가 삭제를 완료하면 이 메모리는 목록에서 사라집니다.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this session leaves the list.": "삭제 대기를 멈췄습니다. 그래도 워커가 삭제를 완료하면 이 세션은 목록에서 사라집니다.",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this session leaves the list.": "워커가 {seconds}초 동안 응답하지 않아 뷰어가 기다리기를 멈췄습니다. 그래도 삭제가 완료되면 이 세션은 목록에서 사라집니다.",
 };

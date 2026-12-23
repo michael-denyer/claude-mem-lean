@@ -431,7 +431,7 @@ describe('OpenAICompatObservationProvider', () => {
     expect(result.rawText).toBe('<observation>clean</observation>');
   });
 
-  it('merges extraBody while protecting PROTECTED_EXTRA_BODY_KEYS, stripping reasoning/reasoning_effort when active/resend, and dropping on cmem.ai', async () => {
+  it('merges extraBody while protecting PROTECTED_EXTRA_BODY_KEYS and stripping reasoning/reasoning_effort when active/resend', async () => {
     // 1. Protects PROTECTED_EXTRA_BODY_KEYS and keeps custom fields
     let body1: Record<string, unknown> = {};
     const p1 = new OpenAICompatObservationProvider({
@@ -529,22 +529,6 @@ describe('OpenAICompatObservationProvider', () => {
     expect(bodies4[1].reasoning).toBeUndefined();
     expect(bodies4[1].reasoning_effort).toBeUndefined();
     expect(bodies4[1].top_p).toBe(0.6);
-
-    // 5. Drops extraBody on cmem.ai URLs
-    let body5: Record<string, unknown> = {};
-    const p5 = new OpenAICompatObservationProvider({
-      apiKey: 'key',
-      baseUrl: 'https://cmem.ai/api/inference/v1',
-      model: 'my-model',
-      extraBody: { top_p: 0.5, custom_field: 'dropped' },
-      fetchImpl: (async (_input, init) => {
-        body5 = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        return jsonResponse(200, { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
-      }) as typeof fetch,
-    });
-    await p5.generate(makeContext());
-    expect(body5.top_p).toBeUndefined();
-    expect(body5.custom_field).toBeUndefined();
   });
 
   it('names CLAUDE_MEM_OPENAI_COMPAT_BASE_URL, not the OpenRouter setting, when the base URL is not http(s)', () => {

@@ -521,11 +521,13 @@ export class SessionStore {
    * v66: cloud sync is gone, so drop its queues, ledgers and per-row
    * bookkeeping (synced_at, origin_device_id, origin_local_id, sync_rev). Rows
    * once pulled from another device stay as ordinary local rows. The indexes
-   * go first because SQLite refuses DROP COLUMN on an indexed column. The
-   * PRAGMA checks are the real guard; the version row is bookkeeping only.
+   * go first because SQLite refuses DROP COLUMN on an indexed column, and so
+   * does the trigger upstream's worker creates on user_prompts, which names one.
+   * The PRAGMA checks are the real guard; the version row is bookkeeping only.
    */
   private dropSyncSchema(): void {
     this.db.transaction(() => {
+      this.db.run('DROP TRIGGER IF EXISTS remember_deleted_transcript_prompt');
       for (const table of ['observations', 'session_summaries', 'user_prompts', 'work_state_entries']) {
         this.db.run(`DROP INDEX IF EXISTS idx_${table}_unsynced`);
         this.db.run(`DROP INDEX IF EXISTS ux_${table}_origin`);

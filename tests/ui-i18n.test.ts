@@ -134,7 +134,7 @@ describe('UI language catalogs', () => {
   }
 
   it('the Turkish catalog holds only words the Chinese one has', () => {
-    assert.deepEqual(Object.keys(viewerTr).filter(word => !(word in viewerZh)), []);
+    assert.deepEqual(Object.keys(viewerTr).filter(word => !(word in viewerZh) && !(word in settingsZh)), []);
   });
 
   it('every literal t() call has a catalog entry', () => {

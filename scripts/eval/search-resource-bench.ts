@@ -118,8 +118,6 @@ async function withWorker<T>(run: (pid: number) => Promise<T>): Promise<T> {
       CLAUDE_MEM_WORKER_PORT: String(port),
       CLAUDE_MEM_RUNTIME: 'worker',
       CLAUDE_MEM_SEARCH_BY_MEANING: 'true',
-      CLAUDE_MEM_TELEMETRY: '0',
-      CLAUDE_MEM_AUTO_UPDATE: 'false',
       CLAUDE_MEM_LOG_LEVEL: 'WARN',
     },
     stdio: ['ignore', 'ignore', 'inherit'],

@@ -116,6 +116,10 @@ function addLegacySyncSchema(db: Database): void {
     db.run(`CREATE INDEX idx_${table}_unsynced ON ${table}(id) WHERE synced_at IS NULL`);
     db.run(`CREATE UNIQUE INDEX ux_${table}_origin ON ${table}(origin_device_id, origin_local_id) WHERE origin_device_id IS NOT NULL`);
   }
+  // Upstream's worker still creates this trigger on every open. It names a sync column, so SQLite
+  // refuses to drop any column of user_prompts while it is there.
+  db.run(`CREATE TRIGGER remember_deleted_transcript_prompt BEFORE DELETE ON user_prompts
+    WHEN OLD.origin_device_id IS NULL BEGIN SELECT 1; END`);
   db.run('CREATE TABLE sync_state (k TEXT PRIMARY KEY, v TEXT)');
   db.run(`CREATE TABLE sync_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, op_uuid TEXT NOT NULL UNIQUE,
     rev TEXT NOT NULL DEFAULT '1', body TEXT NOT NULL, canonical_body TEXT, operation_sha256 TEXT,

@@ -115,9 +115,9 @@ describe('observer resilience encapsulated — real lifecycle integration', () =
     store.db.prepare(`INSERT INTO tool_uses (tool_use_id, content_session_id, session_db_id, project, platform_source, tool_name, tool_input, tool_response, prompt_number, created_at, created_at_epoch) VALUES (?, ?, ?, 'proj', 'claude-code', 'Read', '{"f":"SECRET"}', '{"r":"SECRET"}', 1, '2026-12-05T00:00:00Z', ?)`).run('tu-1', 'sess-1', s1Id, t0);
     store.db.prepare(`INSERT INTO tool_uses (tool_use_id, content_session_id, session_db_id, project, platform_source, tool_name, tool_input, tool_response, prompt_number, created_at, created_at_epoch) VALUES (?, ?, ?, 'proj', 'claude-code', 'Read', '{"f":"SECRET"}', '{"r":"SECRET"}', 1, '2026-12-05T00:00:00Z', ?)`).run('tu-2', 'sess-2', s2Id, t0);
 
-    await startGeneratorWithProvider(s1, 'openai-compatible', 'observation', null, null, deps);
+    await startGeneratorWithProvider(s1, 'openai-compatible', 'observation', null, deps);
     await s1.generatorPromise;
-    await startGeneratorWithProvider(s2, 'openai-compatible', 'observation', null, null, deps);
+    await startGeneratorWithProvider(s2, 'openai-compatible', 'observation', null, deps);
     await s2.generatorPromise;
 
     expect(manager.getMessageBuffer().getPendingCount(s1Id)).toBe(0);
@@ -135,7 +135,7 @@ describe('observer resilience encapsulated — real lifecycle integration', () =
     const admission = tryAdmitQuotaProbe('openai-compatible', afterCooldown);
     expect(admission.admitted).toBe(true);
     manager.getMessageBuffer().enqueue(s1Id, { type: 'observation', tool_name: 'Read', toolUseId: 'tu-fresh' }, afterCooldown);
-    await startGeneratorWithProvider(s1, 'openai-compatible', 'observation', admission.claimId, null, deps);
+    await startGeneratorWithProvider(s1, 'openai-compatible', 'observation', admission.claimId, deps);
     await s1.generatorPromise;
     expect(provider.sent.length).toBeGreaterThan(callsDuringOutage);
 
@@ -166,7 +166,7 @@ describe('observer resilience encapsulated — real lifecycle integration', () =
     sess.observerModel = 'beam';
     sess.observerProfile = 'claude-acct-1';
     manager.getMessageBuffer().enqueue(sId, { type: 'observation', tool_name: 'Read', toolUseId: 'tu-optout' });
-    await startGeneratorWithProvider(sess, 'openai-compatible', 'observation', null, null, makeDeps(manager, provider));
+    await startGeneratorWithProvider(sess, 'openai-compatible', 'observation', null, makeDeps(manager, provider));
     await sess.generatorPromise;
 
     expect(provider.sent).toHaveLength(1);

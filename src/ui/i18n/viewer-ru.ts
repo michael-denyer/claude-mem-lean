@@ -374,4 +374,13 @@ export const viewerRu: Record<string, string> = {
   "Comfortable": "Просторный",
   "No matching memories found.": "Подходящих записей не найдено.",
   "completed": "готово",
+  "Could not load sessions: {error}": "Не удалось загрузить сессии: {error}",
+  "Failed to load {type}: {reason}": "Не удалось загрузить {type}: {reason}",
+  "Not deleted: the worker answered HTTP {status}.": "Не удалено: воркер ответил HTTP {status}.",
+  "Loading {type} timed out. Try again.": "Не удалось вовремя загрузить {type}. Попробуйте снова.",
+  "Show more": "Показать больше",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this memory leaves the list.": "Воркер не ответил за {seconds} с, и просмотрщик перестал ждать. Если удаление всё же завершится, запись исчезнет из списка.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.": "Ожидание удаления прекращено. Если воркер всё же завершит его, запись исчезнет из списка.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this session leaves the list.": "Ожидание удаления прекращено. Если воркер всё же завершит его, сессия исчезнет из списка.",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this session leaves the list.": "Воркер не ответил за {seconds} с, и просмотрщик перестал ждать. Если удаление всё же завершится, сессия исчезнет из списка.",
 };

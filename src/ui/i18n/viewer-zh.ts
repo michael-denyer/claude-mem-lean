@@ -374,4 +374,13 @@ export const viewerZh: Record<string, string> = {
   "Comfortable": "舒适",
   "No matching memories found.": "未找到匹配的记忆。",
   "completed": "已完成",
+  "Could not load sessions: {error}": "无法加载会话：{error}",
+  "Failed to load {type}: {reason}": "加载{type}失败：{reason}",
+  "Not deleted: the worker answered HTTP {status}.": "未删除：worker 返回 HTTP {status}。",
+  "Loading {type} timed out. Try again.": "加载{type}超时。请重试。",
+  "Show more": "显示更多",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this memory leaves the list.": "worker 在 {seconds} 秒内没有响应，查看器已停止等待。如果删除最终仍完成，这条记忆会从列表中移除。",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.": "已停止等待删除。如果 worker 最终仍完成删除，这条记忆会从列表中移除。",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this session leaves the list.": "已停止等待删除。如果 worker 最终仍完成删除，此会话会从列表中移除。",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this session leaves the list.": "worker 在 {seconds} 秒内没有响应，查看器已停止等待。如果删除最终仍完成，此会话会从列表中移除。",
 };

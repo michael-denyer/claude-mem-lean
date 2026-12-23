@@ -242,19 +242,4 @@ describe('instantiateServerGenerationProvider("openai-compatible")', () => {
 
     expect(await instantiateServerGenerationProvider('openai-compatible')).toBeNull();
   });
-
-  it('withholds cm_pro_ key on non-gateway hosted and local endpoints and returns null', async () => {
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'nvidia-nim';
-    process.env.OPENAI_COMPAT_API_KEY = 'cm_pro_0123456789abcdef01234567';
-    expect(await instantiateServerGenerationProvider('openai-compatible')).toBeNull();
-    expect(warnSpy).toHaveBeenCalled();
-
-    warnSpy.mockClear();
-    delete process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET;
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = 'http://127.0.0.1:20128/v1';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_MODEL = 'qwen2.5-coder';
-    process.env.OPENAI_COMPAT_API_KEY = 'cm_pro_0123456789abcdef01234567';
-    expect(await instantiateServerGenerationProvider('openai-compatible')).toBeNull();
-    expect(warnSpy).toHaveBeenCalled();
-  });
 });

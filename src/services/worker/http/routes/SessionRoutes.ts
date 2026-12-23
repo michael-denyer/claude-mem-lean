@@ -195,7 +195,7 @@ export class SessionRoutes extends BaseRouteHandler {
     const activeSession = this.sessionManager.getSession(input.sessionDbId);
     const claudeProfile = activeSession ? sessionObserverProfileKey(activeSession) : undefined;
     const selection = activeSession?.currentProvider
-      ? { provider: activeSession.currentProvider, gatewayProbeClaimId: null }
+      ? { provider: activeSession.currentProvider }
       : claudeProfile === undefined
         ? selectProviderForGenerator(activeSession?.platformSource ?? input.platformSource, activeSession?.observerModel)
         : selectProviderForGenerator(

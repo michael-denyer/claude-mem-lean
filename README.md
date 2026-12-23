@@ -130,8 +130,6 @@ npm test
 
 Build before testing: installed clients run the bundles in `plugin/`, and some tests check them. See the [development guide](docs/public/development.mdx) and [AGENTS.md](AGENTS.md).
 
-Report problems with this fork in [its own issue tracker](https://github.com/michael-denyer/claude-mem-lean/issues).
-
 ## License
 
 Apache License 2.0. Claude-Mem was created by Alex Newman. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -5,7 +5,6 @@ type Translate = (source: string) => string;
 const DELETE_FAILURES = new Set([
   'Not deleted: this memory is already gone.',
   'Not deleted: this session is still running.',
-  'Not deleted: cloud sync is unavailable, so the delete could not be recorded for your other devices. Try again once sync reconnects.',
   'Not deleted: this session is already gone.',
   'Not deleted: the claude-mem worker could not be reached.',
   'Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.',

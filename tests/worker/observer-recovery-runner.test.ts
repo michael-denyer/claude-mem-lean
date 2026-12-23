@@ -56,9 +56,9 @@ function createRunnerHarness(onTurn?: (toolUseIds: string[], signal: AbortSignal
     store.db.prepare(`INSERT INTO tool_uses (tool_use_id, content_session_id, session_db_id, project, platform_source, tool_name, tool_input, tool_response, prompt_number, created_at, created_at_epoch) VALUES (?, 'sess-1', ?, 'proj', 'claude-code', 'Read', '{"f":"x"}', '{"r":"y"}', ?, '2026-12-05T00:00:00Z', ?)`).run(`tu-${p}`, sessionDbId, p, expiredMs + p);
   }
   const generatorDeps = { sessionManager } as unknown as GeneratorRunnerDependencies;
-  const recordedCalls: Array<{ session: ActiveSession; provider: string; source: string; quotaProbeClaimId: number | null; gatewayProbeClaimId: number | null; deps: GeneratorRunnerDependencies }> = [];
-  const startGenerator = mock(async (sess: ActiveSession, prov: string, src: string, qClaim: number | null, gClaim: number | null, gDeps: GeneratorRunnerDependencies) => {
-    recordedCalls.push({ session: sess, provider: prov, source: src, quotaProbeClaimId: qClaim, gatewayProbeClaimId: gClaim, deps: gDeps });
+  const recordedCalls: Array<{ session: ActiveSession; provider: string; source: string; quotaProbeClaimId: number | null; deps: GeneratorRunnerDependencies }> = [];
+  const startGenerator = mock(async (sess: ActiveSession, prov: string, src: string, qClaim: number | null, gDeps: GeneratorRunnerDependencies) => {
+    recordedCalls.push({ session: sess, provider: prov, source: src, quotaProbeClaimId: qClaim, deps: gDeps });
     const ids: string[] = [];
     const source = sess.transientMessageSource;
     if (source) {
@@ -387,11 +387,10 @@ describe('ObserverRecoveryRunner', () => {
     store.close();
   });
 
-  it('forwards quotaProbeClaimId, gatewayProbeClaimId, and generatorDeps to startGenerator and releases both probe claims in try/finally on error or rejection', async () => {
+  it('forwards quotaProbeClaimId and generatorDeps to startGenerator and releases the probe claim in try/finally on error or rejection', async () => {
     setOpenAICompatEnv();
     const releaseQuotaSpy = spyOn(quotaCooldown, 'releaseQuotaProbe');
-    const releaseGatewaySpy = spyOn(providerDispatch, 'releaseCmemGatewayProbe');
-    spyOn(providerDispatch, 'selectProviderForGenerator').mockReturnValue({ provider: 'openai-compatible', gatewayProbeClaimId: 42 } as never);
+    spyOn(providerDispatch, 'selectProviderForGenerator').mockReturnValue({ provider: 'openai-compatible' });
 
     const h = createRunnerHarness(async () => { throw new Error('simulated pre-start failure'); });
     const expiredArmMs = h.nowMs - quotaCooldown.RATE_LIMIT_RECHECK_COOLDOWN_MS - 1_000;
@@ -406,10 +405,8 @@ describe('ObserverRecoveryRunner', () => {
     expect(h.recordedCalls).toHaveLength(1);
     expect(h.recordedCalls[0].source).toBe('observer-recovery');
     expect(typeof h.recordedCalls[0].quotaProbeClaimId).toBe('number');
-    expect(h.recordedCalls[0].gatewayProbeClaimId).toBe(42);
     expect(h.recordedCalls[0].deps).toBe(h.deps.generatorDeps);
     expect(releaseQuotaSpy).toHaveBeenCalledWith('openai-compatible', h.recordedCalls[0].quotaProbeClaimId);
-    expect(releaseGatewaySpy).toHaveBeenCalledWith(42);
     expect(quotaCooldown.tryAdmitQuotaProbe('openai-compatible', h.nowMs).admitted).toBe(true);
     h.store.close();
   });

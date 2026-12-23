@@ -3,11 +3,9 @@ import { readFileSync } from 'node:fs';
 import postcss from 'postcss';
 
 const viewer = readFileSync(new URL('../../src/ui/viewer-template.html', import.meta.url), 'utf8');
-const myWork = readFileSync(new URL('../../src/ui/my-work/src/index.css', import.meta.url), 'utf8');
 
 for (const [name, css] of [
   ['Memory viewer', viewer.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? ''],
-  ['My Work', myWork],
 ] as const) {
   const japaneseRules: postcss.Rule[] = [];
   postcss.parse(css).walkRules(/:lang\(ja\)/, rule => { japaneseRules.push(rule); });

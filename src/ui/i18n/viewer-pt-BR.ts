@@ -369,4 +369,13 @@ export const viewerPtBr: Record<string, string> = {
   "Comfortable": "Confortável",
   "No matching memories found.": "Nenhuma memória encontrada para esta busca.",
   "completed": "concluído",
+  "Could not load sessions: {error}": "Não foi possível carregar as sessões: {error}",
+  "Failed to load {type}: {reason}": "Não foi possível carregar {type}: {reason}",
+  "Not deleted: the worker answered HTTP {status}.": "A exclusão não foi realizada. O worker retornou HTTP {status}.",
+  "Loading {type} timed out. Try again.": "O tempo para carregar {type} expirou. Tente novamente.",
+  "Show more": "Mostrar mais",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this memory leaves the list.": "O worker não respondeu em {seconds} segundos e o visualizador parou de aguardar. Se a exclusão for concluída, esta memória sairá da lista.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.": "A espera pela exclusão terminou. Se o worker concluir a operação, esta memória sairá da lista.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this session leaves the list.": "A espera pela exclusão terminou. Se o worker concluir a operação, esta sessão sairá da lista.",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this session leaves the list.": "O worker não respondeu em {seconds} segundos e o visualizador parou de aguardar. Se a exclusão for concluída, esta sessão sairá da lista.",
 };

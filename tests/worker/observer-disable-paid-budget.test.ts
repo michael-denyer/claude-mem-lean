@@ -81,7 +81,7 @@ describe('observer disable preserves spent-batch identity', () => {
           const finalizeSession = mock(async () => {});
           const resume = mock(async () => {});
           const discard = spyOn(manager, 'clearPendingForSession');
-          await startGeneratorWithProvider(session, 'openrouter', 'observation', null, null, {
+          await startGeneratorWithProvider(session, 'openrouter', 'observation', null, {
             sessionManager: manager, openRouterAgent: provider, workerService: {} as never,
             sdkAgent: {} as never, geminiAgent: {} as never,
             completionHandler: { finalizeSession } as never, ensureGeneratorRunning: resume,

@@ -4,7 +4,7 @@
 // test reads what ships and fails when one returns.
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 
 const REPO_ROOT = join(import.meta.dir, '..', '..');
@@ -20,10 +20,11 @@ const REMOVED: ReadonlyArray<[what: string, pattern: RegExp]> = [
   ['the paid gateway', /PRO_FALLBACK|cmem[-_ ]gateway/i],
   ['usage analytics', /posthog/i],
   ['social links', /(?:x|twitter)\.com\/claude_memory|discord\.gg\/|star-history\.com/i],
+  ['a hosted integration', /api\.telegram\.org|api\.notion\.com|\bnace\.ai\b|\bphoton\.codes\b/i],
 ];
 
 const REMOVED_FOLDERS = [
-  'claude-mem-cloud', 'cowork', 'docs/i18n', 'install', 'integrations/cloud-work-view', 'integrations/eve',
+  '.github/workflows/deploy-install-scripts.yml', 'claude-mem-cloud', 'claude-mem-cursor', 'claude-mem-grok-bot', 'cowork', 'docs/i18n', 'install', 'integrations/cloud-work-view', 'integrations/eve',
   'openclaw', 'packages', 'plugin/ui/work-view', 'services', 'src/services/auto-update', 'src/services/setup',
   'src/services/teambrain', 'src/services/telemetry', 'src/services/top-of-mind', 'src/ui/my-work',
 ];
@@ -56,5 +57,9 @@ describe('local only', () => {
     const tracked = spawnSync('git', ['ls-files', '--', ...REMOVED_FOLDERS], { cwd: REPO_ROOT, encoding: 'utf-8' });
     expect(tracked.status, tracked.stderr).toBe(0);
     expect(tracked.stdout).toBe('');
+  });
+
+  it('keeps cloud sync out of src/services/sync', () => {
+    expect(readdirSync(join(REPO_ROOT, 'src/services/sync'))).toEqual(['string-list-field.ts']);
   });
 });

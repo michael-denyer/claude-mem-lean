@@ -269,7 +269,7 @@ function harness(opts: HarnessOptions = {}) {
       ensureGeneratorRunning,
       maybeSelfHealStaleClaudeSpawn: () => false,
     } as unknown as GeneratorRunnerDependencies;
-    await startGeneratorWithProvider(session, 'openai-compatible', 'host-observer-live-test', null, null, deps);
+    await startGeneratorWithProvider(session, 'openai-compatible', 'host-observer-live-test', null, deps);
     // startGeneratorWithProvider assigns and detaches the promise; its catch
     // (which books the failure) and finally (which handles the exit) live on
     // that promise, so the test must await it.

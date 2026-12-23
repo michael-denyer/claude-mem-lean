@@ -133,7 +133,6 @@
           "zed-integration",
           "amp-integration",
           "aider-integration",
-          "eve-integration",
           "agrasandhany-integration",
           "hindsight-export",
           "gbrain-export",
@@ -210,10 +209,6 @@
           {
             "label": "Documentation",
             "href": "https://github.com/michael-denyer/claude-mem-lean"
-          },
-          {
-            "label": "Issues",
-            "href": "https://github.com/michael-denyer/claude-mem-lean/issues"
           }
         ]
       },

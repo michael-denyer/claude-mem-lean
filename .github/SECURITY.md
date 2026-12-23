@@ -14,7 +14,7 @@ Only the latest released version of `claude-mem` receives security updates. Plea
 If you discover a security vulnerability in claude-mem, please report it by:
 
 1. **DO NOT** create a public GitHub issue, pull request, or discussion
-2. Use GitHub's "Report a vulnerability" button under the Security tab to open a private security advisory
+2. Open a private security advisory on [the upstream project](https://github.com/thedotmack/claude-mem/security/advisories/new), which this fork is built from
 3. Include steps to reproduce, impact assessment, affected version(s), and suggested fixes if possible
 
 **Scope:** This policy covers the `claude-mem` plugin and its bundled components (hooks, worker service, SQLite storage and indexing, viewer UI, search/planning skills). Issues in upstream dependencies should be reported to those projects directly, but feel free to flag them to us as well.
@@ -199,8 +199,7 @@ Security patches are released as soon as possible after discovery. Users should:
 For security-related questions (non-vulnerabilities), please:
 
 1. Review code comments in security-critical files
-2. Open a GitHub Discussion (not an Issue) for general security questions
-3. For sensitive questions, open a private security advisory
+2. Open a private security advisory on the upstream project
 
 ---
 

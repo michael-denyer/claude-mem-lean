@@ -372,4 +372,13 @@ export const viewerFr: Record<string, string> = {
   "Comfortable": "Confortable",
   "No matching memories found.": "Aucune mémoire correspondante trouvée.",
   "completed": "terminé",
+  "Could not load sessions: {error}": "Impossible de charger les sessions : {error}",
+  "Failed to load {type}: {reason}": "Impossible de charger {type} : {reason}",
+  "Not deleted: the worker answered HTTP {status}.": "Non supprimée : le worker a répondu HTTP {status}.",
+  "Loading {type} timed out. Try again.": "Le chargement des {type} a expiré. Réessayez.",
+  "Show more": "Afficher plus",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this memory leaves the list.": "Le worker n’a pas répondu en {seconds} secondes, la visionneuse a donc cessé d’attendre. Si la suppression aboutit quand même, cette mémoire quitte la liste.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this memory leaves the list.": "Attente de la suppression arrêtée. Si le worker la termine quand même, cette mémoire quitte la liste.",
+  "Stopped waiting for the delete. If the worker finishes it anyway, this session leaves the list.": "Attente de la suppression arrêtée. Si le worker la termine quand même, cette session quitte la liste.",
+  "No answer from the worker in {seconds} seconds, so the viewer stopped waiting. If the delete finishes anyway, this session leaves the list.": "Le worker n’a pas répondu en {seconds} secondes, la visionneuse a donc cessé d’attendre. Si la suppression aboutit quand même, cette session quitte la liste.",
 };
