@@ -16,13 +16,13 @@ import { dirname, join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
+import { isPersistedCmemTupleLocked } from '../../shared/openrouter-endpoint.js';
 import { loadClaudeMemEnv, saveClaudeMemEnv } from '../../shared/EnvManager.js';
 import { ensureWorkerStarted, getLastWorkerBootFailure, type WorkerStartResult } from '../../services/worker-spawner.js';
 import { getInstalledPluginPath } from '../../services/integrations/OpenCodeInstaller.js';
 import { formatHostForUrl } from '../../shared/worker-utils.js';
 import {
   ensureBun,
-  ensureUv,
   installPluginDependencies,
   provisionTreeSitterCli,
   writeInstallMarker,
@@ -454,6 +454,23 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
       };
     }
 
+    case 'kiro': {
+      return {
+        title: 'Kiro: installing hooks + MCP',
+        task: async (message) => {
+          message('Loading Kiro installer…');
+          const { installKiroHooks } = await import('../../services/integrations/KiroHooksInstaller.js');
+          message('Installing Kiro hooks + MCP…');
+          const { result, output } = await bufferConsole(async () => installKiroHooks());
+          if (result !== 0) {
+            recordFailure('Kiro: hooks + MCP installation failed', output);
+            return `Kiro: hooks + MCP installation failed ${styleText('red', 'FAIL')}`;
+          }
+          return `Kiro: hooks + MCP installed ${styleText('green', 'OK')}`;
+        },
+      };
+    }
+
     case 'mcode': {
       return {
         title: 'MiniMax Code: installing hooks + MCP',
@@ -497,6 +514,23 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
             return `Muse Code: hooks + MCP installation failed ${styleText('red', 'FAIL')}`;
           }
           return `Muse Code: hooks + MCP installed ${styleText('green', 'OK')}`;
+        },
+      };
+    }
+
+    case 'atomcode': {
+      return {
+        title: 'AtomCode: installing hooks + MCP',
+        task: async (message) => {
+          message('Loading AtomCode installer…');
+          const { installAtomCode } = await import('../../services/integrations/AtomCodeHooksInstaller.js');
+          message('Installing AtomCode hooks + MCP…');
+          const { result, output } = await bufferConsole(async () => installAtomCode());
+          if (result !== 0) {
+            recordFailure('AtomCode: hooks + MCP installation failed', output);
+            return `AtomCode: hooks + MCP installation failed ${styleText('red', 'FAIL')}`;
+          }
+          return `AtomCode: hooks + MCP installed ${styleText('green', 'OK')}`;
         },
       };
     }
@@ -693,8 +727,10 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
     case 'copilot-cli':
     case 'copilot-vscode':
     case 'goose':
+    case 'junie':
     case 'roo-code':
     case 'warp':
+    case 'amp':
     case 'zed': {
       const allIDEs = detectInstalledIDEs();
       const ideInfo = allIDEs.find((i) => i.id === ideId);
@@ -1761,8 +1797,7 @@ function missingProviderKey(provider: ProviderId, persisted: Record<string, unkn
   if (provider !== 'gemini' && provider !== 'openrouter') return null;
   const keyName = provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
   const cmemGateway = provider === 'openrouter'
-    && isCmemGatewayUrl(String(persisted.CLAUDE_MEM_OPENROUTER_BASE_URL ?? ''))
-    && !Object.prototype.hasOwnProperty.call(process.env, 'CLAUDE_MEM_OPENROUTER_BASE_URL');
+    && isPersistedCmemTupleLocked(persisted.CLAUDE_MEM_OPENROUTER_BASE_URL);
   const hasKey = cmemGateway ? holdsKey(persisted[keyName]) : hasPersonalProviderKey(provider, persisted);
   return hasKey ? null : { keyName, cmemGateway };
 }
@@ -2032,7 +2067,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   // Captured by the runtime-setup task below; reported on install_completed
   // so funnel dropoff can be sliced by toolchain versions.
   let installedBunVersion: string | undefined;
-  let installedUvVersion: string | undefined;
 
   if (isInteractive) {
     if (!options.update) await playBanner();
@@ -2180,10 +2214,9 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
       task: async (message) => {
         message('Checking Bun…');
         const { version: bunVersion } = await ensureBun(summary);
-        message('Checking uv…');
-        const { version: uvVersion } = await ensureUv(summary);
+        // Since v17.5 the built-in vector index no longer launches Chroma/uvx.
+        const uvVersion = 'not-required';
         installedBunVersion = bunVersion;
-        installedUvVersion = uvVersion;
         const cacheDir = pluginCacheDirectory(version);
         if (!isInstallCurrent(cacheDir, version)) {
           const { bunPath } = await ensureBun();
@@ -2209,7 +2242,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
         writeInstallMarker(join(marketplaceDirectory(), 'plugin'), version, bunVersion, uvVersion);
         message('Placing the claude-mem hook launcher on PATH…');
         const launcherStatus = placeHookLauncherOnPath(cacheDir, summary);
-        return `Runtime ready (Bun ${bunVersion}, uv ${uvVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
+        return `Runtime ready (Bun ${bunVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
       },
     },
   ];
@@ -2237,7 +2270,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
             marketplaceDirectory(),
             version,
             installedBunVersion ?? 'unknown',
-            installedUvVersion ?? 'unknown',
+            'not-required',
           );
         } finally {
           stopHeartbeat();
@@ -2482,7 +2515,7 @@ async function runRepairCommandInner(summary: InstallSummary): Promise<void> {
   const cacheDir = pluginCacheDirectory(version);
   const marketplaceDir = marketplaceDirectory();
   let bunVersion = 'unknown';
-  let uvVersion = 'unknown';
+  const uvVersion = 'not-required';
 
   if (isInteractive) {
     p.intro(styleText(['bgCyan', 'black'], ' claude-mem repair '));
@@ -2498,9 +2531,6 @@ async function runRepairCommandInner(summary: InstallSummary): Promise<void> {
         message('Checking Bun…');
         const bun = await ensureBun(summary);
         bunVersion = bun.version;
-        message('Checking uv…');
-        const uv = await ensureUv(summary);
-        uvVersion = uv.version;
         // Repair must regenerate the cache if it was wiped (e.g. user ran
         // `rm -rf ~/.claude/plugins/cache`). Without this, bun install would
         // fail immediately with no package.json to install against.
@@ -2517,7 +2547,7 @@ async function runRepairCommandInner(summary: InstallSummary): Promise<void> {
         writeInstallMarker(cacheDir, version, bunVersion, uvVersion);
         message('Placing the claude-mem hook launcher on PATH…');
         const launcherStatus = placeHookLauncherOnPath(cacheDir, summary);
-        return `Runtime ready (Bun ${bunVersion}, uv ${uvVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
+        return `Runtime ready (Bun ${bunVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
       },
     },
     {

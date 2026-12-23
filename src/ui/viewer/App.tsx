@@ -5,12 +5,14 @@ import { Feed, type FeedEmptyHint } from './components/Feed';
 import { CategoryFilter } from './components/CategoryFilter';
 import { ProjectPicker } from './components/ProjectPicker';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { SearchIcon } from './components/icons';
+import { MemorySearchDateFilter, MemorySearchInput, MemorySearchToolErrorFilter, useMemorySearchKeys } from './components/MemorySearchControls';
+import { MemorySearchResults } from './components/MemorySearchResults';
 import { ViewTabs } from './components/ViewTabs';
 import { SessionList } from './components/SessionList';
 import { SessionDetailPage } from './components/SessionDetailPage';
 import { SettingsPage } from './components/ContextSettingsModal';
 import { ContextPreviewPage } from './components/ContextPreviewPage';
+import { RepoIndexPage } from './components/RepoIndexPage';
 import { LogsPage } from './components/LogsPage';
 import { WelcomeCard, getStoredWelcomeDismissed, setStoredWelcomeDismissed } from './components/WelcomeCard';
 import { useSSE, type MemoryChange } from './hooks/useSSE';
@@ -19,14 +21,18 @@ import { useSettingsDraft } from './hooks/useSettingsDraft';
 import { PageRejectedError, usePagination } from './hooks/usePagination';
 import { useSessionCatalog } from './hooks/useSessionCatalog';
 import { useTheme } from './hooks/useTheme';
+import { useAppearance } from './hooks/useAppearance';
 import { useFeedDeletes } from './hooks/useFeedItemDelete';
+import { useMemorySearch, useMemorySearchCapability } from './hooks/useMemorySearch';
 import { Observation, Summary, UserPrompt, FeedItemType, type FeedItem } from './types';
 import { buildFeedItems, mergeAndDeduplicateByProject } from './utils/data';
 import { categoryOf, countByCategory, type Category } from './utils/category';
 import { matchesSearch } from './utils/feed-display';
 import { formatCount } from './utils/formatters';
+import { memorySearchUrl, type MemorySearchDates } from './utils/memory-search';
 import { removeLoadedRow } from './utils/feed-deletion';
 import {
+  bySessionStartDesc,
   catalogEntryRef,
   deleteSession,
   removeSessionRows,
@@ -74,12 +80,16 @@ export function App() {
   // retries; a later successful refresh of the newest rows does not answer it (B2).
   const loadMoreErrorRef = useRef<string | null>(null);
   const [timelineKinds, setTimelineKinds] = useState<Set<Category>>(() => new Set());
-  // "Find in loaded memories" opens with the words of `#/?find=<words>`.
+  // The search box opens with the words of `#/?find=<words>`.
   const [timelineQuery, setTimelineQuery] = useState(() => {
     const opened = parseViewRoute(window.location.hash);
     return opened.view === 'timeline' ? opened.find ?? '' : '';
   });
   const timelineSearchRef = useRef<HTMLInputElement>(null);
+  const [searchDates, setSearchDates] = useState<MemorySearchDates>({ start: '', end: '' });
+  const [searchToolErrorsOnly, setSearchToolErrorsOnly] = useState(false);
+  const healthSupportsMemorySearch = useMemorySearchCapability();
+  const clearSearch = useCallback(() => setTimelineQuery(''), []);
   // "Show welcome card" in the bar's menu brought the panel back: it takes focus, so it is seen wherever the page was.
   const [welcomeFocus, setWelcomeFocus] = useState(false);
   const [showLatestRefresh, setShowLatestRefresh] = useState(false);
@@ -105,6 +115,7 @@ export function App() {
   const disposedRef = useRef(false);
   const [connectionWaitExpired, setConnectionWaitExpired] = useState(false);
   const [route, setRoute] = useState<ViewRoute>(() => parseViewRoute(window.location.hash));
+  const searchQuery = timelineQuery.trim();
   // The Sessions list keeps the last timeline/session scope, so switching back
   // does not reload pages that are still correct.
   const [feedScope, setFeedScope] = useState<FeedScope>(
@@ -130,7 +141,7 @@ export function App() {
 
   const catalog = useSessionCatalog();
   const { observations, summaries, prompts, projects, isProcessing, isConnected, removeLiveItem, removeLiveSession,
-    captureLiveVersion, clearLiveThrough, refreshProjects } = useSSE({
+    captureLiveVersion, clearLiveThrough, refreshProjects, streamSupportsMemorySearch } = useSSE({
     onItemDeleted: removeDeletedItem,
     onSessionDeleted: removeDeletedSession,
     onLiveItem: item => {
@@ -139,14 +150,21 @@ export function App() {
     },
     onDataChanged: queueDataRefresh,
   });
+  const supportsMemorySearch = healthSupportsMemorySearch || streamSupportsMemorySearch;
+  const searchUrl = supportsMemorySearch && route.view === 'timeline'
+    ? memorySearchUrl(searchQuery, currentFilter, timelineKinds, searchDates, searchToolErrorsOnly) : null;
+  const memorySearch = useMemorySearch(searchUrl);
+  useMemorySearchKeys(supportsMemorySearch && route.view === 'timeline', timelineQuery, timelineSearchRef, clearSearch);
   const {
-    settings, saveSettings, isSaving, saveStatus,
+    settings, saveSettings, isSaving, saveStatus, metadata, isMetadataRefreshing, metadataLoadError,
     isLoaded: settingsLoaded, loadError: settingsLoadError, reload: reloadSettings,
   } = useSettings();
   // The settings draft and its save state, above the settings and preview pages so the trip between them keeps both.
   // Declared before the hashchange listener below: its own (capturing) listener asks before the settings pages are left.
   const settingsDraft = useSettingsDraft({ settings, isSaving, saveStatus }, route);
   const { preference, setThemePreference } = useTheme();
+  // The reading palette, face and size (src/ui/theme-appearance.ts): applied here so every page and the error card share it.
+  useAppearance();
   const pagination = usePagination(feedScope.project, feedScope.session);
   // Held here, above the views, so a delete's refusal is still on its card after the reader leaves and comes back.
   const feedDeletes = useFeedDeletes(removeDeletedItem);
@@ -170,11 +188,12 @@ export function App() {
   }
 
   function queueDataRefresh(change: MemoryChange): void {
+    if (change.kinds && !change.kinds.some(kind => ['observation', 'summary', 'prompt', 'mutation'].includes(kind))) return;
+    memorySearch.invalidate();
     // The initial baseline starts after stream admission. If HTTP already
     // started via the outage fallback, this first connection must catch up.
     if (!initialReadStartedRef.current) return;
     if (resyncPausedRef.current) return;
-    if (change.kinds && !change.kinds.some(kind => ['observation', 'summary', 'prompt', 'mutation'].includes(kind))) return;
     // These three lists share one displayed visit/generation. Cancelling an
     // older read must also refresh its siblings, even if only one kind changed.
     const kinds = ['observation', 'summary', 'prompt'] as const;
@@ -325,9 +344,10 @@ export function App() {
 
   const allPrompts = useMemo(() => {
     const live = prompts.filter(matchesScope);
-    const paginated = paginatedPrompts.filter(matchesScope);
+    // The worker already scoped these pages to the selected project, including merges.
+    const paginated = feedScope.session ? paginatedPrompts.filter(matchesScope) : paginatedPrompts;
     return mergeAndDeduplicateByProject(live, paginated);
-  }, [prompts, paginatedPrompts, matchesScope]);
+  }, [prompts, paginatedPrompts, feedScope.session, matchesScope]);
 
   const feedItems = useMemo(
     () => buildFeedItems(allObservations, allSummaries, allPrompts),
@@ -335,12 +355,17 @@ export function App() {
   );
 
   const timelineCounts = useMemo(() => countByCategory(feedItems), [feedItems]);
-  const timelineFiltered = timelineKinds.size > 0 || timelineQuery.trim() !== '';
+  const timelineFiltered = !!searchUrl || timelineKinds.size > 0 || searchQuery !== '' || searchToolErrorsOnly;
+  const loadedQuery = supportsMemorySearch ? '' : timelineQuery;
+  const loadedFiltered = timelineKinds.size > 0 || loadedQuery.trim() !== '';
   // The kinds and the search. The feed applies them after folding prompt repeats over the whole timeline (G2), so
   // "<n> times in a row" stays true under a search; the counts below are the memories that match.
-  const timelineMatches = useMemo(() => timelineFiltered
-    ? (item: FeedItem) => (timelineKinds.size === 0 || timelineKinds.has(categoryOf(item))) && matchesSearch(item, timelineQuery)
-    : undefined, [timelineKinds, timelineQuery, timelineFiltered]);
+  const timelineMatches = useMemo(() => loadedFiltered
+    ? (item: FeedItem) =>
+        (timelineKinds.size === 0 || timelineKinds.has(categoryOf(item)))
+        && (!searchToolErrorsOnly || (item.itemType === 'observation' && item.hasToolError === true))
+        && matchesSearch(item, loadedQuery)
+    : undefined, [timelineKinds, searchToolErrorsOnly, loadedQuery, loadedFiltered]);
   const timelineItems = useMemo(() => timelineMatches ? feedItems.filter(timelineMatches) : feedItems, [feedItems, timelineMatches]);
   const toggleTimelineKind = useCallback((kind: Category) => {
     setTimelineKinds(previous => {
@@ -349,12 +374,17 @@ export function App() {
       return next;
     });
   }, []);
-  const clearTimelineFilters = useCallback(() => { setTimelineKinds(new Set()); setTimelineQuery(''); }, []);
+  const clearTimelineFilters = useCallback(() => {
+    setTimelineKinds(new Set());
+    setTimelineQuery('');
+    setSearchDates({ start: '', end: '' });
+    setSearchToolErrorsOnly(false);
+  }, []);
 
   const visibleSessions = useMemo(() => {
     return catalog.sessions
       .filter(session => !currentFilter || rowInProject(session, currentFilter))
-      .sort((a, b) => b.started_at_epoch - a.started_at_epoch);
+      .sort(bySessionStartDesc);
   }, [catalog.sessions, currentFilter]);
 
   const handleLoadMore = useCallback(async () => {
@@ -444,9 +474,12 @@ export function App() {
 
     const liveRows = { observation: observations, summary: summaries, prompt: prompts };
     const deletedRow = liveRows[itemType].find(row => row.id === id)
-      ?? loadedRowsRef.current[itemType].find(row => row.id === id);
+      ?? loadedRowsRef.current[itemType].find(row => row.id === id)
+      ?? memorySearch.page?.rows.find(row => row.itemType === itemType && row.id === id);
     const deletedSession = deletedRow ? sessionRefOf(deletedRow) : null;
     if (deletedSession) catalog.noteItemRemoved(deletedSession);
+
+    memorySearch.afterDelete(row => row.itemType !== itemType || row.id !== id);
 
     removeLiveItem(itemType, id);
     if (itemType === 'observation') {
@@ -472,6 +505,10 @@ export function App() {
 
     catalog.remove(session);
     removeLiveSession(session);
+    memorySearch.afterDelete(row => {
+      const rowSession = sessionRefOf(row);
+      return !rowSession || !sameSession(rowSession, session);
+    });
     const loaded = loadedRowsRef.current;
     const lostObservations = removeSessionRows(loaded.observation, session).removedCount;
     const lostSummaries = removeSessionRows(loaded.summary, session).removedCount;
@@ -567,17 +604,8 @@ export function App() {
         }} />
       )}
       <div className="mem-toolbar">
-        <label className="mem-search">
-          <SearchIcon size={18} />
-          <span className="visually-hidden">{t('Find in loaded memories')}</span>
-          <input
-            ref={timelineSearchRef}
-            type="search"
-            value={timelineQuery}
-            onChange={event => setTimelineQuery(event.target.value)}
-            placeholder={t('Find in loaded memories')}
-          />
-        </label>
+        <MemorySearchInput supported={supportsMemorySearch} inputRef={timelineSearchRef} query={timelineQuery}
+          onChange={setTimelineQuery} onClear={clearSearch} />
         {projectPicker}
         <CategoryFilter
           categoryCounts={timelineCounts}
@@ -587,10 +615,18 @@ export function App() {
           filteredCount={timelineItems.length}
           totalCount={feedItems.length}
           totalIsPartial={hasMore}
+          wholeMemory={!!searchUrl}
         />
+        {supportsMemorySearch && <MemorySearchDateFilter dates={searchDates} onChange={setSearchDates} />}
+        {supportsMemorySearch && (
+          <MemorySearchToolErrorFilter
+            active={searchToolErrorsOnly}
+            onToggle={() => setSearchToolErrorsOnly(current => !current)}
+          />
+        )}
       </div>
       {/* Under a search or a type: how many loaded memories match, and that older ones are not looked at yet. */}
-      {timelineFiltered && (
+      {loadedFiltered && !searchUrl && (
         <p className="mem-meta mem-find-note" role="status">
           {interpolate(t('{count} of the {total} loaded memories match. Older memories are not searched until they load.'), {
             count: formatCount(timelineItems.length), total: formatCount(feedItems.length),
@@ -649,20 +685,25 @@ export function App() {
   } else if (route.view === 'settings') {
     content = (
       <SettingsPage
-        section={route.section}
+        route={route}
         settings={settings}
         isLoaded={settingsLoaded}
         loadError={settingsLoadError}
+        metadata={metadata}
+        metadataLoadError={metadataLoadError}
+        isMetadataRefreshing={isMetadataRefreshing}
         onRetryLoad={reloadSettings}
         onSave={saveSettings}
         isSaving={isSaving}
         saveStatus={saveStatus}
         draft={settingsDraft}
+        onThemeChange={setThemePreference}
       />
     );
   } else if (route.view === 'context-preview') {
     content = (
       <ContextPreviewPage
+        settings={settings}
         draft={settingsDraft}
         onShowInTimeline={project => {
           // A shortened preview's left-out observations, all of them: the timeline filtered to that project, with no
@@ -672,10 +713,15 @@ export function App() {
         }}
       />
     );
+  } else if (route.view === 'repo-index') {
+    content = <RepoIndexPage draft={settingsDraft} />;
   } else {
     content = (
       <Feed
         header={timelineHeader}
+        supportsSearch={supportsMemorySearch}
+        searchResults={memorySearch.page && <MemorySearchResults key={memorySearch.page.url} page={memorySearch.page} query={searchQuery}
+          onLoadMore={memorySearch.loadMore} deletes={feedDeletes} />}
         items={feedItems}
         matches={timelineMatches}
         onLoadMore={handleLoadMore}

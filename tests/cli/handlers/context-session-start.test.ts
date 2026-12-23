@@ -26,7 +26,12 @@ import * as realProjectName from '../../../src/utils/project-name.js';
 import * as realWorkerUtils from '../../../src/shared/worker-utils.js';
 import * as runtimeSelector from '../../../src/services/hooks/runtime-selector.js';
 import * as contextBuilder from '../../../src/services/context/ContextBuilder.js';
+import { loadContextConfig } from '../../../src/services/context/ContextConfigLoader.js';
+import { queryObservationsMulti, querySummariesMulti } from '../../../src/services/context/ObservationCompiler.js';
+import { ModeManager } from '../../../src/services/domain/ModeManager.js';
 import { ServerClient } from '../../../src/services/hooks/server-client.js';
+import { normalizePlatformSource } from '../../../src/shared/platform-source.js';
+import { SessionStore } from '../../../src/services/sqlite/SessionStore.js';
 
 /**
  * Snapshot the real namespaces EAGERLY, before the mock.module calls below.
@@ -48,6 +53,9 @@ let projectCatalog: string[] | 'reject' | 'worker-down' = ['other-project', 'rep
 let checkoutPathsByProject: Record<string, string[]> | undefined = {};
 let showTerminalOutput = false;
 let workerUnreachable = false;
+/** How the inject call fails: 'down' is the fallback for a worker that never answered, 'dies' a socket error from one that looked alive. */
+let injectFailure: 'down' | 'dies' | null = null;
+let compactionNoteSetting: string | undefined;
 let provider = 'claude';
 let providerBySource = '';
 let quotaFallbackProvider = '';
@@ -55,6 +63,7 @@ let proFallbackAt = '';
 let openRouterBaseUrl = '';
 let staleReason: string | null = null;
 let workerContext = 'context from worker';
+/** CLAUDE_MEM_RULES_INJECT_MODE, or undefined as in a settings file that predates it. */
 /** What the worker gives the model, when it differs from the terminal render (the `colors=true` request); null when the same. */
 let workerModelContext: string | null = null;
 const outageNoticeRequests: Array<string | undefined> = [];
@@ -71,6 +80,7 @@ mock.module('../../../src/shared/hook-settings.js', () => ({
     CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: quotaFallbackProvider,
     CLAUDE_MEM_PRO_FALLBACK_AT: proFallbackAt,
     CLAUDE_MEM_OPENROUTER_BASE_URL: openRouterBaseUrl,
+    ...(compactionNoteSetting === undefined ? {} : { CLAUDE_MEM_COMPACTION_NOTE_ENABLED: compactionNoteSetting }),
   }),
 }));
 
@@ -93,6 +103,8 @@ mock.module('../../../src/shared/worker-utils.js', () => ({
       if (projectCatalog === 'worker-down') return { continue: true, reason: 'worker_unreachable' };
       return { projects: projectCatalog, checkoutPathsByProject, projectMerges: [] };
     }
+    if (injectFailure === 'down') return { continue: true, reason: 'worker_unreachable' };
+    if (injectFailure === 'dies') throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1'), { code: 'ECONNREFUSED' });
     const isTerminalRender = typeof args[0] === 'string' && args[0].includes('colors=true');
     return workerModelContext !== null && !isTerminalRender ? workerModelContext : workerContext;
   },
@@ -429,14 +441,113 @@ describe('contextHandler SessionStart path', () => {
         expect(result.hookSpecificOutput?.additionalContext).toBe('context from worker');
         expect(result.systemMessage).toContain('context from worker');
         expect(calls.map(call => call[0])).toEqual([
-          '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=claude&cwd=%2Ftmp%2Frepo',
-          '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=claude&cwd=%2Ftmp%2Frepo&colors=true',
+          '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=claude&cwd=%2Ftmp%2Frepo&projectMode=',
+          '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=claude&cwd=%2Ftmp%2Frepo&projectMode=&colors=true',
         ]);
       } finally {
         showTerminalOutput = false;
       }
     });
   }
+
+  describe('after a compaction (CLAUDE_MEM_COMPACTION_NOTE_ENABLED)', () => {
+    const ordinaryUrl = (platformSource: string) =>
+      `/api/context/inject?projects=parent-project%2Crepo-project&platformSource=${platformSource}&cwd=%2Ftmp%2Frepo&projectMode=`;
+    const cacheKeys = (platformSource: string) => contextCacheKeys(['parent-project', 'repo-project'], platformSource, false, '/tmp/repo');
+    const compact = async (input: Record<string, unknown>) => {
+      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
+      calls.length = 0;
+      const result = await contextHandler.execute({ sessionId: 'thread-1', cwd: '/tmp/repo', sessionSource: 'compact', ...input } as never);
+      return { context: result.hookSpecificOutput?.additionalContext, urls: calls.map(call => String(call[0])) };
+    };
+    const hosts = [
+      { name: 'Claude Code', platformSource: 'claude', input: { platform: 'claude-code' } },
+      { name: 'Codex', platformSource: 'codex', input: { platform: 'codex' } },
+      { name: 'Devin', platformSource: 'devin', input: { platform: 'devin', hookEventName: 'PostCompaction', sessionSource: undefined } },
+    ];
+    afterEach(() => {
+      compactionNoteSetting = undefined;
+      injectFailure = null;
+      showTerminalOutput = false;
+      includeAllSources = false;
+      for (const { platformSource } of hosts) removeContextCache(cacheKeys(platformSource));
+    });
+
+    for (const { name, platformSource, input } of hosts) {
+      for (const setting of [undefined, 'false', 'TRUE']) {
+        it(`${name}: asks for the ordinary block, cache first, when the setting is ${setting}`, async () => {
+          compactionNoteSetting = setting;
+          expect((await compact(input)).urls).toEqual([ordinaryUrl(platformSource)]);
+
+          // A warm cache answers with no worker call, so a dead worker costs nothing.
+          writeContextCache(cacheKeys(platformSource), 'CACHED ORDINARY BLOCK', Date.now());
+          injectFailure = 'down';
+          expect(await compact(input)).toEqual({ context: 'CACHED ORDINARY BLOCK', urls: [] });
+        });
+      }
+
+      it(`${name}: names the compacted thread and its host when on, and skips the shared cache`, async () => {
+        compactionNoteSetting = 'true';
+        writeContextCache(cacheKeys(platformSource), 'CACHED ORDINARY BLOCK', Date.now());
+        const thread = `&compactedSessionId=thread-1&compactedSessionPlatformSource=${platformSource}`;
+        expect(await compact(input)).toEqual({ context: 'context from worker', urls: [ordinaryUrl(platformSource) + thread] });
+
+        includeAllSources = true;
+        expect((await compact(input)).urls[0]).toEndWith(thread);
+      });
+
+      it(`${name}: falls back to the cached block when on and the worker does not answer`, async () => {
+        compactionNoteSetting = 'true';
+        writeContextCache(cacheKeys(platformSource), 'CACHED ORDINARY BLOCK', Date.now());
+        for (const failure of ['down', 'dies'] as const) {
+          injectFailure = failure;
+          expect((await compact(input)).context).toContain('CACHED ORDINARY BLOCK');
+        }
+      });
+    }
+
+    it('gives a child thread the ordinary block, since its session id is the parent\'s', async () => {
+      compactionNoteSetting = 'true';
+      expect((await compact({ platform: 'codex', agentId: 'child-1' })).urls).toEqual([ordinaryUrl('codex')]);
+    });
+
+    it('changes no other start, and never the preview shown to the person', async () => {
+      compactionNoteSetting = 'true';
+      for (const sessionSource of ['startup', 'clear', undefined]) {
+        expect((await compact({ platform: 'claude-code', sessionSource })).urls).toEqual([ordinaryUrl('claude')]);
+      }
+      showTerminalOutput = true;
+      const { urls } = await compact({ platform: 'claude-code' });
+      expect(urls).toHaveLength(2);
+      expect(urls[1]).toBe(`${ordinaryUrl('claude')}&colors=true`);
+    });
+  });
+
+  it('acknowledges a Codex compaction only after a real timeline, even with a nonempty outage notice', async () => {
+    const { contextHandler } = await import('../../../src/cli/handlers/context.js');
+    const { markTimelinePending, pendingTimeline } = await import('../../../src/shared/codex-compaction-gate.js');
+    const input = { sessionId: 'codex-root', cwd: '/tmp/repo', platform: 'codex', sessionSource: 'compact' } as const;
+    markTimelinePending(input.sessionId, undefined);
+    injectFailure = 'down';
+    try {
+      const result = await contextHandler.execute(input);
+      expect(result.hookSpecificOutput?.additionalContext).toContain('unreachable');
+      expect(pendingTimeline(input.sessionId, undefined)).toBeDefined();
+    } finally {
+      injectFailure = null;
+    }
+    expect((await contextHandler.execute(input)).hookSpecificOutput?.additionalContext).toBe('context from worker');
+    expect(pendingTimeline(input.sessionId, undefined)).toBeUndefined();
+  });
+
+  it('injects once when two compact starts read the same pending generation', async () => {
+    const { contextHandler } = await import('../../../src/cli/handlers/context.js');
+    const { markTimelinePending } = await import('../../../src/shared/codex-compaction-gate.js');
+    const input = { sessionId: 'parallel-codex', cwd: '/tmp/repo', platform: 'codex', sessionSource: 'compact' } as const;
+    markTimelinePending(input.sessionId, undefined);
+    const results = await Promise.all([contextHandler.execute(input), contextHandler.execute(input)]);
+    expect(results.filter(result => result.hookSpecificOutput?.additionalContext === 'context from worker')).toHaveLength(1);
+  });
 
   it('keeps context injection for Codex resume', async () => {
     calls.length = 0;
@@ -577,10 +688,10 @@ describe('contextHandler SessionStart path', () => {
 
     expect(result.hookSpecificOutput?.additionalContext).toBe('context from worker');
     expect(calls).toEqual([[
-      '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=codex&cwd=%2Ftmp%2Frepo',
+      '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=codex&cwd=%2Ftmp%2Frepo&projectMode=',
       'GET',
       undefined,
-      { workerStartupTimeoutMs: 15_000, timeoutMs: 2_000 },
+      { requireOk: true, workerStartupTimeoutMs: 15_000, timeoutMs: 2_000 },
     ]]);
   });
 
@@ -622,10 +733,10 @@ describe('contextHandler SessionStart path', () => {
     });
 
     expect(calls).toEqual([[
-      '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=claude&cwd=%2Ftmp%2Frepo',
+      '/api/context/inject?projects=parent-project%2Crepo-project&platformSource=claude&cwd=%2Ftmp%2Frepo&projectMode=',
       'GET',
       undefined,
-      undefined,
+      { requireOk: true },
     ]]);
   });
 
@@ -644,8 +755,8 @@ describe('contextHandler SessionStart path', () => {
       expect(result.hookSpecificOutput?.additionalContext).toBe('context from worker');
       expect(result.systemMessage).toContain('context from worker');
       expect(calls.map(call => call[0])).toEqual([
-        '/api/context/inject?projects=parent-project%2Crepo-project&cwd=%2Ftmp%2Frepo',
-        '/api/context/inject?projects=parent-project%2Crepo-project&cwd=%2Ftmp%2Frepo&colors=true',
+        '/api/context/inject?projects=parent-project%2Crepo-project&cwd=%2Ftmp%2Frepo&projectMode=',
+        '/api/context/inject?projects=parent-project%2Crepo-project&cwd=%2Ftmp%2Frepo&projectMode=&colors=true',
       ]);
     } finally {
       includeAllSources = false;
@@ -653,7 +764,7 @@ describe('contextHandler SessionStart path', () => {
     }
   });
 
-  it('shows the worker-outage notice as systemMessage when SessionStart falls back', async () => {
+  it('shows the worker-outage notice to the user and the agent when SessionStart falls back', async () => {
     calls.length = 0;
     outageNoticeRequests.length = 0;
     workerUnreachable = true;
@@ -665,7 +776,8 @@ describe('contextHandler SessionStart path', () => {
         platform: 'claude-code',
       });
 
-      expect(result.hookSpecificOutput?.additionalContext).toBe('');
+      // The agent reads the notice too: when it says to restart, the agent restarts.
+      expect(result.hookSpecificOutput?.additionalContext).toBe('claude-mem worker unreachable for 3 consecutive hooks');
       expect(result.systemMessage).toBe('claude-mem worker unreachable for 3 consecutive hooks');
       expect(outageNoticeRequests).toEqual(['session-outage']);
     } finally {
@@ -685,7 +797,7 @@ describe('contextHandler SessionStart path', () => {
       });
 
       expect(calls.map(call => call[0])).toEqual([
-        '/api/context/inject?projects=parent-project%2Crepo-project&cwd=%2Ftmp%2Frepo',
+        '/api/context/inject?projects=parent-project%2Crepo-project&cwd=%2Ftmp%2Frepo&projectMode=',
       ]);
     } finally {
       includeAllSources = false;
@@ -749,6 +861,51 @@ describe('contextHandler SessionStart path', () => {
       expect(text).toBe(whole.systemMessage!);
       // The model's block is the same either way.
       expect(result.hookSpecificOutput).toEqual(whole.hookSpecificOutput);
+    });
+
+    it.each([
+      ['full banner', false],
+      ['card', true],
+    ] as const)('shows a summary with Markdown on the %s', async (_layout, withCard) => {
+      const store = new SessionStore(':memory:');
+      const project = 'repo-project';
+      const cwd = '/tmp/repo';
+      const mode = ModeManager.getInstance();
+      const previousMode = Reflect.get(mode, 'activeMode');
+      const previousModeId = Reflect.get(mode, 'activeModeId');
+      const issueLine = '#123 Preserve the previous result';
+      try {
+        mode.loadMode('code');
+        const config = loadContextConfig();
+        const id = store.createSDKSession('content', project, 'Review the migration');
+        store.ensureMemorySessionIdRegistered(id, 'memory');
+        store.storeObservation('memory', project, {
+          type: 'discovery', title: 'Reviewed the migration', subtitle: null,
+          facts: [], narrative: null, concepts: ['how-it-works'],
+          files_read: ['a notes.md'], files_modified: [],
+        }, 1, 0, Date.UTC(2026, 10, 6));
+        store.storeSummary('memory', project, {
+          request: 'Review the migration', investigated: '', learned: '',
+          completed: '', next_steps: `Follow up on two reports.\n${issueLine}`, notes: null,
+        }, 1, 0, Date.UTC(2026, 10, 7));
+        const rows = {
+          observations: queryObservationsMulti(store, [project], config, 'claude'),
+          summaries: querySummariesMulti(store, [project], config, 'claude'),
+        };
+        workerModelContext = contextBuilder.renderContextFromRows(rows, undefined, false, { config, cwd }).text;
+        workerContext = contextBuilder.renderContextFromRows(rows, undefined, true, { config, cwd }).text;
+
+        const slotFile = withCard ? slotFileOf('markdown-summary') : undefined;
+        const result = await start('markdown-summary', slotFile);
+        const preview = slotFile ? JSON.parse(readFileSync(slotFile, 'utf8')).text : result.systemMessage;
+        expect(preview).toContain('a notes.md');
+        expect(preview).toContain(issueLine);
+        expect(result.hookSpecificOutput?.additionalContext).toContain(issueLine);
+      } finally {
+        store.close();
+        Reflect.set(mode, 'activeMode', previousMode);
+        Reflect.set(mode, 'activeModeId', previousModeId);
+      }
     });
 
     it('sends the whole banner when the file is refused or cannot be written', async () => {

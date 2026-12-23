@@ -71,8 +71,11 @@ function regularFile(path: string): boolean {
   return true;
 }
 
-/** Only our installed cache versions and marketplace plugin are writable. */
-function checkInstalledRoot(pluginRoot: string): void {
+/**
+ * Only our installed cache versions and marketplace plugin are writable.
+ * `purpose` names the caller in the refusal (skill selection, hooks module selection).
+ */
+export function checkInstalledRoot(pluginRoot: string, purpose = 'Skill selection'): void {
   const root = resolve(pluginRoot);
   const cache = join(pluginsDirectory(), 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name);
   const marketplace = join(marketplaceDirectory(), 'plugin');
@@ -80,7 +83,7 @@ function checkInstalledRoot(pluginRoot: string): void {
   const inCache = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(cacheVersion);
   const inMarketplace = relative(resolve(marketplace), root) === '';
   if (!inCache && !inMarketplace) {
-    throw new Error('Skill selection only modifies an installed claude-mem cache or marketplace plugin');
+    throw new Error(`${purpose} only modifies an installed claude-mem cache or marketplace plugin`);
   }
   if (!directory(root)) throw new Error('Installed plugin directory is missing');
   // Check every component below the config directory, not just the leaf. A
@@ -94,13 +97,13 @@ function checkInstalledRoot(pluginRoot: string): void {
     path = join(path, component);
     directory(path);
   }
-  if (realpathSync(root) !== realpathSync(join(realpathSync(config), inside))) {
+  if (realpathSync.native(root) !== realpathSync.native(join(realpathSync.native(config), inside))) {
     throw new Error('Installed plugin directory resolves outside its configured location');
   }
   directory(join(root, '.claude-plugin'));
   const manifestPath = join(root, '.claude-plugin', 'plugin.json');
   if (!regularFile(manifestPath) || parseJsonWithBom<{ name?: unknown }>(readFileSync(manifestPath, 'utf-8')).name !== ClaudeCodePlugin.Name) {
-    throw new Error('Skill selection requires the claude-mem plugin manifest');
+    throw new Error(`${purpose} requires the claude-mem plugin manifest`);
   }
 }
 
@@ -121,7 +124,7 @@ export function applyDisabledSkills(pluginRoot: string, disabled: ReadonlySet<st
   pluginRoot = resolve(pluginRoot);
   const result: SkillSelectionResult = { disabled: [], enabled: [], warnings: [] };
   // claude-mem reads these skills' files at runtime: keep them active (and
-  // restore a parked copy) so My Work, the viewer and Codex keep working.
+  // restore a parked copy) so the viewer and Codex keep working.
   disabled = new Set([...requested].filter(name => !RUNTIME_REQUIRED_SKILLS.has(name)));
   for (const name of requested) {
     if (RUNTIME_REQUIRED_SKILLS.has(name)) result.warnings.push(`Skill ${name} stays enabled: claude-mem reads it at runtime`);

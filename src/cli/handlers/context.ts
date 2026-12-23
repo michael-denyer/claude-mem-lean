@@ -5,6 +5,7 @@
 // process.stderr.write / process.stdout.write / console.* / process.exit.
 // logger.* calls are DIAGNOSTIC and route through hook-io's stderr path.
 import { cmemCapExhaustedAt } from '../../shared/cmem-cap-probe.js';
+import { readProjectModeId } from '../../utils/project-mode-file.js';
 import type { EventHandler, NormalizedHookInput, HookResult } from '../types.js';
 import {
   executeWithWorkerFallback,
@@ -18,7 +19,9 @@ import { getProjectContext } from '../../utils/project-name.js';
 import { HOOK_EXIT_CODES, HOOK_TIMEOUTS } from '../../shared/hook-constants.js';
 import { logger } from '../../utils/logger.js';
 import { loadFromFileOnce } from '../../shared/hook-settings.js';
+import { isCompactionNoteEnabled } from '../../shared/compaction-note.js';
 import { shouldTrackProject } from '../../shared/should-track-project.js';
+import { ensureRepositoryWatcher } from '../../shared/repository-recall.js';
 import { isProjectExcluded } from '../../utils/project-filter.js';
 import { readStaleMarker } from '../../shared/oauth-token.js';
 import { clipUtf16 } from '../../shared/relayed-text.js';
@@ -41,10 +44,12 @@ import {
   readContextProjectCatalog,
   saveContextProjectCatalog,
 } from '../../shared/context-cache.js';
-import { clearTimelinePending } from '../../shared/codex-compaction-gate.js';
+import { pendingTimeline } from '../../shared/codex-compaction-gate.js';
+import { claimCursorContext, cursorContextDelivered, cursorRuleHoldsTimeline } from '../../shared/cursor-context-gate.js';
 import { projectsQueryString, type ProjectExclusionCatalog } from '../../shared/project-list.js';
 import { CONTEXT_OUTPUT_LIMIT } from '../../services/context/ContextBudget.js';
 import { awaitSessionStartCardSlotForRequest, writeSessionStartCardSlot } from '../session-start-card-slot-writer.js';
+import { branchHeadQuery, readBranchHead } from '../../utils/git-head.js';
 
 /**
  * The user-visible SessionStart `systemMessage`: any worker-outage notice, then
@@ -99,6 +104,73 @@ export function sessionStartBodyRoom(notices: string, limit: number = CONTEXT_OU
   return Math.max(0, limit - notices.length - (notices ? 2 : 0));
 }
 
+/** Predict model-bound notices without marking them as shown. */
+function readSessionStartNotices(settings: ReturnType<typeof loadFromFileOnce>) {
+  const notices: string[] = [];
+
+  // Issue #2215: surface stale OAuth token marker as a session-start hint.
+  // Marker is written by EnvManager.buildIsolatedEnvWithFreshOAuth() when
+  // a previous worker spawn detected an expired keychain entry.
+  // Other observer providers do not use Claude credentials. Keep the hint
+  // for a configured Claude route, including the gateway's active fallback.
+  // Any source can be mapped to its own provider, so a mapped route counts
+  // like the global one: a mapped gateway is memory's provider for its
+  // sessions, and its expiry notice below must still reach the user.
+  const mappedProviders = providersMappedBySource(settings.CLAUDE_MEM_PROVIDER_BY_SOURCE);
+  const gatewayRole = cmemGatewayRole(
+    mappedProviders.includes('openrouter') ? { ...settings, CLAUDE_MEM_PROVIDER: 'openrouter' } : settings,
+  );
+  // Empty is the default fallback, the Anthropic plan (provider-dispatch's readQuotaFallbackProvider).
+  const fallbackSetting = String(settings.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER ?? '').trim();
+  const usesClaudeCredentials = (settings.CLAUDE_MEM_PROVIDER || 'claude') === 'claude'
+    || mappedProviders.includes('claude')
+    || fallbackSetting === 'claude' || fallbackSetting === ''
+    || (gatewayRole === 'primary' && Boolean(settings.CLAUDE_MEM_PRO_FALLBACK_AT));
+  const staleReason = usesClaudeCredentials ? readStaleMarker() : null;
+  if (staleReason) {
+    // The observer authenticates with the Claude Code CLI credentials
+    // (keychain service "Claude Code-credentials", see oauth-token.ts), not
+    // Claude Desktop. Point the remedy at the CLI so the user runs the right
+    // login (#4150).
+    // The marker is a file, so bound its reason before reserving the hint.
+    const hint = `[claude-mem] Claude Code OAuth token is stale: ${clipUtf16(staleReason, 1_000)}\nRun /login in Claude Code (or \`claude auth login\` in a terminal) to refresh it.`;
+    notices.push(hint);
+  }
+
+  // Trial-expiry fallback notice (plan 2026-08-26 Phase 6): the worker wrote
+  // CLAUDE_MEM_PRO_FALLBACK_AT when the cmem gateway terminally rejected the
+  // delivered key, and dispatch now runs memory on the Anthropic plan. Tell
+  // the user exactly once (DATA_DIR marker file, oauth-stale pattern); the
+  // marker resets whenever the fallback is cleared.
+  //
+  // The gateway's own words, stored with the marker, say what happened and
+  // what to do. They enter model context, so proFallbackNotice relays them
+  // as plain bounded lines and keeps only an https cmem.ai link.
+  //
+  // The gateway as the opt-in quota fallback gets the same notice with its
+  // own consequence: dispatch skips it while it turns the account away, and
+  // without this the user would never learn why the fallback stopped.
+  const fallbackActive = settings.CLAUDE_MEM_PRO_FALLBACK_AT !== '' && gatewayRole !== null;
+  const showFallbackNotice = fallbackActive && !hasShownProFallbackNotice();
+  if (showFallbackNotice) {
+    const fallbackNotice = proFallbackNotice({
+      message: settings.CLAUDE_MEM_PRO_FALLBACK_MESSAGE,
+      action: settings.CLAUDE_MEM_PRO_FALLBACK_ACTION,
+      url: settings.CLAUDE_MEM_PRO_FALLBACK_URL,
+    }, gatewayRole, cmemCapExhaustedAt() !== null);
+    notices.unshift(fallbackNotice);
+
+  }
+
+  return { notices, showFallbackNotice, noticeText: notices.join('\n\n') };
+}
+
+/** Reserve the same notice room as an interactive Codex SessionStart without dispatching notices. */
+export function previewCodexSessionStartNoticeReserve(settings: ReturnType<typeof loadFromFileOnce>): number {
+  const { noticeText } = readSessionStartNotices(settings);
+  return CONTEXT_OUTPUT_LIMIT - sessionStartBodyRoom(noticeText);
+}
+
 /**
  * The model-bound SessionStart field: the notices, then the memory body last.
  * The body is the timeline and ends on its newest entry, so nothing is added
@@ -141,6 +213,7 @@ async function renderSessionStartFromServer(
   withColoredTerminalRender: boolean,
   modeId: string,
   host: string | undefined,
+  deadlineAt?: number,
 ): Promise<{ model: string; terminal: string }> {
   const [{ generateServerSessionStartContext }, { ModeManager }] = await Promise.all([
     import('../../services/context/ContextBuilder.js'),
@@ -152,7 +225,7 @@ async function renderSessionStartFromServer(
   ModeManager.getInstance().loadMode(modeId);
   const { model, terminal } = await generateServerSessionStartContext(runtime, contextInput, {
     withTerminalRender: withColoredTerminalRender,
-    timeoutMs: serverSessionStartBudgetMs(host),
+    timeoutMs: deadlineAt === undefined ? serverSessionStartBudgetMs(host) : Math.max(1, deadlineAt - Date.now()),
   });
   return { model, terminal: terminal ?? model };
 }
@@ -237,6 +310,13 @@ export const SESSION_START_TIMELINE_SKIP_NOTICES: Record<SessionStartTimelineSki
   'catalog-incomplete': '[claude-mem] Recent context skipped: excluded projects could not be checked (the worker is out of date; run `npx claude-mem restart`).',
 };
 
+// Supplying only timeoutMs shares one budget across startup and request.
+function contextWorkerOptions(deadlineAt?: number) {
+  return deadlineAt === undefined
+    ? { workerStartupTimeoutMs: HOOK_TIMEOUTS.POST_SPAWN_WAIT, timeoutMs: 2_000 }
+    : { timeoutMs: Math.max(1, deadlineAt - Date.now()) };
+}
+
 /**
  * The projects SessionStart reads. By default only this checkout's keys.
  * With CLAUDE_MEM_CONTEXT_PROJECTS=all, every project in the local catalog
@@ -251,6 +331,7 @@ export async function resolveSessionStartProjects(
   settings: { CLAUDE_MEM_CONTEXT_PROJECTS?: string; CLAUDE_MEM_EXCLUDED_PROJECTS?: string },
   checkoutProjects: string[],
   runtime: 'worker' | 'server',
+  deadlineAt?: number,
 ): Promise<SessionStartProjectScope> {
   const scope = (projects: string[]): SessionStartProjectScope => ({ projects, timelineSkip: null, cacheFallbackProjects: null });
   if (settings.CLAUDE_MEM_CONTEXT_PROJECTS !== 'all') return scope(checkoutProjects);
@@ -269,10 +350,7 @@ export async function resolveSessionStartProjects(
   };
   try {
     const url = excludedPatterns ? '/api/projects?includeCheckoutPaths=true' : '/api/projects';
-    const catalog = await executeWithWorkerFallback<Partial<ProjectExclusionCatalog> & { projects?: unknown }>(url, 'GET', undefined, {
-      workerStartupTimeoutMs: HOOK_TIMEOUTS.POST_SPAWN_WAIT,
-      timeoutMs: 2_000,
-    });
+    const catalog = await executeWithWorkerFallback<Partial<ProjectExclusionCatalog> & { projects?: unknown }>(url, 'GET', undefined, contextWorkerOptions(deadlineAt));
     if (isWorkerFallback(catalog)) {
       const reason = 'reason' in catalog ? catalog.reason : undefined;
       return fallback(reason === 'worker_unreachable' ? 'worker-unreachable' : 'catalog-unavailable', { reason });
@@ -318,11 +396,13 @@ export const contextHandler: EventHandler = {
       exitCode: HOOK_EXIT_CODES.SUCCESS,
     };
 
-    // This run is the thread's re-injection, so a Codex compaction it was
-    // waiting on is answered and its next tool call does not repeat the
-    // timeline (see src/shared/codex-compaction-gate.ts).
-    if (input.platform === 'codex') {
-      clearTimelinePending(input.sessionId, input.agentId);
+    // PostToolUse owns its acknowledgement outside the timed read. A late
+    // result must never consume a marker after the hook stopped waiting.
+    const claimTimeline = input.platform === 'codex' && input.hookDeadlineAt === undefined
+      ? pendingTimeline(input.sessionId, input.agentId) : undefined;
+
+    if (input.platform === 'cursor' && cursorContextDelivered(input.sessionId)) {
+      return emptyResult;
     }
 
     // --continue, --resume and /resume restore the existing conversation.
@@ -342,6 +422,10 @@ export const contextHandler: EventHandler = {
       return emptyResult;
     }
 
+    // Restart the optional local repository watcher once per session if enabled
+    // (detached, non-blocking; exits immediately if already running).
+    ensureRepositoryWatcher();
+
     const context = getProjectContext(cwd);
 
     // How to use claude-mem's tools is in the MCP server's instructions
@@ -349,69 +433,18 @@ export const contextHandler: EventHandler = {
     const settings = loadFromFileOnce();
     const runtime = resolveRuntimeContext();
 
-    const noticeOnlyResult = (notice: string | null): HookResult => ({
+    const { notices, showFallbackNotice, noticeText } = readSessionStartNotices(settings);
+
+    // The worker-outage notice goes to the agent as well as the user: when it
+    // says to restart, the agent is the one that restarts.
+    const noticeOnlyResult = (workerNotice: string | null): HookResult => ({
       ...emptyResult,
-      ...(notice ? { systemMessage: notice } : {}),
+      ...(input.hookDeadlineAt !== undefined ? { timelineUnavailable: true } : {}),
+      hookSpecificOutput: { hookEventName, additionalContext: workerNotice ?? '' },
+      ...(workerNotice ? { systemMessage: workerNotice } : {}),
     });
 
-    const notices: string[] = [];
-
-    // Issue #2215: surface stale OAuth token marker as a session-start hint.
-    // Marker is written by EnvManager.buildIsolatedEnvWithFreshOAuth() when
-    // a previous worker spawn detected an expired keychain entry.
-    // Other observer providers do not use Claude credentials. Keep the hint
-    // for a configured Claude route, including the gateway's active fallback.
-    // Any source can be mapped to its own provider, so a mapped route counts
-    // like the global one: a mapped gateway is memory's provider for its
-    // sessions, and its expiry notice below must still reach the user.
-    const mappedProviders = providersMappedBySource(settings.CLAUDE_MEM_PROVIDER_BY_SOURCE);
-    const gatewayRole = cmemGatewayRole(
-      mappedProviders.includes('openrouter') ? { ...settings, CLAUDE_MEM_PROVIDER: 'openrouter' } : settings,
-    );
-    // Empty is the default fallback, the Anthropic plan (provider-dispatch's readQuotaFallbackProvider).
-    const fallbackSetting = String(settings.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER ?? '').trim();
-    const usesClaudeCredentials = (settings.CLAUDE_MEM_PROVIDER || 'claude') === 'claude'
-      || mappedProviders.includes('claude')
-      || fallbackSetting === 'claude' || fallbackSetting === ''
-      || (gatewayRole === 'primary' && Boolean(settings.CLAUDE_MEM_PRO_FALLBACK_AT));
-    const staleReason = usesClaudeCredentials ? readStaleMarker() : null;
-    if (staleReason) {
-      // The observer authenticates with the Claude Code CLI credentials
-      // (keychain service "Claude Code-credentials", see oauth-token.ts), not
-      // Claude Desktop. Point the remedy at the CLI so the user runs the right
-      // login (#4150).
-      // The marker is a file, so bound its reason before reserving the hint.
-      const hint = `[claude-mem] Claude Code OAuth token is stale: ${clipUtf16(staleReason, 1_000)}\nRun /login in Claude Code (or \`claude auth login\` in a terminal) to refresh it.`;
-      notices.push(hint);
-    }
-
-    // Trial-expiry fallback notice (plan 2026-08-26 Phase 6): the worker wrote
-    // CLAUDE_MEM_PRO_FALLBACK_AT when the cmem gateway terminally rejected the
-    // delivered key, and dispatch now runs memory on the Anthropic plan. Tell
-    // the user exactly once (DATA_DIR marker file, oauth-stale pattern); the
-    // marker resets whenever the fallback is cleared.
-    //
-    // The gateway's own words, stored with the marker, say what happened and
-    // what to do. They enter model context, so proFallbackNotice relays them
-    // as plain bounded lines and keeps only an https cmem.ai link.
-    //
-    // The gateway as the opt-in quota fallback gets the same notice with its
-    // own consequence: dispatch skips it while it turns the account away, and
-    // without this the user would never learn why the fallback stopped.
-    const fallbackActive = settings.CLAUDE_MEM_PRO_FALLBACK_AT !== '' && gatewayRole !== null;
-    const showFallbackNotice = fallbackActive && !hasShownProFallbackNotice();
-    if (showFallbackNotice) {
-      const fallbackNotice = proFallbackNotice({
-        message: settings.CLAUDE_MEM_PRO_FALLBACK_MESSAGE,
-        action: settings.CLAUDE_MEM_PRO_FALLBACK_ACTION,
-        url: settings.CLAUDE_MEM_PRO_FALLBACK_URL,
-      }, gatewayRole, cmemCapExhaustedAt() !== null);
-      notices.unshift(fallbackNotice);
-
-    }
-
-    const noticeText = notices.join('\n\n');
-    const noticeReserveChars = noticeText ? noticeText.length + 2 : 0;
+    const noticeReserveChars = CONTEXT_OUTPUT_LIMIT - sessionStartBodyRoom(noticeText);
 
     // Codex already receives the timeline through additionalContext. Repeating
     // it as systemMessage can push SessionStart stdout past Codex's hook-output
@@ -436,17 +469,36 @@ export const contextHandler: EventHandler = {
     // "Include last message" picks the prior session's reply by excluding this
     // one, so the worker gets the session id and SessionStart is answered live.
     const showLastMessage = settings.CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE === 'true';
+    const contextWasCompacted = input.sessionSource === 'compact' || hookEventName === 'PostCompaction';
+
+    // Opt-in: after a compaction the block opens with what this thread was
+    // asked. A child thread shares its parent's session id but was not asked
+    // those things, so it gets the ordinary block. The server runtime keeps no
+    // prompts for this, so there the setting changes nothing.
+    const wantsCompactionNote = isCompactionNoteEnabled(settings.CLAUDE_MEM_COMPACTION_NOTE_ENABLED)
+      && contextWasCompacted
+      && !serverRuntime && Boolean(input.sessionId && input.platform) && !input.agentId;
+    // Both are about the session that asks, so the model's block is read live
+    // and the shared cache only stands in for a worker that cannot answer.
+    const needsLiveRender = showLastMessage || wantsCompactionNote;
 
     // Precomputed SessionStart context (liveness plan, Phase 6): the worker
     // keeps each variant it has served rendered on disk, keyed exactly like
     // the inject URLs below. A hit needs no worker at all; a miss takes the
-    // live path. A cached block never carries the prior reply, so with
-    // "Include last message" on it is read only when the worker cannot answer.
+    // live path. A cached block never carries the prior reply or a compaction
+    // note, so with either on it is read only when the worker cannot answer.
     const cacheNowEpochMs = Date.now();
+    // The mode this project picked in .claude-mem.json, read here so a worker on
+    // another computer gets it too. A block rendered in it is its own cached variant.
+    const projectModeId = readProjectModeId(cwd);
     const cacheSource = platformSourceParam ? normalizedPlatformSource : undefined;
+    // Branch-scoped memory (#1246): the worker leaves out what was learned on
+    // another branch's unmerged commits. The head is read here, from files
+    // only, and sent along, so a worker elsewhere keys the cache the same way.
+    const branchHead = serverRuntime || settings.CLAUDE_MEM_BRANCH_SCOPED_MEMORY === 'false' ? null : readBranchHead(cwd);
     const readCachedVariant = (projects: string[], colors: boolean): string | null => {
       if (serverRuntime || projects.length === 0) return null;
-      const cached = readContextCache(contextCacheKeys(projects, cacheSource, colors, cwd), cacheNowEpochMs);
+      const cached = readContextCache(contextCacheKeys(projects, cacheSource, colors, cwd, branchHead, projectModeId), cacheNowEpochMs);
       if (!cached) return null;
       const filled = fillContextPlaceholders(cached.body, cacheNowEpochMs, cached.placeholderNonce);
       // A cached body was rendered for the full budget, without this session's
@@ -466,11 +518,11 @@ export const contextHandler: EventHandler = {
     // Cache first (#6403): with every project and no exclusions, the variant
     // under the last stored catalog is served without asking the worker. The
     // catalog is asked only on a miss.
-    const storedScope = serverRuntime || showLastMessage ? null : storedCatalogScope(settings, context.allProjects);
+    const storedScope = serverRuntime || needsLiveRender ? null : storedCatalogScope(settings, context.allProjects);
     const storedHit = storedScope ? readCachedVariant(storedScope, false) : null;
     const { projects: scopeProjects, timelineSkip, cacheFallbackProjects } = storedScope && storedHit !== null
       ? { projects: storedScope, timelineSkip: null, cacheFallbackProjects: null }
-      : await resolveSessionStartProjects(settings, context.allProjects, runtime.runtime);
+      : await resolveSessionStartProjects(settings, context.allProjects, runtime.runtime, input.hookDeadlineAt);
     // An empty projects parameter would make the renderer rediscover the checkout.
     const hasTimelineScope = scopeProjects.length > 0;
     // A skipped timeline is said out loud, to the model and the user, never dropped silently.
@@ -490,8 +542,17 @@ export const contextHandler: EventHandler = {
     };
     const sessionParam = showLastMessage && input.sessionId ? `&sessionId=${encodeURIComponent(input.sessionId)}` : '';
     const noticeBudgetParam = noticeReserveChars ? `&reserveChars=${noticeReserveChars}` : '';
-    const apiPath = `/api/context/inject?${projectsQuery}${platformSourceParam}&cwd=${encodeURIComponent(cwd)}${sessionParam}${noticeBudgetParam}`;
-    const colorApiPath = input.platform === 'claude-code' ? `${apiPath}&colors=true` : apiPath;
+    // Always say which mode this checkout picked; an empty value means none,
+    // so a worker on another computer never reads a different checkout at
+    // the same `cwd`. Only older hooks leave it out (the worker reads `cwd`).
+    const projectModeParam = `&projectMode=${encodeURIComponent(projectModeId ?? '')}`;
+    const apiPath = `/api/context/inject?${projectsQuery}${platformSourceParam}&cwd=${encodeURIComponent(cwd)}${branchHeadQuery(branchHead)}${projectModeParam}${sessionParam}${noticeBudgetParam}`;
+    // The terminal preview is for the person, so only the model's read asks for the note.
+    const modelApiPath = wantsCompactionNote
+      ? `${apiPath}&compactedSessionId=${encodeURIComponent(input.sessionId)}&compactedSessionPlatformSource=${encodeURIComponent(normalizedPlatformSource!)}`
+      : apiPath;
+    const coloredPreview = input.platform === 'claude-code';
+    const colorApiPath = coloredPreview ? `${apiPath}&colors=true` : apiPath;
 
     const serverRender = serverRuntime
       ? await renderSessionStartFromServer(
@@ -503,19 +564,21 @@ export const contextHandler: EventHandler = {
             ...(platformSourceParam ? { platformSource: normalizedPlatformSource } : {}),
             reserveChars: noticeReserveChars,
           },
-          showTerminalOutput && input.platform === 'claude-code',
+          showTerminalOutput && coloredPreview,
           settings.CLAUDE_MEM_MODE,
           input.platform,
+          input.hookDeadlineAt,
         )
       : null;
 
-    const cachedModelContext = showLastMessage ? null : storedHit ?? readCachedRender(false);
+    const cachedModelContext = needsLiveRender ? null : storedHit ?? readCachedRender(false);
 
     // ponytail: Codex's MCP normally starts the worker; this one bounded
     // fallback covers cold sessions without the old startup process chain.
-    const workerOptions = input.platform === 'codex'
-      ? { workerStartupTimeoutMs: HOOK_TIMEOUTS.POST_SPAWN_WAIT, timeoutMs: 2_000 }
-      : undefined;
+    const workerOptions = () => ({
+      requireOk: true,
+      ...(input.platform === 'codex' ? contextWorkerOptions(input.hookDeadlineAt) : {}),
+    });
     let workerOutageNotice: string | null = null;
     if (timelineSkip && timelineSkip !== 'catalog-incomplete') {
       // The catalog call stood in for the inject call, so count the outage as
@@ -524,17 +587,28 @@ export const contextHandler: EventHandler = {
       if (timelineSkip === 'worker-unreachable' && input.platform !== 'codex') await recordWorkerUnreachable();
       workerOutageNotice = await consumeWorkerOutageNotice(input.sessionId);
     }
+    // A cache-first hit is usable. A fallback after a failed live request
+    // lacks the requested session-specific content and cannot clear a marker.
+    let liveRenderFailed = false;
     let contextResult: WorkerCallResult<string>;
     try {
       contextResult = serverRender?.model ?? cachedModelContext ?? (hasTimelineScope
-        ? await executeWithWorkerFallback<string>(apiPath, 'GET', undefined, workerOptions)
+        ? await executeWithWorkerFallback<string>(modelApiPath, 'GET', undefined, workerOptions())
         : timelineSkipNotice ?? '');
     } catch (error) {
-      if (input.platform !== 'claude-code' || !isWorkerUnavailableError(error)) throw error;
+      if (!isWorkerUnavailableError(error)) throw error;
+      liveRenderFailed = true;
+      // Asking for the note must not cost the session the memory it would have
+      // read from the cache without it.
+      const cachedFallback = wantsCompactionNote ? readCachedRender(false) : null;
+      if (cachedFallback === null && input.platform !== 'claude-code') throw error;
       await recordWorkerUnreachable();
-      return noticeOnlyResult(await consumeWorkerOutageNotice(input.sessionId));
+      workerOutageNotice = await consumeWorkerOutageNotice(input.sessionId);
+      if (cachedFallback === null) return noticeOnlyResult(workerOutageNotice);
+      contextResult = cachedFallback;
     }
-    if (showLastMessage && isWorkerFallback(contextResult)) {
+    if (needsLiveRender && isWorkerFallback(contextResult)) {
+      liveRenderFailed = true;
       const cachedFallback = readCachedRender(false);
       if (cachedFallback !== null) {
         contextResult = cachedFallback;
@@ -561,16 +635,15 @@ export const contextHandler: EventHandler = {
 
     let coloredTimeline = '';
     if (showTerminalOutput && hasTimelineScope) {
-      const colors = input.platform === 'claude-code';
       try {
         const colorResult = serverRender
           ? serverRender.terminal
-          : (showLastMessage ? null : readCachedRender(colors))
-            ?? await executeWithWorkerFallback<string>(colorApiPath, 'GET', undefined, workerOptions);
+          : (showLastMessage ? null : readCachedRender(coloredPreview))
+            ?? await executeWithWorkerFallback<string>(colorApiPath, 'GET', undefined, workerOptions());
         if (!isWorkerFallback(colorResult) && typeof colorResult === 'string') {
           coloredTimeline = colorResult.trim();
         } else if (showLastMessage && isWorkerFallback(colorResult)) {
-          coloredTimeline = readCachedRender(colors)?.trim() ?? '';
+          coloredTimeline = readCachedRender(coloredPreview)?.trim() ?? '';
         }
       } catch (error) {
         if (input.platform !== 'claude-code' || !isWorkerUnavailableError(error)) throw error;
@@ -580,10 +653,19 @@ export const contextHandler: EventHandler = {
     }
 
     const platform = input.platform;
+    if (platform === 'cursor') {
+      // Claimed only now, so a hook whose read failed leaves the conversation to
+      // the next one, and before any once-only notice below is used up.
+      if (!claimCursorContext(input.sessionId)) return emptyResult;
+      // The local worker refreshes the rule, so in server runtime it can be old.
+      if (!serverRuntime && cursorRuleHoldsTimeline(context.primary, cwd)) additionalContext = '';
+    }
     // Only the process that atomically claims the marker may deliver the
     // fallback notice. Waiting until all reads finish keeps failed attempts
     // retryable. A lost claim merely leaves a little unused render budget.
     if (showFallbackNotice && !markProFallbackNoticeShown()) notices.shift();
+    if (workerOutageNotice) notices.push(workerOutageNotice);
+    const timelineBody = hasTimelineScope ? additionalContext : '';
     additionalContext = composeSessionStartContext(additionalContext, notices.join('\n\n'));
 
     // Antigravity CLI (like the former Gemini CLI) is hooks-based, not an
@@ -617,7 +699,13 @@ export const contextHandler: EventHandler = {
       ? notice ?? undefined
       : composeSessionStartSystemMessage(showsBanner ? displayContent : null, notice);
 
+    const deliveredTimeline = !liveRenderFailed && timelineBody !== '' && additionalContext.includes(timelineBody);
+    // SessionStart can race a PostToolUse fetching the very same marker.
+    if (deliveredTimeline && claimTimeline && !claimTimeline(input.onTimelineClaim)) {
+      return { ...emptyResult, systemMessage };
+    }
     return {
+      ...(input.hookDeadlineAt !== undefined && !deliveredTimeline ? { timelineUnavailable: true } : {}),
       hookSpecificOutput: {
         hookEventName,
         additionalContext

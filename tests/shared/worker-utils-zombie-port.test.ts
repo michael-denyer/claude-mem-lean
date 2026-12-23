@@ -66,7 +66,7 @@ mock.module('../../src/services/infrastructure/HealthMonitor.js', () => ({
 
 mock.module('../../src/shared/port-reclaim.js', () => ({
   ...realPortReclaimSnapshot,
-  reclaimGhostListeningPort: () => Promise.resolve({ reclaimed: false, reason: 'owner-alive', killedPids: [] }),
+  reclaimUnresponsiveWorkerPort: () => Promise.resolve({ reclaimed: false, reason: 'no-owned-worker', killedPids: [] }),
 }));
 
 mock.module('../../src/supervisor/index.js', () => ({
@@ -217,6 +217,8 @@ describe('ensureWorkerRunning — occupied port with no owned PID file', () => {
 
     const diagnostic = failLoudDiagnostics.find(line => line.includes('consecutive hooks'));
     expect(diagnostic).toBeDefined();
+    expect(diagnostic).not.toContain('reboot');
+    expect(diagnostic).toContain('claude-mem doctor');
     expect(diagnostic).toContain(String(workerUtils.getWorkerPort()));
     expect(diagnostic).toContain('CLAUDE_MEM_WORKER_PORT');
 
@@ -224,5 +226,7 @@ describe('ensureWorkerRunning — occupied port with no owned PID file', () => {
     const notice = await workerUtils.consumeWorkerOutageNotice('session-zombie-port');
     expect(notice).toContain(String(workerUtils.getWorkerPort()));
     expect(notice).toContain('CLAUDE_MEM_WORKER_PORT');
+    // A restart cannot bind a stuck port, so the agent is not told to run one.
+    expect(notice).not.toContain('npx claude-mem restart');
   }, 30000);
 });

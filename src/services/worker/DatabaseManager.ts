@@ -3,9 +3,9 @@ import { Database } from 'bun:sqlite';
 import { SessionStore } from '../sqlite/SessionStore.js';
 import { SessionSearch } from '../sqlite/SessionSearch.js';
 import { openGuardedSqliteDatabase } from '../sqlite/connection.js';
-import { ChromaSync } from '../sync/ChromaSync.js';
-import { BackupManager } from '../backup/BackupManager.js';
-import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
+import { createMeaningSearchIndex, type MeaningSearchIndex } from '../vector/VectorIndexer.js';
+import { BackupManager, type BackupSettingKeys } from '../backup/BackupManager.js';
+import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH, DB_PATH, DATA_DIR, ensurePrivateDir } from '../../shared/paths.js';
 import { MediaStore } from '../media/store.js';
 import { MediaError } from '../../shared/media-contract.js';
@@ -18,19 +18,23 @@ export class DatabaseManager {
   private db: Database | null = null;
   private sessionStore: SessionStore | null = null;
   private sessionSearch: SessionSearch | null = null;
-  private chromaSync: ChromaSync | null = null;
+  private meaningSearch: MeaningSearchIndex | null = null;
   private backupManager: BackupManager | null = null;
   private mediaStore: MediaStore | null = null;
   private mediaCleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   private rawSearchEnabled = false;
-  private rawSearchAbort = new AbortController();
+  private searchIndexAbort = new AbortController();
 
-  async initializeToolUseSearch(): Promise<void> {
-    await this.sessionSearch?.configureToolUseIndex(this.rawSearchEnabled, this.rawSearchAbort.signal);
+  async initializeSearchIndexes(): Promise<void> {
+    const signal = this.searchIndexAbort.signal;
+    await Promise.all([
+      this.sessionSearch?.configureToolUseIndex(this.rawSearchEnabled, signal),
+      this.sessionSearch?.initializeMemorySubstringIndexes(signal),
+    ]);
   }
 
-  async initialize(): Promise<void> {
+  async initialize(startupBackups?: Readonly<Pick<SettingsDefaults, keyof BackupSettingKeys | 'CLAUDE_MEM_BACKUP_ENABLED'>>): Promise<void> {
     // The runtime hands this manager an already-open database, so the SessionStore and SessionSearch
     // constructors never take their path-based branch here. Tighten the directory that is about to
     // hold the database, its WAL files and the settings before anything opens it.
@@ -43,7 +47,9 @@ export class DatabaseManager {
     const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
     this.rawSearchEnabled = settings.CLAUDE_MEM_TOOL_USES_SEARCH_ENABLED === 'true';
 
-    this.sessionStore = new SessionStore(this.db);
+    this.sessionStore = new SessionStore(this.db, {
+      onSearchDocumentSaved: () => this.meaningSearch?.indexer.noteDocumentsChanged(),
+    });
     this.sessionSearch = new SessionSearch(this.db);
     this.mediaStore = new MediaStore(this.db, DATA_DIR);
     const reconcileMedia = () => {
@@ -60,33 +66,29 @@ export class DatabaseManager {
     this.mediaCleanupTimer = setInterval(reconcileMedia, 30_000);
     this.mediaCleanupTimer.unref?.();
 
-    const chromaEnabled = settings.CLAUDE_MEM_CHROMA_ENABLED !== 'false';
-    if (chromaEnabled) {
-      this.chromaSync = new ChromaSync('claude-mem');
-    } else {
-      logger.info('DB', 'Chroma disabled via CLAUDE_MEM_CHROMA_ENABLED=false, using SQLite-only search');
-    }
 
     purgeLinkedToolUses(this.db, parseRetentionDays(settings.CLAUDE_MEM_TOOL_USES_RETENTION_DAYS));
 
     // Automatic local snapshots are opt-in. Disabled installs get null so the
     // lifecycle `getBackupManager()?.start()` call is a free no-op.
-    if (settings.CLAUDE_MEM_BACKUP_ENABLED === 'true') {
-      this.backupManager = new BackupManager(settings);
+    const backupSettings = startupBackups ?? settings;
+    if (backupSettings.CLAUDE_MEM_BACKUP_ENABLED === 'true') {
+      this.backupManager = new BackupManager(backupSettings);
     }
 
+    this.meaningSearch = createMeaningSearchIndex(this.db, settings.CLAUDE_MEM_SEARCH_BY_MEANING, undefined, settings, DATA_DIR);
     logger.info('DB', 'Database initialized (shared connection)');
   }
 
   async close(): Promise<void> {
+    await this.stopMeaningSearch();
     // Stop any index build in flight, then arm a fresh signal: a busy init
     // retry (db-init-retry.ts) calls initialize() again on this manager.
-    this.rawSearchAbort.abort();
-    this.rawSearchAbort = new AbortController();
+    this.searchIndexAbort.abort();
+    this.searchIndexAbort = new AbortController();
     if (this.mediaCleanupTimer) clearInterval(this.mediaCleanupTimer);
     this.mediaCleanupTimer = null;
     this.mediaStore = null;
-    this.chromaSync = null;
 
     await this.backupManager?.stop();
     this.backupManager = null;
@@ -124,8 +126,22 @@ export class DatabaseManager {
     return this.sessionSearch;
   }
 
-  getChromaSync(): ChromaSync | null {
-    return this.chromaSync;
+  getMeaningSearch(): MeaningSearchIndex | null {
+    return this.meaningSearch;
+  }
+
+  async stopMeaningSearch(): Promise<void> {
+    const search = this.meaningSearch;
+    this.meaningSearch = null;
+    if (!search) return;
+    const stopped = search.indexer.stop();
+    try {
+      await search.embeddings.dispose();
+    } catch (error) {
+      logger.error('SEARCH', 'Could not terminate the embedding host', {}, error as Error);
+    } finally {
+      await stopped;
+    }
   }
 
   getBackupManager(): BackupManager | null {

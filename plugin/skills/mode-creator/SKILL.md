@@ -85,7 +85,7 @@ The installer:
 
 - Merges the override with its parent and validates the complete mode.
 - Installs the source override under `<data-dir>/modes/`.
-- Sets `CLAUDE_MEM_MODE` in `settings.json`.
+- Sets `CLAUDE_MEM_MODE` in `settings.json`, or with `--project` writes the project's `.claude-mem.json` instead.
 - Writes atomically and reports any backup paths.
 
 Review its JSON result. Do not claim success if `ok` is not `true`.
@@ -105,9 +105,9 @@ Verify all of the following:
 
 1. Restart reports a new healthy worker and exits successfully.
 2. The installed file exists under the resolved data directory.
-3. `settings.json` names the intended `CLAUDE_MEM_MODE` without displaying secrets.
+3. `settings.json` names the intended `CLAUDE_MEM_MODE` without displaying secrets, or, for a project-only mode, the project's `.claude-mem.json` names it.
 4. Request full startup context with the `session_start_context` MCP tool when available. Otherwise call `/api/context/inject?project=mode-creator-verification&full=true` on the configured local worker.
-5. Startup context contains `Mode: <mode name> (<mode id>)`.
+5. Startup context contains `Mode: <mode name> (<mode id>)`. For a project-only mode this line still names the global mode, so instead check that `GET /api/modes` on the worker lists the new mode id; the project records in it from its next prompt.
 
 If the worker falls back to `code`, inspect the worker log for a mode validation or lookup error, repair the mode, and repeat the restart. Do not describe a fallback as successful activation.
 

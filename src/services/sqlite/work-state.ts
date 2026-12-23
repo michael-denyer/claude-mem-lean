@@ -6,9 +6,9 @@ import { logger } from '../../utils/logger.js';
  * state, written through the `work_state_write` MCP tool and shown at the start
  * of every session until closed.
  *
- * Append-only, one row per write. A list is replayed in id order and the latest
- * value of each key wins (WorkStateRenderer.foldWorkStateList), so a write only
- * names the keys it changes. Rows are keyed by the checkout's project, so lists
+ * Append-only, one row per write. A list is replayed in write order
+ * (getWorkStateEntries) and the latest value of each key wins
+ * (WorkStateRenderer.foldWorkStateList), so a write only names the keys it changes. Rows are keyed by the checkout's project, so lists
  * follow the project across sessions without living in the repo, where two
  * branches appending to the same file conflicted on merge.
  */
@@ -64,7 +64,11 @@ export function appendWorkStateEntry(
   return id;
 }
 
-/** Every entry stored under these project keys (and one list, when named), oldest first. */
+/**
+ * Every entry stored under these project keys (and one list, when named), in
+ * write order: the write clock, then the row id. A recovered entry keeps the
+ * time it was first written, so it never replays over a newer write.
+ */
 export function getWorkStateEntries(db: Database, projects: string[], listName?: string): WorkStateEntry[] {
   if (projects.length === 0) return [];
   const placeholders = projects.map(() => '?').join(', ');
@@ -73,7 +77,7 @@ export function getWorkStateEntries(db: Database, projects: string[], listName?:
     SELECT id, project, list_name, fields, created_at_epoch
     FROM work_state_entries
     WHERE project COLLATE NOCASE IN (${placeholders})${listFilter}
-    ORDER BY id
+    ORDER BY created_at_epoch, id
   `);
   try {
     const rows = statement.all(...projects, ...(listName === undefined ? [] : [listName])) as Array<Omit<WorkStateEntry, 'fields'> & { fields: string }>;

@@ -27,6 +27,10 @@ if (!process.env.CLAUDE_MEM_DATA_DIR) {
   });
 }
 
+// Unit and worker fixture tests opt into vector search only with injected
+// embeddings. A fixture that saves memory must never download model weights.
+process.env.CLAUDE_MEM_SEARCH_BY_MEANING ??= 'false';
+
 // The cmem cap probe (src/shared/cmem-cap-probe.ts) is a file in the data dir.
 // One test's allowance_exhausted must not withhold gateway sends in the next.
 // Subprocesses spawned by tests load this preload outside the test runner,

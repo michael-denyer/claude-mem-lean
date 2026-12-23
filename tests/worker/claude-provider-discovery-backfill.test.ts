@@ -83,7 +83,6 @@ function createHarness(session: ActiveSession) {
       storeObservations,
       updateDiscoveryTokens,
     }),
-    getChromaSync: () => null,
   };
   return {
     storeObservations,

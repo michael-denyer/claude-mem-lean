@@ -33,7 +33,9 @@ import type {
 } from './types.js';
 import { colors } from './types.js';
 import { previewTruncationNote } from '../../ui/context-preview-note.js';
+import { retainTextHeadTail } from '../../shared/text-truncation.js';
 import { loadContextConfig } from './ContextConfigLoader.js';
+import { cutBranchScopeToStamped, resolveBranchScope, stampedCommitShas, type BranchScope } from '../git/branch-visibility.js';
 import { fitContextToBudget, CONTEXT_OUTPUT_LIMIT, TERMINAL_BANNER_RESERVE_CHARS } from './ContextBudget.js';
 import { calculateTokenEconomics } from './TokenCalculator.js';
 import {
@@ -62,10 +64,11 @@ import {
   isObserverQuotaCooldownActive,
   isQuotaFailure,
   isQuotaGuardPause,
+  readWorkerStartedAtMs,
   renderObserverHealthWarning,
   renderObserverQuotaCooldownNotice,
 } from '../../shared/observer-health.js';
-import { cooldownAppliesToCurrentAccount } from '../../shared/quota-cooldown.js';
+import { cooldownAppliesToCurrentAccount, isOtherActiveSessionScopeHold } from '../../shared/quota-cooldown.js';
 import { resolveRuntimeContext, type ServerRuntimeContext } from '../hooks/runtime-selector.js';
 import { fetchServerContextRows, type ServerContextRows } from './ServerContextRows.js';
 import { ModeManager } from '../domain/ModeManager.js';
@@ -141,6 +144,7 @@ interface ContextParts {
   fullObservationIds: Set<Observation['id']>;
   /** The last session's summary when its fields are shown, else null. */
   lastSummary: SessionSummary | null;
+  expandedSummaryId?: SessionSummary['id'];
   priorMessages: PriorMessages;
 }
 
@@ -150,14 +154,24 @@ function selectContextParts(
   config: ContextConfig,
   cwd: string,
   sessionId: string | undefined,
+  retainSummaryDetail: boolean,
 ): ContextParts {
   const displaySummaries = summaries.slice(0, config.sessionCount);
   const summariesForTimeline = prepareSummariesForTimeline(displaySummaries, summaries);
+  const latestSummary = summaries[0];
+  const lastSummary = shouldShowSummary(config, latestSummary, observations[0]) ? latestSummary : null;
+  // Keep the newest saved Codex summary attached to its timeline row when a
+  // newer observation would otherwise leave only the summary title.
+  const expandedSummaryId = retainSummaryDetail && !lastSummary
+    && displaySummaries.length > 0 && shouldShowSummary(config, latestSummary, undefined)
+    ? latestSummary.id
+    : undefined;
   return {
     economics: calculateTokenEconomics(observations),
     timeline: buildTimeline(observations, summariesForTimeline),
     fullObservationIds: getFullObservationIds(observations, config.fullObservationCount),
-    lastSummary: shouldShowSummary(config, summaries[0], observations[0]) ? summaries[0] : null,
+    lastSummary,
+    expandedSummaryId,
     priorMessages: getPriorSessionMessages(observations, config, sessionId, cwd),
   };
 }
@@ -167,7 +181,8 @@ function selectContextParts(
  * then the lead sections, then the timeline. It ends on the newest timeline
  * entry with no footer, so a later update can append rows to the timeline. The
  * last summary's fields are that newest entry's details: the summary row is
- * shown only when it is newer than every observation.
+ * expanded here when it is newer than every observation. Codex can also
+ * expand its latest summary inline before newer observations.
  */
 function buildAgentContextOutput(
   observations: Observation[],
@@ -176,14 +191,15 @@ function buildAgentContextOutput(
   cwd: string,
   sessionId: string | undefined,
   leads: AgentLeadSections,
+  retainSummaryDetail: boolean,
 ): string {
-  const parts = selectContextParts(observations, summaries, config, cwd, sessionId);
+  const parts = selectContextParts(observations, summaries, config, cwd, sessionId, retainSummaryDetail);
   const output: string[] = [...renderHeader(config, false)];
   for (const section of [leads.healthWarning, leads.workStateSection]) {
     if (section) output.push(section, '');
   }
   output.push(...renderPreviouslySection(parts.priorMessages, false));
-  output.push(...renderAgentTimeline(parts.timeline, parts.fullObservationIds, config));
+  output.push(...renderAgentTimeline(parts.timeline, parts.fullObservationIds, config, parts.expandedSummaryId));
   if (parts.lastSummary) output.push(...renderSummaryFields(parts.lastSummary, false));
   return output.join('\n').trimEnd();
 }
@@ -199,14 +215,15 @@ function buildHumanContextOutput(
   config: ContextConfig,
   cwd: string,
   sessionId: string | undefined,
+  retainSummaryDetail: boolean,
 ): RenderedContext {
-  const parts = selectContextParts(observations, summaries, config, cwd, sessionId);
+  const parts = selectContextParts(observations, summaries, config, cwd, sessionId, retainSummaryDetail);
   const output: string[] = [...renderHeader(config, true)];
 
   const previousStart = output.join('\n').length + 1;
   output.push(...renderPreviouslySection(parts.priorMessages, true));
 
-  const entries = buildHumanTimelineEntries(parts.timeline, parts.fullObservationIds, config, cwd);
+  const entries = buildHumanTimelineEntries(parts.timeline, parts.fullObservationIds, config, cwd, parts.expandedSummaryId);
   const timelineStart = output.join('\n').length + 1;
   output.push(...renderHumanTimelineEntries(entries));
   const timelineEnd = output.join('\n').length;
@@ -328,7 +345,18 @@ export function observerHealthWarning(forHuman: boolean = false): string {
   const mirrored = health?.quotaCooldown;
   const cooldown = mirrored?.notice
     ? { ...mirrored, notice: { ...mirrored.notice, holds: mirrored.notice.holds.filter(hold =>
-      cooldownAppliesToCurrentAccount({ provider: hold.provider, profile: hold.profile ?? mirrored.profile })) } }
+      cooldownAppliesToCurrentAccount({
+        provider: hold.provider,
+        profile: hold.profile ?? mirrored.profile,
+        accountScoped: hold.accountScoped ?? mirrored.accountScoped,
+        scope: hold.scope ?? mirrored.scope,
+        // A hold that carries its own credential identity is checked against
+        // its own auth only; borrowing the latest hold's auth would compare it
+        // against another hold's key. Only a legacy hold borrows both.
+        ...(hold.credentialKey !== undefined
+          ? { auth: hold.auth, credentialKey: hold.credentialKey }
+          : { auth: hold.auth ?? mirrored.auth, credentialKey: mirrored.credentialKey }),
+      })) } }
     : mirrored;
   let notice: string | null = null;
   if (health && isObserverQuotaCooldownActive(health) && cooldown
@@ -336,7 +364,14 @@ export function observerHealthWarning(forHuman: boolean = false): string {
     && (!isObserverUnhealthy(health) || (cooldown.notice && (isQuotaFailure(health) || isQuotaGuardPause(health))))) {
     notice = renderObserverQuotaCooldownNotice({ ...health, quotaCooldown: cooldown });
   } else if (isObserverUnhealthy(health)) {
-    notice = renderObserverHealthWarning(health);
+    notice = renderObserverHealthWarning(health, Date.now(), readWorkerStartedAtMs());
+  }
+  const sessionScopedHoldCount = (mirrored?.sessionScopedHolds ?? [])
+    .filter((h) => h.until > Date.now() && isOtherActiveSessionScopeHold(h))
+    .length;
+  if (sessionScopedHoldCount > 0) {
+    const infoLine = `ℹ Observer: ${sessionScopedHoldCount} session model scope(s) currently in quota cooldown (other models continue normally).`;
+    notice = notice ? `${notice}\n${infoLine}` : infoLine;
   }
   if (!notice) {
     return '';
@@ -396,7 +431,8 @@ function truncateTerminalPreview(rendered: RenderedContext | string, limit: numb
     if (rendered.length <= limit) return rendered;
     // No row boundaries to cut at: keep the newest end, which ends the preview.
     const notice = truncationNotice(false);
-    return notice + rendered.slice(rendered.length - Math.max(0, limit - notice.length));
+    const { tail } = retainTextHeadTail(rendered, 0, Math.max(0, limit - notice.length));
+    return notice + tail;
   }
   const { text, previousStart, timelineStart, timelineEnd, entries } = rendered;
   if (text.length <= limit) return text;
@@ -421,7 +457,7 @@ function truncateTerminalPreview(rendered: RenderedContext | string, limit: numb
   if (previous.length <= previousRoom) {
     keptPrevious = previous;
   } else if (previousRoom > 24) {
-    keptPrevious = previous.slice(0, previousRoom - 1 - colors.reset.length)
+    keptPrevious = retainTextHeadTail(previous, previousRoom - 1 - colors.reset.length, 0).head
       + '…' + colors.reset;
   }
   return (head + keptPrevious + notice + timeline + keptSummary).trimEnd();
@@ -544,17 +580,35 @@ export function renderContextFromRows(
 ): { text: string; stats: ContextInjectStats | null } {
   const { summaries } = rows;
   const observations = input?.full ? rows.observations : dedupeObservationsByTitle(rows.observations);
-  const { config, cwd } = scope;
+  const { cwd } = scope;
+  const host = input?.platformSource;
+  // These hosts can finish a turn without supplying a detailed session summary.
+  // Give the latest observation's saved facts a chance to carry exact details.
+  const config = (host === 'cursor' || host === 'devin') && scope.config.fullObservationCount === 0
+    ? { ...scope.config, fullObservationCount: 1, fullObservationField: 'facts' as const }
+    : scope.config;
   const workStateSection = input?.workStateSection ?? '';
+  const limit = input?.full
+    ? Number.POSITIVE_INFINITY
+    : CONTEXT_OUTPUT_LIMIT - (input?.reserveChars ?? 0);
+  const retainSummaryDetail = input?.platformSource === 'codex';
 
   if (observations.length === 0 && summaries.length === 0) {
-    return {
-      text: forHuman
-        ? prependObserverHealthWarning(healthWarningForContext(input, true), renderHumanEmptyState(renderHeader(config, true)))
-        : renderAgentEmptyState(renderHeader(config, false), [healthWarningForContext(input), workStateSection]),
-      stats: null,
-    };
+    if (forHuman) {
+      return {
+        text: prependObserverHealthWarning(healthWarningForContext(input, true), renderHumanEmptyState(renderHeader(config, true))),
+        stats: null,
+      };
+    }
+    const healthWarning = healthWarningForContext(input);
+    return { text: renderAgentEmptyState(renderHeader(config, false), [healthWarning, workStateSection]), stats: null };
   }
+
+  const renderAgentBlock = (items: Observation[], cfg: ContextConfig, healthWarning: string): string =>
+    buildAgentContextOutput(items, summaries, cfg, cwd, input?.session_id, { healthWarning, workStateSection }, retainSummaryDetail);
+  // The model's form: selection is fitted on the model render, and the
+  // terminal preview paints this same warning red after truncating (#4252).
+  const healthWarning = healthWarningForContext(input);
 
   // `--full` is an explicit human request for everything; only the block that
   // has to survive a hook's 10,000-character delivery limit is fitted (#3802).
@@ -562,17 +616,12 @@ export function renderContextFromRows(
     observations,
     summaries,
     config,
-    // The model's form: selection is fitted on the model render, and the
-    // terminal preview paints this same warning red after truncating (#4252).
-    healthWarningForContext(input),
-    (items, cfg, healthWarning) =>
-      buildAgentContextOutput(items, summaries, cfg, cwd, input?.session_id, { healthWarning, workStateSection }),
-    input?.full
-      ? Number.POSITIVE_INFINITY
-      : CONTEXT_OUTPUT_LIMIT - (input?.reserveChars ?? 0),
+    healthWarning,
+    renderAgentBlock,
+    limit,
     Boolean(input?.full),
     forHuman ? (items, cfg) =>
-      buildHumanContextOutput(items, summaries, cfg, cwd, input?.session_id) : undefined
+      buildHumanContextOutput(items, summaries, cfg, cwd, input?.session_id, retainSummaryDetail) : undefined
   );
 }
 
@@ -651,6 +700,18 @@ export async function generateServerSessionStartContext(
   };
 }
 
+/**
+ * Which commits this read leaves out (CLAUDE_MEM_BRANCH_SCOPED_MEMORY), or
+ * null to show everything. A scope already on the input is used as is; a head
+ * on the input (the asking hook's) wins over reading HEAD from the cwd.
+ */
+async function contextBranchScope(input: ContextInput | undefined, config: ContextConfig): Promise<BranchScope | null> {
+  if (input?.branchScope !== undefined) return input.branchScope;
+  if (config.branchScopedMemory === false) return null;
+  if (input?.branchHead !== undefined) return resolveBranchScope(null, { head: input.branchHead });
+  return resolveBranchScope(input?.cwd ?? process.cwd());
+}
+
 export async function generateContextWithStats(
   input?: ContextInput,
   forHuman: boolean = false,
@@ -662,19 +723,26 @@ export async function generateContextWithStats(
   }
 
   if (options.execution === 'worker') {
+    const config = options.config ?? loadContextConfig(options.mode);
+    // Git runs here, never in the read worker: it only reads the database.
+    const branchScope = await contextBranchScope(input, config);
+    const globalMode = options.globalMode ?? ModeManager.getInstance().getActiveMode();
     return (options.reader ?? getContextReadWorker()).render({
-      context: input,
+      context: { ...input, branchScope },
       forHuman,
-      mode: ModeManager.getInstance().getActiveMode(),
-      config: options.config ?? loadContextConfig(),
+      mode: options.mode ?? globalMode,
+      ...(options.mode && options.mode !== globalMode ? { globalMode } : {}),
+      config,
     });
   }
 
-  const scope = resolveContextScope(input, options.config);
+  const scope = resolveContextScope(input, options.config ?? (options.mode ? loadContextConfig(options.mode) : undefined));
+  const branchScope = await contextBranchScope(input, scope.config);
   const rawDb = initializeDatabase();
   if (!rawDb) {
     const workStateSection = forHuman ? '' : input?.workStateSection ?? '';
-    return { text: [healthWarningForContext(input, forHuman), workStateSection].filter(Boolean).join('\n\n'), stats: null };
+    const healthWarning = healthWarningForContext(input, forHuman);
+    return { text: [healthWarning, workStateSection].filter(Boolean).join('\n\n'), stats: null };
   }
 
   try {
@@ -682,8 +750,10 @@ export async function generateContextWithStats(
     // Every key these projects are stored under, including one hop of a merge
     // chain, so a `project merge` brings the merged project's adopted rows along.
     const queryProjects = projectReadKeys(rawDb, scope.projects.length > 1 ? scope.projects : [scope.project]);
-    const observations = queryObservationsMulti(db, queryProjects, scope.config, scope.platformSource);
-    const summaries = querySummariesMulti(db, queryProjects, scope.config, scope.platformSource);
+    // Bind only hidden commits some row was made on: the list can run to thousands.
+    const scopedTo = cutBranchScopeToStamped(branchScope, () => stampedCommitShas(rawDb));
+    const observations = queryObservationsMulti(db, queryProjects, scope.config, scope.platformSource, scopedTo);
+    const summaries = querySummariesMulti(db, queryProjects, scope.config, scope.platformSource, scopedTo);
     return { ...renderContextFromRows({ observations, summaries }, input, forHuman, scope), readKeys: queryProjects };
   } finally {
     rawDb.close();

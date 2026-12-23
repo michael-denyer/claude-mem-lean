@@ -1,6 +1,7 @@
 
 import { Database } from 'bun:sqlite';
 import { projectReadKeys, projectScopeSql } from '../project-read-keys.js';
+import { asMs } from '../../../shared/epoch-ms.js';
 import type { ObservationRecord } from '../../../types/database.js';
 import { DEFAULT_PLATFORM_SOURCE, normalizePlatformSource } from '../../../shared/platform-source.js';
 import { logger } from '../../../utils/logger.js';
@@ -35,6 +36,10 @@ export function getObservationsByFilePath(
         // Read resolves away ./, but captured tool evidence keeps it verbatim.
         // Only relative paths have this equivalent current-directory spelling.
         if (forward && !/^(\/|[A-Za-z]:|~\/)/.test(forward)) forms.push(`./${forward}`);
+        // Hosts disagree on the drive letter's case (VS Code records `c:\\…`).
+        if (/^[A-Za-z]:/.test(forward)) {
+          forms.push(forward[0].toUpperCase() + forward.slice(1), forward[0].toLowerCase() + forward.slice(1));
+        }
         return literalBackslashes ? forms : forms.flatMap(form => [form, form.replaceAll('/', '\\')]);
       }))
   );
@@ -74,7 +79,7 @@ export function getObservationsByFilePath(
     WHERE f.path IN (${pathPlaceholders})
     ${projectClause}
     ${platformClause}
-    ORDER BY o.created_at_epoch DESC, o.id DESC
+    ORDER BY ${asMs('o.created_at_epoch')} DESC, o.id DESC
     LIMIT ?
   `);
 
