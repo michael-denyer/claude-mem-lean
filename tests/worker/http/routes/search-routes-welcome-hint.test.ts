@@ -184,7 +184,7 @@ describe('SearchRoutes Welcome Hint', () => {
       lastSuccessAt: null,
       lastErrorCode: 'allowance_exhausted',
       lastErrorAction: 'It resets on the 1st. Upgrade or add credits to keep going now.',
-      lastErrorUrl: 'https://cmem.ai/dashboard',
+      lastErrorUrl: 'https://openrouter.ai/keys',
     }));
 
     const routes = new SearchRoutes(mockSearchManager);

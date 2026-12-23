@@ -66,12 +66,7 @@ retired without inference. The non-inference metadata spool remains separate.
 
 An outage can leave a gap in generated memory. Preserve the original source
 transcript and saved observations. Do not hide that gap by quietly replaying
-fragments. A trusted cmem gateway HTTP 402 `allowance_exhausted` is a pre-inference
-refusal. If a configured provider can take the current live batch immediately
-and no send of the batch may have been billed, the worker hands it over within
-the same bounded session and paid-send budget. If no provider can take it, the
-normal quota discard applies. This exception never creates a disk backlog or
-replays after a restart or billing reset.
+fragments.
 
 A future recovery operation needs explicit authorization, a source
 position that includes valid skips, matching observer state or a specified
@@ -111,8 +106,6 @@ no prior age/count cap, quota preservation, and a periodic cooldown sweep.
 
 ## Other queues are different contracts
 
-- `sync_outbox` and the Cloud Sync user queue deliver already-saved records.
-  They are not local observer inference backlog and remain intact.
 - `tool_uses`, original transcripts, media evidence, and saved observations
   preserve source/result data. They must not trigger automatic paid backfill.
 - `src/server/jobs/ServerJobQueue.ts` is the separately selected server runtime

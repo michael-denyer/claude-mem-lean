@@ -360,7 +360,7 @@ describe('reasoning budget exhaustion', () => {
     }
   });
 
-  it('openrouter.ai and the cmem gateway get the observation on the first request', async () => {
+  it('openrouter.ai gets the observation on the first request', async () => {
     const seen: Body[] = [];
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const body = JSON.parse(String((init as RequestInit).body)) as Body;
@@ -371,12 +371,10 @@ describe('reasoning budget exhaustion', () => {
     spies.push(fetchSpy);
     try {
       const openrouter = await queryOpenRouter('https://openrouter.ai/api/v1/chat/completions');
-      const cmem = await queryOpenRouter('https://cmem.ai/api/inference/v1/chat/completions', { model: 'cmem-observer' });
       expect(openrouter.content).toContain('Kept the answer');
-      expect(cmem.content).toContain('Kept the answer');
-      expect(seen).toHaveLength(2);
+      expect(seen).toHaveLength(1);
       expect(seen.every(reasoningDisabled)).toBe(true);
-      expect(seen.map(body => body.max_tokens)).toEqual([4096, 4096]);
+      expect(seen.map(body => body.max_tokens)).toEqual([4096]);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -629,13 +627,6 @@ describe('reasoning budget exhaustion', () => {
       expect(seen[1]?.temperature).toBe(0.1);
       expect(seen[1]?.max_tokens).toBe(seen[0]?.max_tokens);
       expect(warnSpy.mock.calls.some(call => String(call[1]).includes('without the reasoning field'))).toBe(true);
-
-      seen.length = 0;
-      const cmem = await queryOpenRouter('https://cmem.ai/api/inference/v1/chat/completions', { model: 'cmem-observer' });
-      expect(cmem.content).toContain('Kept the answer');
-      expect(seen).toHaveLength(2);
-      expect(reasoningDisabled(seen[0] ?? {})).toBe(true);
-      expect('reasoning' in (seen[1] ?? {})).toBe(false);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -752,15 +743,11 @@ describe('observer auth method', () => {
     expect(describeObserverAuthMethod('codex', defaults)).toBe('Codex CLI subscription');
     expect(describeObserverAuthMethod('gemini', defaults)).toBe('Gemini API key');
     expect(describeObserverAuthMethod('openrouter', defaults)).toBe('OpenRouter API key');
-    expect(describeObserverAuthMethod('openrouter', {
-      ...defaults,
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-    })).toBe('cmem.ai gateway');
     const previous = process.env.OPENROUTER_BASE_URL;
-    process.env.OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
+    process.env.OPENROUTER_BASE_URL = 'https://gateway.example/v1';
     try {
       expect(defaults.CLAUDE_MEM_OPENROUTER_BASE_URL).toBe('');
-      expect(describeObserverAuthMethod('openrouter', defaults)).toBe('cmem.ai gateway');
+      expect(describeObserverAuthMethod('openrouter', defaults)).toBe('Custom OpenRouter-compatible API key');
       expect(describeObserverAuthMethod('openrouter', {
         ...defaults,
         CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',

@@ -881,14 +881,12 @@ describe('the corpus agent factory follows CLAUDE_MEM_CORPUS_AGENT', () => {
     });
   });
 
-  it('returns the Claude agent on openai-compatible and cmem when the setting is empty', async () => {
-    for (const settings of [OPENAI_COMPAT, { CLAUDE_MEM_PROVIDER: 'cmem' }]) {
-      await withSettings(settings, async (settingsPath) => {
-        const { store } = createStore();
-        const agent = await createCorpusAgent(store, settingsPath);
-        expect((await agent.current()).constructor.name).toBe('KnowledgeAgent');
-      });
-    }
+  it('returns the Claude agent on openai-compatible when the setting is empty', async () => {
+    await withSettings(OPENAI_COMPAT, async (settingsPath) => {
+      const { store } = createStore();
+      const agent = await createCorpusAgent(store, settingsPath);
+      expect((await agent.current()).constructor.name).toBe('KnowledgeAgent');
+    });
   });
 
   it('refuses a corpus primed by the API agent once the setting is emptied, without calling the Claude SDK', async () => {
@@ -939,14 +937,6 @@ describe('the corpus agent factory follows CLAUDE_MEM_CORPUS_AGENT', () => {
 
   it('returns the API agent for an OpenAI-compatible provider when set to api', async () => {
     await withSettings({ ...OPENAI_COMPAT, CLAUDE_MEM_CORPUS_AGENT: 'api' }, async (settingsPath) => {
-      const { store } = createStore();
-      const agent = await createCorpusAgent(store, settingsPath);
-      expect((await agent.current()).constructor.name).toBe('ApiCorpusAgent');
-    });
-  });
-
-  it('returns the API agent for the legacy cmem spelling when set to api', async () => {
-    await withSettings({ CLAUDE_MEM_PROVIDER: 'cmem', CLAUDE_MEM_CORPUS_AGENT: 'api' }, async (settingsPath) => {
       const { store } = createStore();
       const agent = await createCorpusAgent(store, settingsPath);
       expect((await agent.current()).constructor.name).toBe('ApiCorpusAgent');

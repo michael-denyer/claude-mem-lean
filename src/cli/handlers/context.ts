@@ -4,7 +4,6 @@
 // This handler is PURE: it returns a HookResult and MUST NOT call
 // process.stderr.write / process.stdout.write / console.* / process.exit.
 // logger.* calls are DIAGNOSTIC and route through hook-io's stderr path.
-import { cmemCapExhaustedAt } from '../../shared/cmem-cap-probe.js';
 import { readProjectModeId } from '../../utils/project-mode-file.js';
 import type { EventHandler, NormalizedHookInput, HookResult } from '../types.js';
 import {
@@ -28,12 +27,6 @@ import { clipUtf16 } from '../../shared/relayed-text.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { withoutLoadedRulesPointer } from '../../shared/claude-code-rules-import.js';
 import { providersMappedBySource } from '../../shared/provider-by-source.js';
-import {
-  cmemGatewayRole,
-  hasShownProFallbackNotice,
-  markProFallbackNoticeShown,
-  proFallbackNotice,
-} from '../../shared/cmem-gateway.js';
 import { resolveRuntimeContext, type ServerRuntimeContext } from '../../services/hooks/runtime-selector.js';
 import type { ContextInput } from '../../services/context/types.js';
 import { serverSessionStartBudgetMs } from '../../shared/host-hook-limits.js';
@@ -112,20 +105,14 @@ function readSessionStartNotices(settings: ReturnType<typeof loadFromFileOnce>) 
   // Marker is written by EnvManager.buildIsolatedEnvWithFreshOAuth() when
   // a previous worker spawn detected an expired keychain entry.
   // Other observer providers do not use Claude credentials. Keep the hint
-  // for a configured Claude route, including the gateway's active fallback.
-  // Any source can be mapped to its own provider, so a mapped route counts
-  // like the global one: a mapped gateway is memory's provider for its
-  // sessions, and its expiry notice below must still reach the user.
+  // for a configured Claude route. Any source can be mapped to its own
+  // provider, so a mapped route counts like the global one.
   const mappedProviders = providersMappedBySource(settings.CLAUDE_MEM_PROVIDER_BY_SOURCE);
-  const gatewayRole = cmemGatewayRole(
-    mappedProviders.includes('openrouter') ? { ...settings, CLAUDE_MEM_PROVIDER: 'openrouter' } : settings,
-  );
   // Empty is the default fallback, the Anthropic plan (provider-dispatch's readQuotaFallbackProvider).
   const fallbackSetting = String(settings.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER ?? '').trim();
   const usesClaudeCredentials = (settings.CLAUDE_MEM_PROVIDER || 'claude') === 'claude'
     || mappedProviders.includes('claude')
-    || fallbackSetting === 'claude' || fallbackSetting === ''
-    || (gatewayRole === 'primary' && Boolean(settings.CLAUDE_MEM_PRO_FALLBACK_AT));
+    || fallbackSetting === 'claude' || fallbackSetting === '';
   const staleReason = usesClaudeCredentials ? readStaleMarker() : null;
   if (staleReason) {
     // The observer authenticates with the Claude Code CLI credentials
@@ -137,32 +124,7 @@ function readSessionStartNotices(settings: ReturnType<typeof loadFromFileOnce>) 
     notices.push(hint);
   }
 
-  // Trial-expiry fallback notice (plan 2026-08-26 Phase 6): the worker wrote
-  // CLAUDE_MEM_PRO_FALLBACK_AT when the cmem gateway terminally rejected the
-  // delivered key, and dispatch now runs memory on the Anthropic plan. Tell
-  // the user exactly once (DATA_DIR marker file, oauth-stale pattern); the
-  // marker resets whenever the fallback is cleared.
-  //
-  // The gateway's own words, stored with the marker, say what happened and
-  // what to do. They enter model context, so proFallbackNotice relays them
-  // as plain bounded lines and keeps only an https cmem.ai link.
-  //
-  // The gateway as the opt-in quota fallback gets the same notice with its
-  // own consequence: dispatch skips it while it turns the account away, and
-  // without this the user would never learn why the fallback stopped.
-  const fallbackActive = settings.CLAUDE_MEM_PRO_FALLBACK_AT !== '' && gatewayRole !== null;
-  const showFallbackNotice = fallbackActive && !hasShownProFallbackNotice();
-  if (showFallbackNotice) {
-    const fallbackNotice = proFallbackNotice({
-      message: settings.CLAUDE_MEM_PRO_FALLBACK_MESSAGE,
-      action: settings.CLAUDE_MEM_PRO_FALLBACK_ACTION,
-      url: settings.CLAUDE_MEM_PRO_FALLBACK_URL,
-    }, gatewayRole, cmemCapExhaustedAt() !== null);
-    notices.unshift(fallbackNotice);
-
-  }
-
-  return { notices, showFallbackNotice, noticeText: notices.join('\n\n') };
+  return { notices, noticeText: notices.join('\n\n') };
 }
 
 /** Reserve the same notice room as an interactive Codex SessionStart without dispatching notices. */
@@ -433,7 +395,7 @@ export const contextHandler: EventHandler = {
     const settings = loadFromFileOnce();
     const runtime = resolveRuntimeContext();
 
-    const { notices, showFallbackNotice, noticeText } = readSessionStartNotices(settings);
+    const { notices, noticeText } = readSessionStartNotices(settings);
 
     // The worker-outage notice goes to the agent as well as the user: when it
     // says to restart, the agent is the one that restarts.
@@ -660,10 +622,6 @@ export const contextHandler: EventHandler = {
       // The local worker refreshes the rule, so in server runtime it can be old.
       if (!serverRuntime && cursorRuleHoldsTimeline(context.primary, cwd)) additionalContext = '';
     }
-    // Only the process that atomically claims the marker may deliver the
-    // fallback notice. Waiting until all reads finish keeps failed attempts
-    // retryable. A lost claim merely leaves a little unused render budget.
-    if (showFallbackNotice && !markProFallbackNoticeShown()) notices.shift();
     if (workerOutageNotice) notices.push(workerOutageNotice);
     const timelineBody = hasTimelineScope ? additionalContext : '';
     additionalContext = composeSessionStartContext(additionalContext, notices.join('\n\n'));

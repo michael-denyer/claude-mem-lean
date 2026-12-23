@@ -193,7 +193,7 @@ describe('observer-health ledger', () => {
       message: "You've used your $30 monthly allowance.",
       code: 'allowance_exhausted',
       action: 'It resets on the 1st. Upgrade or add credits to keep going now.',
-      url: 'https://cmem.ai/dashboard',
+      url: 'https://openrouter.ai/keys',
       requestId: 'req_abc123',
     }, healthPath);
     const state = readObserverHealth(healthPath)!;
@@ -201,7 +201,7 @@ describe('observer-health ledger', () => {
     expect(state.lastErrorMessage).toBe("You've used your $30 monthly allowance.");
     expect(state.lastErrorCode).toBe('allowance_exhausted');
     expect(state.lastErrorAction).toBe('It resets on the 1st. Upgrade or add credits to keep going now.');
-    expect(state.lastErrorUrl).toBe('https://cmem.ai/dashboard');
+    expect(state.lastErrorUrl).toBe('https://openrouter.ai/keys');
     expect(state.lastErrorRequestId).toBe('req_abc123');
     // Persisted, not just in-memory: the raw JSON carries the keys.
     const raw = JSON.parse(readFileSync(healthPath, 'utf-8'));
@@ -219,7 +219,7 @@ describe('observer-health ledger', () => {
     expect(plain.lastErrorRequestId).toBeNull();
 
     recordObserverFailure('openrouter', {
-      message: 'classified', code: 'key_invalid', action: 'Reconnect', url: 'https://cmem.ai/dashboard', requestId: 'r1',
+      message: 'classified', code: 'key_invalid', action: 'Reconnect', url: 'https://openrouter.ai/keys', requestId: 'r1',
     }, healthPath);
     recordObserverFailure('openrouter', 'plain again', healthPath);
     const after = readObserverHealth(healthPath)!;
@@ -235,13 +235,13 @@ describe('observer-health ledger', () => {
     recordObserverFailure('openrouter', {
       message: 'rejected api_key=SUPERSECRETMSG',
       action: 'retry with token=SUPERSECRETACTION',
-      url: 'https://cmem.ai/dashboard?ref=key',
+      url: 'https://openrouter.ai/keys?ref=key',
       requestId: 'req_keep_me',
     }, healthPath);
     const state = readObserverHealth(healthPath)!;
     expect(state.lastErrorMessage).not.toContain('SUPERSECRETMSG');
     expect(state.lastErrorAction).not.toContain('SUPERSECRETACTION');
-    expect(state.lastErrorUrl).toBe('https://cmem.ai/dashboard?ref=key');
+    expect(state.lastErrorUrl).toBe('https://openrouter.ai/keys?ref=key');
     expect(state.lastErrorRequestId).toBe('req_keep_me');
   });
 
@@ -485,13 +485,13 @@ describe('a quota banner that has gone stale (#4083)', () => {
   it('the stale note still carries the error and its remedy', () => {
     const warning = renderObserverHealthWarning(
       // An approved link: the banner relays no other (relayed-text.ts).
-      quotaState({ lastErrorAction: 'Upgrade the plan', lastErrorUrl: 'https://cmem.ai/dashboard' }),
+      quotaState({ lastErrorAction: 'Upgrade the plan', lastErrorUrl: 'https://openrouter.ai/keys' }),
       ERROR_AT + 10 * 60 * 60_000,
     );
 
     expect(warning).toContain('allowance exhausted');
     expect(warning).toContain('Upgrade the plan');
-    expect(warning).toContain('Link: https://cmem.ai/dashboard');
+    expect(warning).toContain('Link: https://openrouter.ai/keys');
   });
 
   it('the boundary is the recheck window, and it is the cooldown\'s own boundary', () => {
@@ -628,7 +628,7 @@ describe('a deadline banner', () => {
       lastErrorKind: 'transient',
       lastErrorCode: 'deadline_exceeded',
       lastErrorProvider: 'openrouter',
-      lastErrorMessage: 'OpenRouter cmem-observer exceeded the 180000ms per-attempt deadline.',
+      lastErrorMessage: 'OpenRouter some/model exceeded the 180000ms per-attempt deadline.',
       lastErrorAction: 'Raise CLAUDE_MEM_LLM_TIMEOUT_MS in ~/.claude-mem/settings.json (up to 300000) if the backend is simply slow.',
       lastErrorAt: ERROR_AT,
       ...overrides,
@@ -690,12 +690,12 @@ describe('renderObserverHealthWarning', () => {
       lastErrorMessage: "You've used your $30 monthly allowance.",
       lastErrorCode: 'allowance_exhausted',
       lastErrorAction: 'It resets on the 1st. Upgrade or add credits to keep going now.',
-      lastErrorUrl: 'https://cmem.ai/dashboard',
+      lastErrorUrl: 'https://openrouter.ai/keys',
       lastErrorRequestId: 'req_abc123',
     }));
     expect(warning).toContain("Latest error: You've used your $30 monthly allowance.");
     expect(warning).toContain('What to do: It resets on the 1st. Upgrade or add credits to keep going now.');
-    expect(warning).toContain('Link: https://cmem.ai/dashboard');
+    expect(warning).toContain('Link: https://openrouter.ai/keys');
     expect(warning).toContain('Request id: req_abc123');
     expect(warning).not.toContain('~/.claude-mem/settings.json');
     expect(warning).toContain('tell the user');
@@ -884,20 +884,20 @@ describe('renderObserverHealthWarning', () => {
   });
 
   it.each([
-    'https://cmem.ai/dashboard',
     'https://openrouter.ai/models',
-    'https://github.com/thedotmack/claude-mem/issues',
+    'https://github.com/michael-denyer/claude-mem-lean/issues',
   ])('relays the approved link %s', (url) => {
     expect(renderObserverHealthWarning(unhealthyState({ lastErrorUrl: url }))).toContain(`Link: ${url}`);
   });
 
   it.each([
     'https://evil.example/keys',
-    'http://cmem.ai/dashboard',
-    'https://user:pass@cmem.ai/dashboard',
-    'https://cmem.ai.evil.example/dashboard',
+    'http://openrouter.ai/keys',
+    'https://user:pass@openrouter.ai/keys',
+    'https://openrouter.ai.evil.example/keys',
+    'https://cmem.ai/dashboard',
     'https://github.com/someone-else/repo/issues',
-    `https://cmem.ai/${'a'.repeat(400)}`,
+    `https://openrouter.ai/${'a'.repeat(400)}`,
   ])('drops the unapproved or oversized link %s', (url) => {
     expect(renderObserverHealthWarning(unhealthyState({ lastErrorUrl: url }))).not.toContain('Link:');
   });
@@ -950,7 +950,7 @@ describe('renderObserverQuotaCooldownNotice', () => {
     const fixture = structuredClone(QUOTA_NOTICE_CASES.find(fixture => fixture.name === '1. Non-Claude backup; main unavailable')!);
     fixture.state.quotaCooldown!.notice!.holds[0].reason = { kind: 'busy' };
     const notice = renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW);
-    expect(notice).toContain('using Gemini to save memories because cmem.ai is busy (rate limited or over capacity)');
+    expect(notice).toContain('using Gemini to save memories because OpenRouter is busy (rate limited or over capacity)');
     expect(notice).not.toContain('rate_limit');
   });
 
@@ -980,7 +980,7 @@ describe('renderObserverQuotaCooldownNotice', () => {
     const until = Date.parse('2026-10-29T08:59:01-07:00');
     fixture.state.quotaCooldown!.until = until;
     fixture.state.quotaCooldown!.notice!.holds[0].until = until;
-    expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toContain('tries cmem.ai again at Thu 9:00 AM.');
+    expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toContain('tries OpenRouter again at Thu 9:00 AM.');
   });
 
   it('uses the weekday after rounding across midnight', () => {
@@ -988,7 +988,7 @@ describe('renderObserverQuotaCooldownNotice', () => {
     const until = Date.parse('2026-10-27T23:59:01-07:00');
     fixture.state.quotaCooldown!.until = until;
     fixture.state.quotaCooldown!.notice!.holds[0].until = until;
-    expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toContain('tries cmem.ai again at Wed 12:00 AM.');
+    expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toContain('tries OpenRouter again at Wed 12:00 AM.');
   });
 
   it('leaves an already whole minute unchanged', () => {
@@ -996,7 +996,7 @@ describe('renderObserverQuotaCooldownNotice', () => {
     const until = Date.parse('2026-10-27T20:16:00-07:00');
     fixture.state.quotaCooldown!.until = until;
     fixture.state.quotaCooldown!.notice!.holds[0].until = until;
-    expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toContain('tries cmem.ai again at 8:16 PM.');
+    expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toContain('tries OpenRouter again at 8:16 PM.');
   });
 
   it('stays silent when a held backup Claude credential is covered by the other credential', () => {
@@ -1030,7 +1030,7 @@ describe('renderObserverQuotaCooldownNotice', () => {
     const fixture = structuredClone(QUOTA_NOTICE_CASES.find(fixture => fixture.name.startsWith('5.'))!);
     fixture.state.quotaCooldown!.notice!.holds[0].until = QUOTA_NOTICE_NOW;
     fixture.state.quotaCooldown!.notice!.servingProvider = 'openrouter';
-    fixture.state.quotaCooldown!.notice!.servingDisplayName = 'cmem.ai';
+    fixture.state.quotaCooldown!.notice!.servingDisplayName = 'OpenRouter';
     expect(renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW)).toBe('');
   });
 
@@ -1038,7 +1038,7 @@ describe('renderObserverQuotaCooldownNotice', () => {
     const fixture = structuredClone(QUOTA_NOTICE_CASES.find(fixture => fixture.name.startsWith('5.'))!);
     fixture.state.quotaCooldown!.notice!.holds[1].until = QUOTA_NOTICE_NOW;
     const notice = renderObserverQuotaCooldownNotice(fixture.state, QUOTA_NOTICE_NOW);
-    expect(notice).toContain('after 8:49 PM, when it tries cmem.ai again.');
+    expect(notice).toContain('after 8:49 PM, when it tries OpenRouter again.');
     expect(notice).not.toContain('and its backup');
   });
 

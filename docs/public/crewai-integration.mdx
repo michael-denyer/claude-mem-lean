@@ -18,7 +18,7 @@ project-scoped search, timeline, and detail tools. It runs without a model key.
 | Flow identity | Records CrewAI's actual flow UUID and the caller's logical run ID as note metadata |
 | Claude-Mem attribution | Existing manual session for the project and `crewai` platform |
 | Automatic capture or injection | Not provided; no transcript hooks or model calls are installed |
-| Account | No CrewAI cloud, model-provider, or CMEM Pro account is needed for this local example |
+| Account | No CrewAI cloud or model-provider account is needed for this local example |
 
 Verified on Linux with Python **3.12.14**, CrewAI **1.15.39**, MCP Python SDK
 **1.30.0**, and Claude-Mem **15.17.0**. macOS, Windows, AMP/cloud deployment,
@@ -140,7 +140,6 @@ With Bun and Node.js available, run:
 
 ```bash
 (
-  unset CLAUDE_MEM_CLOUD_SYNC_TOKEN CLAUDE_MEM_CLOUD_SYNC_USER_ID CLAUDE_MEM_CLOUD_SYNC_HUB_URL
   export CLAUDE_MEM_MEDIA_CAPTURE_ENABLED=false
   python examples/crewai/test_workflow.py
 )
@@ -149,7 +148,7 @@ With Bun and Node.js available, run:
 This verification uses fresh worker settings and a restricted child-process
 environment. It imports the shipped `WorkerService` and calls `start()` directly,
 so the CLI startup path does not run host hook-configuration repairs. The
-subshell also clears inherited cloud-sync credentials; it does not change your
+subshell does not change your
 normal worker's settings or saved memory.
 
 The nine checks use the actual CrewAI Flow and MCP client, the shipped worker,

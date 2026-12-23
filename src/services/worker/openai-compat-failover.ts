@@ -2,7 +2,6 @@
 
 import { createHash } from 'crypto';
 import type { SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
-import { keysForEndpoint } from '../../shared/cmem-gateway.js';
 import { resolveOpenAICompatPreset, type OpenAICompatPreset } from '../../shared/openai-compat-presets.js';
 import { isLocalEndpointUrl } from '../../shared/local-endpoint-url.js';
 import { configuredOpenAICompatKeyPool } from '../../shared/openai-compat-key-pool.js';
@@ -212,15 +211,14 @@ export function resolveOpenAICompatFallbackConfig(
       );
     }
 
-    const filteredKeys = keysForEndpoint(apiUrl, rawKeys);
-    if (requiresApiKey && filteredKeys.length === 0) {
+    if (requiresApiKey && rawKeys.length === 0) {
       return null;
     }
 
     if (
       primary
       && normalizeEndpointForScope(apiUrl) === normalizeEndpointForScope(primary.apiUrl)
-      && sameKeyIdentity(primary, profile.keyIndexes, filteredKeys)
+      && sameKeyIdentity(primary, profile.keyIndexes, rawKeys)
     ) {
       warnFallbackProfileOnce(
         `self-endpoint:${profile.name}:${createHash('sha256').update(normalizeEndpointForScope(apiUrl)).digest('hex').slice(0, 12)}`,
@@ -230,8 +228,8 @@ export function resolveOpenAICompatFallbackConfig(
     }
 
     return {
-      apiKey: filteredKeys[0] ?? '',
-      apiKeys: filteredKeys,
+      apiKey: rawKeys[0] ?? '',
+      apiKeys: rawKeys,
       model,
       apiUrl,
       preset,
@@ -265,14 +263,13 @@ export function resolveOpenAICompatFallbackConfig(
 
   const requiresApiKey = !isLocalEndpointUrl(apiUrl);
   const rawKeys = parseKeyList(keySetting, keysSetting);
-  const filteredKeys = keysForEndpoint(apiUrl, rawKeys);
-  if (requiresApiKey && filteredKeys.length === 0) {
+  if (requiresApiKey && rawKeys.length === 0) {
     return null;
   }
 
   return {
-    apiKey: filteredKeys[0] ?? '',
-    apiKeys: filteredKeys,
+    apiKey: rawKeys[0] ?? '',
+    apiKeys: rawKeys,
     model,
     apiUrl,
     preset,

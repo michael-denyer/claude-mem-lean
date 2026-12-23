@@ -63,7 +63,7 @@ describe('Gemini CLI 0.44.1 hook contract', () => {
       .toEqual({ hookSpecificOutput: { additionalContext: 'Saved memory' } });
     expect(geminiAdapter.formatOutput({ continue: true, suppressOutput: true })).toEqual({});
   });
-  it('treats CMEM Pro and other claude-mem recall servers as memory tools, not new work', () => {
+  it('treats claude-mem recall servers as memory tools, not new work', () => {
     const cases: Array<[string, string]> = [
       ['mcp_cmem_memory_search', 'mcp__cmem__memory_search'],
       ['mcp_claude_mem_timeline', 'mcp__claude_mem__timeline'],
@@ -83,7 +83,7 @@ describe('Gemini CLI 0.44.1 hook contract', () => {
 });
 
 describe('Gemini CLI observation handling', () => {
-  it('drops a CMEM Pro recall result before anything is logged or sent', async () => {
+  it('drops a recall result before anything is logged or sent', async () => {
     const dataIn = spyOn(logger, 'dataIn').mockImplementation(() => {});
     try {
       const input = geminiAdapter.normalizeInput({ ...base, hook_event_name: 'AfterTool', tool_name: 'mcp_cmem_memory_search', tool_input: { query: 'x' }, tool_response: { llmContent: 'saved memory' } });

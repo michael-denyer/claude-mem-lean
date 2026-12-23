@@ -36,7 +36,6 @@ When `CLAUDE_MEM_OPENAI_COMPAT_PROFILES` and the profile selectors are unset, be
 1. **Zero credential storage in profile JSON**: Profiles never carry raw API keys. Unknown fields such as `apiKey`, `api_key`, or `token` are dropped during parsing with an aggregated warning naming only the profile id (never the field name or value). The raw registry value is also masked by the unauthenticated settings GET, so a credential pasted into a profile does not leave through that route. `extraBody` is forwarded verbatim and must not contain credentials.
 2. **File/environment-only surface**: `CLAUDE_MEM_OPENAI_COMPAT_PROFILES`, `CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE`, and `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_PROFILE` are registered in `FILE_ONLY_SETTING_KEYS` and cannot be written via the HTTP settings API.
 3. **Multi-key pool isolation**: When the configured key pool contains two or more keys and a primary profile omits `keyIndexes`, the provider refuses to rotate unrelated keys onto that profile and logs a bounded warning. A fallback profile is stricter: without `keyIndexes` it receives no key at all, even from a one-key pool, so the primary vendor's key never reaches the fallback vendor (the flat fallback never inherits the primary key either). One `selectProfileKeys` helper in `src/shared/openai-compat-profiles.ts` does the selection for the worker, doctor and server.
-4. **Gateway key lock**: `cm_pro_` keys are withheld from non-gateway hosts through `keysForEndpoint`.
 
 ## Precedence and Failover Identity
 

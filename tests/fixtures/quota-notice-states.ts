@@ -10,8 +10,8 @@ const claudeGuard: ObserverQuotaNoticeHold = {
   until: retryAt, auth: 'subscription',
   reason: { kind: 'limit_guard', window: 'five_hour', usagePercent: 95, thresholdPercent: 95 },
 };
-const gatewayOutage: ObserverQuotaNoticeHold = {
-  provider: 'openrouter', displayName: 'cmem.ai', retryName: 'cmem.ai', role: 'main',
+const openRouterOutage: ObserverQuotaNoticeHold = {
+  provider: 'openrouter', displayName: 'OpenRouter', retryName: 'OpenRouter', role: 'main',
   until: Date.parse('2026-10-27T20:16:46-07:00'), reason: { kind: 'unavailable' },
 };
 const weeklyGuard: ObserverQuotaNoticeHold = {
@@ -32,8 +32,8 @@ function state(holds: ObserverQuotaNoticeHold[], context: Partial<ObserverQuotaN
       reason: longest.reason, servingProvider: context.servingProvider,
       notice: {
         mainProvider: main?.provider ?? 'openrouter',
-        mainDisplayName: main?.displayName ?? 'cmem.ai',
-        mainRetryName: main?.retryName ?? 'cmem.ai',
+        mainDisplayName: main?.displayName ?? 'OpenRouter',
+        mainRetryName: main?.retryName ?? 'OpenRouter',
         backupProvider: backup?.provider,
         backupDisplayName: backup?.displayName,
         defaultClaudeBackup: false,
@@ -45,16 +45,16 @@ function state(holds: ObserverQuotaNoticeHold[], context: Partial<ObserverQuotaN
 
 export const QUOTA_NOTICE_CASES: Array<{ name: string; state: ObserverHealthState; expected: string }> = [
   {
-    name: '1. cmem.ai unavailable; default Claude backup',
-    state: state([gatewayOutage], {
+    name: '1. OpenRouter unavailable; default Claude backup',
+    state: state([openRouterOutage], {
       backupProvider: 'claude', backupDisplayName: 'your Claude plan', defaultClaudeBackup: true,
       servingProvider: 'claude', servingDisplayName: 'your Claude plan', servingAuth: 'subscription',
     }),
-    expected: "ℹ️ claude-mem is using your Claude plan to save memories because cmem.ai isn't available. It switches back on its own and tries cmem.ai again at 8:17 PM. Nothing to do. (To stop using your Claude plan as a backup, set CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER=off.)",
+    expected: "ℹ️ claude-mem is using your Claude plan to save memories because OpenRouter isn't available. It switches back on its own and tries OpenRouter again at 8:17 PM. Nothing to do. (To stop using your Claude plan as a backup, set CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER=off.)",
   },
   {
     name: '1. Gemini quota; explicitly selected Claude backup',
-    state: state([{ ...gatewayOutage, provider: 'gemini', displayName: 'Gemini', retryName: 'Gemini', until: Date.parse('2026-10-27T21:14:30-07:00'), reason: { kind: 'out_of_quota' } }], {
+    state: state([{ ...openRouterOutage, provider: 'gemini', displayName: 'Gemini', retryName: 'Gemini', until: Date.parse('2026-10-27T21:14:30-07:00'), reason: { kind: 'out_of_quota' } }], {
       backupProvider: 'claude', backupDisplayName: 'your Claude plan',
       servingProvider: 'claude', servingDisplayName: 'your Claude plan', servingAuth: 'subscription',
     }),
@@ -84,36 +84,36 @@ export const QUOTA_NOTICE_CASES: Array<{ name: string; state: ObserverHealthStat
   },
   {
     name: '4. Gemini quota; configured backup cannot serve',
-    state: state([{ ...gatewayOutage, provider: 'gemini', displayName: 'Gemini', retryName: 'Gemini', until: Date.parse('2026-10-27T21:14:30-07:00'), reason: { kind: 'out_of_quota' } }], {
+    state: state([{ ...openRouterOutage, provider: 'gemini', displayName: 'Gemini', retryName: 'Gemini', until: Date.parse('2026-10-27T21:14:30-07:00'), reason: { kind: 'out_of_quota' } }], {
       backupProvider: 'claude', backupDisplayName: 'your Claude plan',
     }),
     expected: "⚠️ claude-mem has paused saving memories because Gemini says you're out of quota. Activity during the pause isn't saved; saving starts again with new activity after 9:15 PM, when it tries Gemini again. You don't need to do anything, and restarting won't change it.\n" + QUOTA_NOTICE_MODEL_LINE,
   },
   {
     name: '4. Busy provider; short hold',
-    state: state([{ ...gatewayOutage, reason: { kind: 'busy' } }]),
-    expected: "⚠️ claude-mem has paused saving memories because cmem.ai is busy (rate limited or over capacity). Activity during the pause isn't saved; saving starts again with new activity after 8:17 PM, when it tries cmem.ai again.\n" + QUOTA_NOTICE_MODEL_LINE,
+    state: state([{ ...openRouterOutage, reason: { kind: 'busy' } }]),
+    expected: "⚠️ claude-mem has paused saving memories because OpenRouter is busy (rate limited or over capacity). Activity during the pause isn't saved; saving starts again with new activity after 8:17 PM, when it tries OpenRouter again.\n" + QUOTA_NOTICE_MODEL_LINE,
   },
   {
     name: '5. Main and backup held; earliest retry',
     state: state([
-      { ...gatewayOutage, until: Date.parse('2026-10-27T20:49:00-07:00') },
+      { ...openRouterOutage, until: Date.parse('2026-10-27T20:49:00-07:00') },
       { ...weeklyGuard, role: 'backup' },
     ]),
-    expected: "⚠️ claude-mem has paused saving memories because cmem.ai isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:47 PM, when it tries again. You don't need to do anything, and restarting won't change it.\n" + QUOTA_NOTICE_MODEL_LINE,
+    expected: "⚠️ claude-mem has paused saving memories because OpenRouter isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:47 PM, when it tries again. You don't need to do anything, and restarting won't change it.\n" + QUOTA_NOTICE_MODEL_LINE,
   },
   {
-    name: '6. Only backup held; cmem.ai serving',
+    name: '6. Only backup held; OpenRouter serving',
     state: state([{ ...weeklyGuard, role: 'backup' }], {
-      mainProvider: 'openrouter', mainDisplayName: 'cmem.ai', mainRetryName: 'cmem.ai',
-      servingProvider: 'openrouter', servingDisplayName: 'cmem.ai',
+      mainProvider: 'openrouter', mainDisplayName: 'OpenRouter', mainRetryName: 'OpenRouter',
+      servingProvider: 'openrouter', servingDisplayName: 'OpenRouter',
     }),
     expected: '',
   },
   {
     name: '1. Non-Claude backup; main unavailable',
-    state: state([gatewayOutage], { backupProvider: 'gemini', backupDisplayName: 'Gemini', servingProvider: 'gemini', servingDisplayName: 'Gemini' }),
-    expected: "ℹ️ claude-mem is using Gemini to save memories because cmem.ai isn't available. It switches back on its own and tries cmem.ai again at 8:17 PM. Nothing to do.",
+    state: state([openRouterOutage], { backupProvider: 'gemini', backupDisplayName: 'Gemini', servingProvider: 'gemini', servingDisplayName: 'Gemini' }),
+    expected: "ℹ️ claude-mem is using Gemini to save memories because OpenRouter isn't available. It switches back on its own and tries OpenRouter again at 8:17 PM. Nothing to do.",
   },
   {
     name: '1. Claude reset-buffer guard; OpenRouter backup',

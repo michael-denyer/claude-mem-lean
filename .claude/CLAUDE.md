@@ -24,17 +24,11 @@ npm run build-and-sync        # Build, sync to marketplace, restart worker
 
 ## Documentation
 
-**Public Docs**: https://docs.claude-mem.ai (Mintlify)
 **Source**: `docs/public/` - MDX files, edit `docs.json` for navigation
-**Deploy**: Auto-deploys from GitHub on push to main
 
 ## Important
 
 Do not edit `docs/CHANGELOG.md` in regular PRs — release notes under `## [Unreleased]` and `npm run changelog:generate` are handled during releases via `plugin/skills/version-bump/SKILL.md` (validated by `scripts/github-tagged-release.mjs`).
-
-## Hosting
-
-No metered Cloudflare compute. New server-side work goes on Fly or Vercel. Cloudflare Workers, Durable Objects, Queues, Workflows, crons or Workers AI need an owner-approved cost comparison first. Free Cloudflare services (DNS, R2, Email Routing) are fine.
 
 ## Model policy
 

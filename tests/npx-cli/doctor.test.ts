@@ -13,7 +13,6 @@ import {
   observerProviderCheck,
   packagesCheck,
   probeWorkerDependencies,
-  resolveDoctorOpenAICompatKeys,
   resolveDoctorOpenRouterCheckState,
   treeSitterCliCheck,
   workerDependencyChecks,
@@ -440,19 +439,9 @@ describe('npx doctor observerProviderCheck (#5359)', () => {
       fragments: ['API key configured', 'endpoint: openrouter.ai'],
     },
     {
-      name: 'validates openrouter provider with cmem endpoint class',
-      input: { provider: 'openrouter', hasOpenRouterKey: true, openrouterEndpointClass: 'cmem' }, status: 'ok',
-      fragments: ['API key configured', 'endpoint: cmem.ai'],
-    },
-    {
       name: 'validates openrouter provider with custom endpoint class',
       input: { provider: 'openrouter', hasOpenRouterKey: true, openrouterEndpointClass: 'custom' }, status: 'ok',
       fragments: ['API key configured', 'endpoint: custom'],
-    },
-    {
-      name: 'warns when openrouter key is withheld by cmem.ai key lock',
-      input: { provider: 'openrouter', hasOpenRouterKey: false, openrouterKeyWithheld: true, openrouterEndpointClass: 'custom' }, status: 'warn',
-      fragments: ['endpoint: custom', 'cmem.ai key lock', 'withheld'],
     },
     {
       name: 'validates openrouter provider with and without API key: withoutKey',
@@ -509,19 +498,6 @@ describe('npx doctor observerProviderCheck (#5359)', () => {
            endpointUrl: 'https://integrate.api.nvidia.com/v1',
            model: 'nvidia/nemotron-3.5' } }, status: 'warn',
       fragments: ['required API key is missing'],
-    },
-    {
-      name: 'warns when openai-compatible cm_pro_ key is withheld by key lock',
-      input: { provider: 'openai-compatible',
-        openaiCompat:
-         { hasEndpoint: true,
-           hasModel: true,
-           hasKey: false,
-           keyWithheld: true,
-           requiresKey: true,
-           endpointUrl: 'https://api.openai.com/v1',
-           model: 'gpt-4o-mini' } }, status: 'warn',
-      fragments: ['cm_pro_', 'cannot be sent to a third-party openai-compatible endpoint'],
     },
     {
       name: 'validates openai-compatible provider configurations (#5359): validRemote',
@@ -1016,56 +992,8 @@ describe('npx doctor Host model row', () => {
   });
 });
 
-describe('resolveDoctorOpenRouterCheckState and resolveDoctorOpenAICompatKeys', () => {
+describe('resolveDoctorOpenRouterCheckState', () => {
   const noCred = () => undefined;
-
-  it('withholds cm_pro_ key on custom endpoint', () => {
-    const state = resolveDoctorOpenRouterCheckState(
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: 'http://127.0.0.1:20128/v1',
-        CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_xxx',
-      },
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: 'http://127.0.0.1:20128/v1',
-        CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_xxx',
-      },
-      {},
-      noCred,
-    );
-    expect(state).toEqual({ endpointClass: 'custom', hasKey: false, keyWithheld: true });
-  });
-
-  it('withholds personal sk-or- key on cmem.ai endpoint', () => {
-    const state = resolveDoctorOpenRouterCheckState(
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-        CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-personal',
-      },
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-        CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-personal',
-      },
-      {},
-      noCred,
-    );
-    expect(state).toEqual({ endpointClass: 'cmem', hasKey: false, keyWithheld: true });
-  });
-
-  it('ignores personal .env key when persisted cmem.ai tuple has blank key', () => {
-    const state = resolveDoctorOpenRouterCheckState(
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-        CLAUDE_MEM_OPENROUTER_API_KEY: '',
-      },
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-        CLAUDE_MEM_OPENROUTER_API_KEY: '',
-      },
-      {},
-      (name) => (name === 'OPENROUTER_API_KEY' ? 'sk-or-personal' : undefined),
-    );
-    expect(state).toEqual({ endpointClass: 'cmem', hasKey: false, keyWithheld: false });
-  });
 
   it('resolves custom endpoint from OPENROUTER_BASE_URL env when disk base URL is blank', () => {
     const state = resolveDoctorOpenRouterCheckState(
@@ -1073,37 +1001,19 @@ describe('resolveDoctorOpenRouterCheckState and resolveDoctorOpenAICompatKeys', 
         CLAUDE_MEM_OPENROUTER_BASE_URL: '',
         CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-personal',
       },
-      {
-        CLAUDE_MEM_OPENROUTER_BASE_URL: '',
-        CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-personal',
-      },
       { OPENROUTER_BASE_URL: 'http://127.0.0.1:20128/v1' },
       noCred,
     );
-    expect(state).toEqual({ endpointClass: 'custom', hasKey: true, keyWithheld: false });
+    expect(state).toEqual({ endpointClass: 'custom', hasKey: true });
   });
 
   it('handles non-string CLAUDE_MEM_OPENROUTER_BASE_URL without throwing', () => {
     const state = resolveDoctorOpenRouterCheckState(
       { CLAUDE_MEM_OPENROUTER_BASE_URL: 42 as unknown as string },
-      { CLAUDE_MEM_OPENROUTER_BASE_URL: 42 as unknown as string },
       {},
       noCred,
     );
-    expect(state).toEqual({ endpointClass: 'openrouter', hasKey: false, keyWithheld: false });
-  });
-
-  it('detects withheld cm_pro_ keys on third-party openai-compatible endpoints', () => {
-    expect(resolveDoctorOpenAICompatKeys('https://api.openai.com/v1', ['cm_pro_123'])).toEqual({
-      keys: [],
-      hasKey: false,
-      keyWithheld: true,
-    });
-    expect(resolveDoctorOpenAICompatKeys('https://api.openai.com/v1', ['sk-proj-123'])).toEqual({
-      keys: ['sk-proj-123'],
-      hasKey: true,
-      keyWithheld: false,
-    });
+    expect(state).toEqual({ endpointClass: 'openrouter', hasKey: false });
   });
 });
 

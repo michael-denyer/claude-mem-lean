@@ -57,7 +57,7 @@ import {
   type ObserverQuotaReason,
 } from './observer-health.js';
 
-export type QuotaProvider = 'claude' | 'gemini' | 'openrouter' | 'codex' | 'openai-compatible' | 'cmem-gateway';
+export type QuotaProvider = 'claude' | 'gemini' | 'openrouter' | 'codex' | 'openai-compatible';
 
 /** The credential a Claude run billed: an ANTHROPIC_API_KEY, or the Claude Code login. */
 export type ClaudeCredential = 'api-key' | 'subscription';
@@ -103,17 +103,6 @@ interface PersistedQuotaCooldown {
   /** 'claude' only: non-reversible identity of the credential that armed it. */
   credentialKey?: string;
   reason?: ObserverQuotaReason;
-}
-
-/**
- * The 'cmem-gateway' entry only carries the single post-window re-probe claim
- * (tryAdmitCmemGatewayProbe). Its window is the fallback marker in
- * settings.json, which already survives restarts, and while it stands memory
- * runs on the Anthropic plan — nothing is paused. So it is never persisted
- * here, and never mirrored into observer-health as a cooldown.
- */
-function isClaimOnly(state: QuotaCooldownState): boolean {
-  return state.provider === 'cmem-gateway';
 }
 
 /**
@@ -193,7 +182,7 @@ export function sanitizeCooldownMessage(raw: string): string {
 }
 
 function isScopedProvider(provider: QuotaProvider): boolean {
-  return provider !== 'claude' && provider !== 'cmem-gateway';
+  return provider !== 'claude';
 }
 
 function storageKeyFor(provider: QuotaProvider, scope?: string): string {
@@ -296,7 +285,7 @@ export function cooldownAppliesToCurrentAccount(
     if (cooldown.accountScoped && scopeContext?.claudeProfile === undefined) return true;
     return cooldown.profile === claudeProfileOf(scopeContext);
   }
-  if (!cooldown.scope || cooldown.provider === 'cmem-gateway') {
+  if (!cooldown.scope) {
     return true;
   }
   const resolver = activeProviderScopeResolver();
@@ -380,7 +369,7 @@ function persistToDisk(filePath: string = defaultCooldownFilePath()): void {
   try {
     mkdirSync(dirname(filePath), { recursive: true });
     const rows: PersistedQuotaCooldown[] = [...cooldowns.values()]
-      .filter((state) => state.persisted && !isClaimOnly(state))
+      .filter((state) => state.persisted)
       .map((state) => ({
         provider: state.provider,
         message: sanitizeCooldownMessage(state.message),
@@ -815,32 +804,6 @@ export function tryAdmitQuotaProbe(
 }
 
 /**
- * Claim the cmem gateway's single post-window re-probe (provider-dispatch.ts)
- * with the same claim every breaker hands out: one holder at a time, a stale
- * takeover, and releases scoped to the claim id (`releaseQuotaProbe`).
- *
- * The gateway has no breaker window of its own — the fallback marker in
- * settings.json is its window, and the caller has already found it elapsed —
- * so its entry is armed at the epoch (always elapsed) and exists only for the
- * claim. It is created on first use, never persisted, and never mirrored as a
- * pause (isClaimOnly).
- */
-export function tryAdmitCmemGatewayProbe(nowMs: number = Date.now()): QuotaProbeAdmission {
-  hydrateFromDisk();
-  if (!cooldowns.has('cmem-gateway')) {
-    cooldowns.set('cmem-gateway', {
-      provider: 'cmem-gateway',
-      message: 'cmem.ai gateway re-probe',
-      armedAtMs: 0,
-      persisted: false,
-      probeInFlightSinceMs: null,
-      probeClaimId: null,
-    });
-  }
-  return tryAdmitQuotaProbe('cmem-gateway', nowMs);
-}
-
-/**
  * Release the probe this run claimed, without deciding the breaker's fate.
  *
  * Called on every generator exit: if the probe succeeded the breaker is already
@@ -998,8 +961,8 @@ export function syncObserverHealthQuotaCooldown(
     const sessionScopedHolds: Array<{ provider: string; scope: string; endpointScope: string; until: number }> = [];
     for (const state of cooldowns.values()) {
       // Neither the gateway's claim holder nor a refused credential is a quota
-      // pause to announce (see isClaimOnly and QuotaCooldownState.cause).
-      if (isClaimOnly(state) || state.cause === 'auth') continue;
+      // pause to announce (see QuotaCooldownState.cause).
+      if (state.cause === 'auth') continue;
       const until = state.armedAtMs + (cooldownMs ?? resolveQuotaCooldownMs(state.window));
       if (until <= nowMs) continue;
       if (state.scope && state.endpointScope && !cooldownAppliesToCurrentAccount(state)) {

@@ -14,7 +14,7 @@ Only the latest released version of `claude-mem` receives security updates. Plea
 If you discover a security vulnerability in claude-mem, please report it by:
 
 1. **DO NOT** create a public GitHub issue, pull request, or discussion
-2. Email **alex@cmem.ai** with details, OR use GitHub's "Report a vulnerability" button under the Security tab to open a private security advisory
+2. Use GitHub's "Report a vulnerability" button under the Security tab to open a private security advisory
 3. Include steps to reproduce, impact assessment, affected version(s), and suggested fixes if possible
 
 **Scope:** This policy covers the `claude-mem` plugin and its bundled components (hooks, worker service, SQLite storage and indexing, viewer UI, search/planning skills). Issues in upstream dependencies should be reported to those projects directly, but feel free to flag them to us as well.
@@ -156,13 +156,13 @@ Claude-mem stores data locally in `~/.claude-mem/`:
 
 All claude-mem state files (database, vector store, logs, settings, supervisor and PID files) are written to the local user directory. Local storage does not mean that no data leaves the device:
 
-- **No telemetry or cloud sync:** This build sends no usage analytics or error reports, and syncs no memory to a claude-mem service. Prompts reach cmem.ai only if you set a provider's base URL to it.
+- **No telemetry or cloud sync:** This build sends no usage analytics or error reports, and syncs no memory anywhere.
 
 Claude-mem also invokes upstream model providers and optional integrations to do its work, so observation/transcript/prompt content can leave the machine through these channels:
 
 - **Claude Agent SDK** (default summarization/observation path): sends prompts and transcript context to Anthropic's API.
 - **Alternate providers** (`gemini`, `openrouter`): when configured, send the same context to those providers instead.
-- **`openai-compatible` provider**: when configured, sends the same context to whatever OpenAI-compatible endpoint `CLAUDE_MEM_OPENAI_COMPAT_PRESET` / `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL` names — a third-party host (NVIDIA NIM, DeepSeek, Groq, Together) or a server on your own machine (Ollama, LM Studio, vLLM). Unlike the OpenRouter path it sends no attribution headers, and it never reuses the OpenRouter or cmem.ai gateway credential.
+- **`openai-compatible` provider**: when configured, sends the same context to whatever OpenAI-compatible endpoint `CLAUDE_MEM_OPENAI_COMPAT_PRESET` / `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL` names — a third-party host (NVIDIA NIM, DeepSeek, Groq, Together) or a server on your own machine (Ollama, LM Studio, vLLM). It never reuses the OpenRouter credential.
 - **Search model:** the worker downloads the model and embeds stored memories locally.
 - **OAuth / keychain reads**: claude-mem reads the Claude Code OAuth token from the platform-native credential store at spawn time. The token is injected into worker subprocesses but is not transmitted by claude-mem.
 - **GitHub releases / npm registry**: version-check and self-update flows fetch metadata from public registries.
@@ -200,7 +200,7 @@ For security-related questions (non-vulnerabilities), please:
 
 1. Review code comments in security-critical files
 2. Open a GitHub Discussion (not an Issue) for general security questions
-3. For sensitive questions, email **alex@cmem.ai**
+3. For sensitive questions, open a private security advisory
 
 ---
 

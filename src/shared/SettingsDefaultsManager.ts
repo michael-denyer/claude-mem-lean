@@ -105,13 +105,13 @@ function hasRetiredOpenRouterDefault(flatSettings: Record<string, any>): boolean
 
 /**
  * Per-attempt deadline for one observer LLM request, in ms (retry.ts), shared
- * by every non-streamed request (Gemini, Codex, the cmem.ai gateway, and an
+ * by every non-streamed request (Gemini, Codex, and an
  * OpenAI-compatible endpoint that refuses streaming). Streamed OpenRouter and
  * OpenAI-compatible requests are bounded by liveness instead: a 90s idle
  * timeout and a 300s cap (streamed-chat-completion.ts).
  *
- * A deadline exists to catch a hung request, not to cut off a slow one. The
- * gateway's normal latency runs p90 40–72s and p99 ~100–140s by day, so the old
+ * A deadline exists to catch a hung request, not to cut off a slow one. One
+ * hosted gateway's normal latency runs p90 40–72s and p99 ~100–140s by day, so the old
  * 30s abandoned ~20% of served requests — output discarded while the gateway,
  * which does not stop upstream work when a client disconnects, can still
  * complete and bill it. 180s clears the worst observed daily p99 with margin,
@@ -256,7 +256,7 @@ export interface SettingsDefaults {
   CLAUDE_MEM_SKIP_SUBAGENT_CONTEXT: string;       // Opt-in: skip startup memory and semantic context injection on spawned subagent sessions
   CLAUDE_MEM_SKIP_AGENT_TYPES: string;            // #2736 — comma-separated subagent agent_type values to skip (e.g. workflow-subagent,Explore)
   CLAUDE_MEM_CAPTURE_ADVISOR_CALLS: string;       // #3165 — record Claude Code `advisor` tool calls (advice text) at Stop
-  CLAUDE_MEM_DELIVERABLES_ENABLED: string;        // Stop hook copies the turn's deliverables into ~/.claude-mem/deliverables/<project>/ and My Work links them
+  CLAUDE_MEM_DELIVERABLES_ENABLED: string;        // Stop hook copies the turn's deliverables into ~/.claude-mem/deliverables/<project>/
   CLAUDE_MEM_PROVIDER: string;
   CLAUDE_MEM_PROVIDER_BY_SOURCE: string;          // JSON object mapping a platform source to a provider, e.g. {"codex":"codex"}; empty = off, global provider for every source
   CLAUDE_MEM_OBSERVER_ENABLED: string;
@@ -422,12 +422,6 @@ export interface SettingsDefaults {
   // name. File-only, like the token it accompanies.
   CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST: string;
   CLAUDE_MEM_CLAUDE_AUTO_MEMORY_DISABLED: string;
-  CLAUDE_MEM_PRO_FALLBACK_AT: string;
-  // The gateway's own words for the rejection that set CLAUDE_MEM_PRO_FALLBACK_AT,
-  // written and cleared with it, so the session-start notice relays them.
-  CLAUDE_MEM_PRO_FALLBACK_MESSAGE: string;
-  CLAUDE_MEM_PRO_FALLBACK_ACTION: string;
-  CLAUDE_MEM_PRO_FALLBACK_URL: string;
   CLAUDE_MEM_CORPUS_AGENT: string;
   CLAUDE_MEM_API_AGENT_EXTRA_BODY: string;
   // Automatic local DB snapshots (BackupManager). Opt-in via ENABLED.
@@ -544,10 +538,6 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_SKIP_AGENT_TYPES: '',                 // #2736 — default empty preserves current behavior; recommended value 'workflow-subagent' to drop Dynamic Workflows fan-out noise
     CLAUDE_MEM_CAPTURE_ADVISOR_CALLS: 'false',       // #3165 — opt-in: the Stop hook scans the transcript's tail for advisor calls and stores the advice locally (worker runtime only)
     CLAUDE_MEM_DELIVERABLES_ENABLED: 'false',         // 'false' = the Stop hook neither copies deliverables into the bucket nor records them; files already in the bucket stay
-    // Deliberate divergence from the installer prompt: the interactive
-    // provider prompt defaults to 'cmem' (the hosted observer), but headless
-    // installs land here — no delivered key exists headlessly, so the settings
-    // default stays 'claude'.
     CLAUDE_MEM_PROVIDER: 'claude',
     CLAUDE_MEM_PROVIDER_BY_SOURCE: '',
     CLAUDE_MEM_OBSERVER_ENABLED: 'true',  // 'false' disables new observation and session-summary capture calls
@@ -586,12 +576,12 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_OPENROUTER_MODEL: 'nvidia/nemotron-3.5-super-vl:free',
     CLAUDE_MEM_OPENROUTER_BASE_URL: '',  // #2382/#2590/#2622/#2393 — optional OpenAI-compatible base URL (e.g. https://api.deepseek.com, http://localhost:1234/v1). Empty = default OpenRouter endpoint.
     CLAUDE_MEM_OPENROUTER_TEMPERATURE: '',
-    CLAUDE_MEM_OPENROUTER_SITE_URL: '',  // Optional: for OpenRouter analytics
-    CLAUDE_MEM_OPENROUTER_APP_NAME: 'claude-mem',  // App name for OpenRouter analytics
+    CLAUDE_MEM_OPENROUTER_SITE_URL: '',  // Optional: your own app's URL for OpenRouter's leaderboard. Empty sends nothing.
+    CLAUDE_MEM_OPENROUTER_APP_NAME: '',  // Optional: your own app's name there. Empty sends nothing.
     // JSON object of provider-specific request fields, e.g. {"reasoning":{"enabled":false}}.
-    // Settings file or env only (never the HTTP settings API); never sent to the cmem gateway.
+    // Settings file or env only (never the HTTP settings API).
     CLAUDE_MEM_OPENROUTER_EXTRA_BODY: '',
-    CLAUDE_MEM_OPENROUTER_REASONING_EFFORT: '',  // none | minimal | low | medium | high. Empty disables reasoning on openrouter.ai and the cmem gateway. A set effort is openrouter.ai only.
+    CLAUDE_MEM_OPENROUTER_REASONING_EFFORT: '',  // none | minimal | low | medium | high. Empty disables reasoning on openrouter.ai. A set effort is openrouter.ai only.
     CLAUDE_MEM_OPENROUTER_OBSERVATION_BATCH_SIZE: '1', // Queued same-context events per OpenRouter observer prompt (1-32); opt-in.
     CLAUDE_MEM_OPENAI_COMPAT_PRESET: '',  // Named endpoint preset for the openai-compatible provider (nvidia-nim, deepseek, groq, together, vllm, ollama, lmstudio, rapidmlx). Empty = 'custom', configure the base URL by hand.
     CLAUDE_MEM_OPENAI_COMPAT_API_KEY: '',  // Key for the openai-compatible provider. Never shares the OpenRouter key or its attribution headers.
@@ -733,10 +723,6 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_LOCAL_API_TOKEN: '', // Local API token. Empty = off. See the declaration above.
     CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST: '', // The one remote worker that may receive it. Empty = loopback only.
     CLAUDE_MEM_CLAUDE_AUTO_MEMORY_DISABLED: '', // 'true' when install wrote CLAUDE_CODE_DISABLE_AUTO_MEMORY itself; uninstall removes only then
-    CLAUDE_MEM_PRO_FALLBACK_AT: '',     // ISO timestamp when the cmem gateway terminally rejected the delivered key and memory fell back to the Anthropic plan; '' = no fallback. Event-driven only (never set from trial dates); cleared by a successful gateway response or fresh installer key material.
-    CLAUDE_MEM_PRO_FALLBACK_MESSAGE: '', // The gateway's message for that rejection ('' = plan-neutral notice copy)
-    CLAUDE_MEM_PRO_FALLBACK_ACTION: '',  // The gateway's "what to do" for that rejection
-    CLAUDE_MEM_PRO_FALLBACK_URL: '',     // The gateway's link for that rejection ('' = the cmem.ai/account renewal link)
     CLAUDE_MEM_CORPUS_AGENT: '', // Which agent answers knowledge-corpus prime/query/reprime: '' uses the Claude Agent SDK (the Claude subscription); 'api' answers over chat completions on the selected openrouter/openai-compatible provider and spends that provider's credit
     CLAUDE_MEM_API_AGENT_EXTRA_BODY: '', // JSON object merged into every api agent request (corpus), e.g. {"chat_template_kwargs":{"enable_thinking":false}} for vLLM (#6223). Parsed like CLAUDE_MEM_OPENROUTER_EXTRA_BODY; never sets reasoning or response_format. File/env only
     // Automatic local DB snapshots (BackupManager). Off by default; opt-in.

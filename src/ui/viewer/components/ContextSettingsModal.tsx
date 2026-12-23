@@ -15,7 +15,7 @@ import { ObserverUsagePanel } from './ObserverUsagePanel';
 import { useObserverUsage } from '../hooks/useObserverUsage';
 import { useBackupStatus } from '../hooks/useBackupStatus';
 import { formatCount, formatShortTime } from '../utils/formatters';
-import { SETTINGS_SECTIONS, findSettingKeys, isHostedObserverReasoningSetting, numericSettingIssue, presetDiff, savedCount, settingOptionLabel, settingVisible, settingsFooterState, type PresetChange, type SettingsFooterState, type SettingsSection } from '../utils/settings-form';
+import { SETTINGS_SECTIONS, findSettingKeys, numericSettingIssue, presetDiff, savedCount, settingOptionLabel, settingVisible, settingsFooterState, type PresetChange, type SettingsFooterState, type SettingsSection } from '../utils/settings-form';
 import { contextPreviewHash, repoIndexHash, settingsHash, timelineHash, type ViewRoute } from '../utils/memory-route';
 import { isPlainClick } from '../utils/links';
 import { isLoopbackHttpOrigin } from '../../../shared/viewer-url';
@@ -308,7 +308,6 @@ function savedCountLabel(key: SettingKey, settings: Settings, defaultValue: stri
 }
 
 function hiddenSettingReason(key: SettingKey, settings: Settings, t: Translate): string {
-  if (isHostedObserverReasoningSetting(key, settings)) return t('Unavailable with the hosted claude-mem observer.');
   const providers = SETTINGS_SCHEMA[key].visibleFor;
   return providers?.length
     ? interpolate(t('Available for {providers}.'), { providers: providers.map(provider => t(PROVIDER_LABELS[provider])).join(', ') })

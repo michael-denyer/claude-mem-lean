@@ -21,16 +21,13 @@ describe('runtime-specific memory instructions', () => {
     expect(text).not.toContain('Server runtime:');
     expect(text).not.toContain('observation_add');
   });
-  it('keeps the hosted connector guidance in the worker runtime too', () => {
-    // A local session can also have the hosted Claude-Mem connector (cmem.ai
-    // Pro), so the worker keeps the CMEM Pro and hosted-search lines.
-    const text = memoryInstructionsForRuntime('worker');
-    expect(text).toContain('CMEM Pro');
-    expect(text).toContain('memory_search({query})');
-    expect(text).toContain('/v1/mcp');
-    expect(text).toContain('hosted read-only connector');
-    expect(text).toContain('do not call a missing write tool');
-    expect(text).toContain('Never assume a hosted memory search was intercepted');
+  it('names no hosted service', () => {
+    for (const runtime of ['worker', 'server'] as const) {
+      for (const language of [undefined, 'zh']) {
+        expect(memoryInstructionsForRuntime(runtime, language)).not.toMatch(/cmem|hosted|托管/i);
+      }
+    }
+    expect(memoryInstructionsForRuntime('worker')).toContain('do not call a missing write tool');
   });
   it('does not direct server recall into the local corpus', () => {
     const text = memoryInstructionsForRuntime('server');
@@ -39,8 +36,6 @@ describe('runtime-specific memory instructions', () => {
     expect(text).toContain('get_observations({ids})');
     expect(text).toContain('configured server project');
     expect(text).toContain('observation_add');
-    expect(text).toContain('CMEM Pro');
-    expect(text).toContain('/v1/mcp');
     expect(text).not.toContain('search({query, project})');
     expect(text).not.toContain('timeline({anchor})');
     expect(text).not.toContain('save_memory');

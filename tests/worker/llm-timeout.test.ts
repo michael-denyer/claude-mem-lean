@@ -32,7 +32,7 @@ function writeSettings(settings: Record<string, unknown>): void {
 // reported Ollama backend had a p99 of 29.8s against a 30s deadline — and the
 // only workaround was editing the installed bundle after every update.
 describe('resolveLlmTimeoutMs', () => {
-  // The cmem.ai gateway's normal tail runs past 30s (p90 40–72s, p99 ~100–140s),
+  // A hosted gateway's normal tail runs past 30s (p90 40–72s, p99 ~100–140s),
   // so a 30s deadline abandoned ~20% of served requests, which the gateway can
   // still complete and bill. 180s clears the worst observed daily p99 and stays
   // under the gateway's own 240s request timeout.

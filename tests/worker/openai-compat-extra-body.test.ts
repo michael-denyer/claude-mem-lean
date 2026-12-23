@@ -32,7 +32,6 @@ const ENV_KEYS = [
 ] as const;
 
 const CUSTOM_URL = 'https://compat.example/v1/chat/completions';
-const CMEM_URL = 'https://cmem.ai/api/inference/v1/chat/completions';
 const HISTORY: ConversationMessage[] = [{ role: 'user', content: 'Summarize session' }];
 const MESSAGES = [{ role: 'user' as const, content: 'Summarize session' }];
 
@@ -434,22 +433,6 @@ describe('openai-compat extra body & #5265 parity', () => {
     const result = await (provider as any).query(HISTORY, onConfig, undefined, undefined, new PaidSendBudget(4));
     expect(forceCalls).toBe(2); // 1 initial + 1 forced retry, no #5265 resend on the forced retry
     expect(result.content).toBe('');
-  });
-
-  it('never merges extraBody on cmem.ai gateway URLs', () => {
-    const body = buildOpenAICompatRequestBody({
-      model: 'test-model',
-      messages: MESSAGES,
-      apiUrl: CMEM_URL,
-      liveness: { idleTimeoutMs: 1000, capMs: 5000 },
-      extraBody: { chat_template_kwargs: { enable_thinking: false }, top_p: 0.9 },
-    });
-    expect(body).toEqual({
-      model: 'test-model',
-      messages: MESSAGES,
-      temperature: 0.3,
-      ...STREAMED_REQUEST_FIELDS,
-    });
   });
 
   it('resolves EXTRA_BODY, REASONING, and REASONING_EFFORT hermetically from tempSettingsPath', () => {

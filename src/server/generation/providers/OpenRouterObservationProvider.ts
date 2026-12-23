@@ -2,9 +2,8 @@
 
 import { stripLeadingThinkBlock } from '../../../shared/assistant-text.js';
 import { resolveOpenRouterChatCompletionsUrl, isOpenRouterApiUrl } from '../../../shared/openrouter-base-url.js';
-import { openRouterAttributionHeaders, OPENROUTER_APP_URL, OPENROUTER_APP_TITLE } from '../../../shared/openrouter-attribution.js';
+import { openRouterAttributionHeaders } from '../../../shared/openrouter-attribution.js';
 import { withOpenRouterExtraBody } from '../../../shared/openrouter-extra-body.js';
-import { isCmemGatewayUrl } from '../../../shared/cmem-gateway.js';
 import { SettingsDefaultsManager } from '../../../shared/SettingsDefaultsManager.js';
 import {
   postAndReadChatCompletion,
@@ -34,7 +33,7 @@ export interface OpenRouterObservationProviderOptions {
   /**
    * CLAUDE_MEM_OPENROUTER_EXTRA_BODY, parsed: provider-specific request fields
    * merged into every request, under the worker's rules (protected fields
-   * stay, never sent to the cmem gateway).
+   * stay).
    */
   extraBody?: Record<string, unknown>;
   fetchImpl?: typeof fetch;
@@ -46,8 +45,8 @@ export class OpenRouterObservationProvider implements ServerGenerationProvider {
   private readonly model: string;
   private readonly apiUrl: string;
   private readonly maxOutputTokens: number;
-  private readonly siteUrl: string;
-  private readonly appName: string;
+  private readonly siteUrl: string | undefined;
+  private readonly appName: string | undefined;
   private readonly extraBody: Record<string, unknown> | undefined;
   private readonly fetchImpl: typeof fetch;
 
@@ -66,8 +65,8 @@ export class OpenRouterObservationProvider implements ServerGenerationProvider {
     this.model = options.model ?? SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_OPENROUTER_MODEL;
     this.apiUrl = resolveOpenRouterChatCompletionsUrl(options.baseUrl);
     this.maxOutputTokens = options.maxOutputTokens ?? 4096;
-    this.siteUrl = options.siteUrl ?? OPENROUTER_APP_URL;
-    this.appName = options.appName ?? OPENROUTER_APP_TITLE;
+    this.siteUrl = options.siteUrl;
+    this.appName = options.appName;
     this.extraBody = options.extraBody;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
@@ -105,7 +104,6 @@ export class OpenRouterObservationProvider implements ServerGenerationProvider {
   }
 
   private buildChatBody(prompt: string, forceReasoningOff: boolean): Record<string, unknown> {
-    const reachesOpenRouter = isOpenRouterApiUrl(this.apiUrl) || isCmemGatewayUrl(this.apiUrl);
     return withOpenRouterExtraBody({
       model: this.model,
       messages: [{ role: 'user', content: prompt }],
@@ -113,11 +111,10 @@ export class OpenRouterObservationProvider implements ServerGenerationProvider {
       // Ask for one JSON body, as the worker does (#3668). A gateway that
       // streams by default answers with text/event-stream, which
       // response.json() cannot read, and `stream` is protected from the extra
-      // body. The cmem gateway never streams unasked; its requests stay as
-      // they are. Reasoning off wherever the body reaches OpenRouter, and on
-      // the one-shot retry for a custom gateway.
-      ...(reachesOpenRouter || forceReasoningOff ? { reasoning: { enabled: false } } : {}),
-      ...(isCmemGatewayUrl(this.apiUrl) ? {} : { stream: false }),
-    }, this.extraBody, this.apiUrl, forceReasoningOff);
+      // body. Reasoning off on openrouter.ai, and on the one-shot retry for a
+      // custom gateway.
+      ...(isOpenRouterApiUrl(this.apiUrl) || forceReasoningOff ? { reasoning: { enabled: false } } : {}),
+      stream: false,
+    }, this.extraBody, forceReasoningOff);
   }
 }

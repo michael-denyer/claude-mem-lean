@@ -10,27 +10,16 @@ OpenAI `/chat/completions` shape. Set `CLAUDE_MEM_PROVIDER` to
 `openai-compatible`, pick a preset (or supply a base URL), and memory runs
 entirely off your Claude plan.
 
-<Note>
-**claude-mem observer**: choosing the claude-mem observer during
-`npx claude-mem install` runs memory off-plan with nothing to configure. This
-page is for bringing your own endpoint and key.
-</Note>
-
 ## Why this is separate from the OpenRouter provider
 
 `CLAUDE_MEM_OPENROUTER_BASE_URL` already lets the OpenRouter client talk to any
 OpenAI-compatible endpoint, and it keeps working — nothing on that path changed.
-But it carries three things that belong to openrouter.ai specifically:
+But it carries two things that belong to openrouter.ai specifically:
 
 - **Attribution headers.** `HTTP-Referer` and `X-Title` are sent to whatever
   host the base URL names, so pointing it at NVIDIA announces claude-mem's
   OpenRouter identity to NVIDIA.
 - **`usage: { include: true }`**, gated on the URL containing `openrouter.ai`.
-- **The cmem.ai gateway's credential-pinning rules**, which decide when a
-  persisted base URL pins a persisted key. Those rules exist so an
-  account-delivered gateway credential is never sent somewhere else — correct,
-  and irrelevant to an endpoint you configured yourself, but you still share
-  the same three settings keys with them.
 
 This provider has its own settings keys. The request body is `model`,
 `messages`, `temperature`, `max_tokens`, and `reasoning: { enabled: false }`
@@ -62,9 +51,6 @@ Summary turns cap a set effort at `low`: after a run of observations, a model
 asked for more keeps following the conversation's observation pattern instead
 of switching to the forced `<summary>` marker, so the reply stores as
 observations and the session gets no summary. `none` and `low` pass through.
-
-A claude-mem observer key (`cm_pro_…`) is never sent to these endpoints. Use the
-key the endpoint issued.
 
 ## Quick start: NVIDIA NIM
 
@@ -119,31 +105,6 @@ endpoint or model you pinned yourself.
 | Preset | Base URL | Key required |
 |--------|----------|--------------|
 | `nvidia-nim` | `https://integrate.api.nvidia.com/v1` | yes |
-| `orcarouter` | `https://api.orcarouter.ai/v1` | yes |
-| `api-route` | `https://global.api-route.com/v1` | yes |
-| `modelgo` | `https://api.modelgo.ai/v1` | yes |
-| `opper` | `https://api.opper.ai/v3/compat` | yes |
-| `atlascloud` | `https://api.atlascloud.ai/v1` | yes |
-| `popnow` | `https://api.popnow.ai/v1` | yes |
-| `runcrate` | `https://api.runcrate.ai/v1` | yes |
-| `cheapaimodel` | `https://api.cheapaimodel.ai/v1` | yes |
-| `obscurify-ai` | `https://obscurify.ai/v1` | yes |
-| `standardcompute` | `https://api.stdcmpt.com/v1` | yes |
-| `uberllm` | `https://api.martllm.com/v1` | yes |
-| `hopbase` | `https://api.hop-base.com/v1` | yes |
-| `trustedrouter` | `https://api.trustedrouter.com/v1` | yes |
-| `atmorouter` | `https://atmorouter.dev/v1` | yes |
-| `worldrouter` | `https://inference-api.worldrouter.ai/v1` | yes |
-| `aigrow` | `https://aigrow.gg/v1` | yes |
-| `straitly` | `https://api.straitly.ai/v1` | yes |
-| `teamorouter` | `https://api.teamorouter.com/v1` | yes |
-| `llmtr` | `https://llmtr.com/v1` | yes |
-| `synap` | `https://synap402.com/v1` | yes |
-| `nodecode` | `https://api.nodecode.ai/v1` | yes |
-| `ruapi` | `https://www.ruapi.ai/v1` | yes |
-| `inference` | `https://api.inference.net/v1` | yes |
-| `atlara` | `https://api.atlara.ai/v1` | yes |
-| `cheaper-inference` | `https://api.cheaperinference.com/v1` | yes |
 | `deepseek` | `https://api.deepseek.com/v1` | yes |
 | `qwencloud` | `https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1` | yes |
 | `opencode-go` | `https://opencode.ai/inference/go/openai/v1` | yes |
@@ -206,25 +167,6 @@ work.
 }
 ```
 
-<Note>
-**Hosted server mode**: On a hosted generation worker, set
-`CLAUDE_MEM_SERVER_PROVIDER=openai-compatible` and configure the provider via
-environment variables (`CLAUDE_MEM_OPENAI_COMPAT_PRESET`,
-`CLAUDE_MEM_OPENAI_COMPAT_BASE_URL`, `CLAUDE_MEM_OPENAI_COMPAT_MODEL` or
-`CLAUDE_MEM_SERVER_MODEL`, `OPENAI_COMPAT_API_KEY` /
-`CLAUDE_MEM_OPENAI_COMPAT_API_KEY` (or `OPENAI_COMPAT_API_KEYS` /
-`CLAUDE_MEM_OPENAI_COMPAT_API_KEYS` when a profile uses `keyIndexes`),
-`CLAUDE_MEM_OPENAI_COMPAT_REASONING`,
-`CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT`,
-`CLAUDE_MEM_OPENAI_COMPAT_PROFILES` with
-`CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE`, and
-`CLAUDE_MEM_OPENAI_COMPAT_EXTRA_BODY`). With a primary profile,
-`OPENAI_COMPAT_API_KEYS` / `CLAUDE_MEM_OPENAI_COMPAT_API_KEYS` is the pool the
-profile's `keyIndexes` count into after the single key; without a profile the
-hosted worker sends only the single key. The hosted worker never reads
-`settings.json`.
-</Note>
-
 ## Settings
 
 | Setting | Default | Description |
@@ -235,7 +177,7 @@ hosted worker sends only the single key. The hosted worker never reads
 | `CLAUDE_MEM_OPENAI_COMPAT_MODEL` | preset's | Explicit model id; takes precedence over a host-configured model |
 | `CLAUDE_MEM_OPENAI_COMPAT_DEFAULT_MODEL` | empty | Overrides the whole implicit default chain (last-served model, then the preset default). Empty keeps the existing chain unchanged; `none` removes both; any other id replaces both and is passed verbatim. An explicit `CLAUDE_MEM_OPENAI_COMPAT_MODEL` still wins. Settings file, environment or viewer |
 | `CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION` | `false` | Opt-in: only when exactly `'true'` does the observer use the model selected in the host session. Otherwise `CLAUDE_MEM_OPENAI_COMPAT_MODEL` then the preset default applies, as before. The gate is worker-side; the plugin still transports the session's model id either way. The id is sent as-is, without the host's provider, to the configured endpoint — or, when the session's provider has an entry in `CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS`, to that entry's endpoint, translated through its `modelMap`; the endpoint must serve the model the host session uses. When the endpoint answers a 404 (with or without a model marker), or a 400, 401, 403, 410 or 422 whose body names a model in text or a structured code/type and carries no credential or billing complaint (a 410 may name it as deprecated, retired, decommissioned, sunset, or no longer served), the observer logs one warning, stops using that id and goes back to the configured model. On a mapped endpoint the fallback is translated through the same `modelMap` when the map names it; an id the map does not name is sent verbatim, so that endpoint must serve it. Restart the worker once the endpoint serves the id again. |
-| `CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS` | empty | JSON string containing a provider→endpoint map, keyed by host provider id, that names the endpoint serving that provider's sessions: `{"<providerID>":{"baseUrl":"https://…/v1","modelMap":{"<host-id>":"<endpoint-id>"},"keyIndexes":[1]}}`. An object written directly in `settings.json` is ignored with a warning; the value must be this JSON text. Read only when `CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION='true'` and the prompt carries both a model and a provider; an absent provider keeps the configured endpoint and sends the id as-is. `keyIndexes` lists the 0-based positions in the configured key pool (`CLAUDE_MEM_OPENAI_COMPAT_API_KEY` first, then `CLAUDE_MEM_OPENAI_COMPAT_API_KEYS`) that the mapped endpoint may receive; no other key is sent there. An entry without `keyIndexes` is used only while the pool holds at most one key, and a malformed list ignores the entry. A mapped cmem gateway takes only one `cm_pro_` key (or none), and a `cm_pro_` key never goes to any other host. A credential, quota or rate-limit refusal from a mapped endpoint that rotating through its listed keys does not clear discards that batch without cooling the key or pausing sessions on the configured endpoint, and that provider's sessions use the configured endpoint until the worker restarts. `requiresApiKey` is re-evaluated from the mapped URL. Capped at 32 providers and 64 `modelMap` entries per provider; excess is ignored with one warning. A model refusal on the mapped endpoint (a 404 with or without a model marker, or a 400, 401, 403, 410 or 422 whose body names a model in text or a structured code/type and carries no credential or billing complaint; a 410 may name it as deprecated, retired, decommissioned, sunset, or no longer served) sets that id aside and falls back to the configured model on the same endpoint, translated through the same `modelMap` when the map names that fallback id; an id the map does not name is sent verbatim and must be served there. The configured default endpoint must remain configured and usable; the map is an endpoint override, not a provider availability source. Settings file or environment only. |
+| `CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS` | empty | JSON string containing a provider→endpoint map, keyed by host provider id, that names the endpoint serving that provider's sessions: `{"<providerID>":{"baseUrl":"https://…/v1","modelMap":{"<host-id>":"<endpoint-id>"},"keyIndexes":[1]}}`. An object written directly in `settings.json` is ignored with a warning; the value must be this JSON text. Read only when `CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION='true'` and the prompt carries both a model and a provider; an absent provider keeps the configured endpoint and sends the id as-is. `keyIndexes` lists the 0-based positions in the configured key pool (`CLAUDE_MEM_OPENAI_COMPAT_API_KEY` first, then `CLAUDE_MEM_OPENAI_COMPAT_API_KEYS`) that the mapped endpoint may receive; no other key is sent there. An entry without `keyIndexes` is used only while the pool holds at most one key, and a malformed list ignores the entry. A credential, quota or rate-limit refusal from a mapped endpoint that rotating through its listed keys does not clear discards that batch without cooling the key or pausing sessions on the configured endpoint, and that provider's sessions use the configured endpoint until the worker restarts. `requiresApiKey` is re-evaluated from the mapped URL. Capped at 32 providers and 64 `modelMap` entries per provider; excess is ignored with one warning. A model refusal on the mapped endpoint (a 404 with or without a model marker, or a 400, 401, 403, 410 or 422 whose body names a model in text or a structured code/type and carries no credential or billing complaint; a 410 may name it as deprecated, retired, decommissioned, sunset, or no longer served) sets that id aside and falls back to the configured model on the same endpoint, translated through the same `modelMap` when the map names that fallback id; an id the map does not name is sent verbatim and must be served there. The configured default endpoint must remain configured and usable; the map is an endpoint override, not a provider availability source. Settings file or environment only. |
 | `CLAUDE_MEM_OPENAI_COMPAT_PROFILES` | empty | JSON string mapping operator-defined profile names to `{ "preset"?, "baseUrl"?, "model"?, "keyIndexes"?, "extraBody"? }`. Profiles carry no credentials: an `apiKey`, `api_key`, `token`, or any other unknown field is dropped with a warning that names only the profile. Names are at most 64 characters with no whitespace or control characters; the registry holds at most 32 profiles. Settings file or environment only |
 | `CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE` | empty | Named profile that serves as the primary `openai-compatible` endpoint. Wins over the flat `CLAUDE_MEM_OPENAI_COMPAT_PRESET`, `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL`, and `CLAUDE_MEM_OPENAI_COMPAT_MODEL`; an unknown name warns once and falls back to them. A profile without `keyIndexes` receives the pool only while it holds at most one key. Settings file or environment only |
 | `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_PROFILE` | empty | Named profile used for pre-work failover after the primary profile refuses before doing work. It receives a key only when it names `keyIndexes`: a fallback profile never inherits the primary key, so one that needs a key and names none disables the fallback. Self-failover is refused when it resolves to the primary profile or the same normalized endpoint and key binding. Settings file or environment only |
@@ -245,11 +187,11 @@ hosted worker sends only the single key. The hosted worker never reads
 | `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_PRESET` | empty | Opt-in secondary endpoint preset for pre-work failover. File/env only |
 | `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_BASE_URL` | empty | Opt-in secondary endpoint base URL for pre-work failover. File/env only |
 | `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_MODEL` | empty | Opt-in secondary endpoint model id. File/env only |
-| `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_API_KEY` | empty | Secondary endpoint key (never inherits primary or env keys; `cm_pro_` withheld on non-gateway hosts; masked on GET). File/env only |
+| `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_API_KEY` | empty | Secondary endpoint key (never inherits primary or env keys; masked on GET). File/env only |
 | `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_API_KEYS` | empty | Optional secondary endpoint key pool (masked on GET). File/env only |
 | `CLAUDE_MEM_OPENAI_COMPAT_REASONING` | `''` (= off) | `off` asks the observer to disable reasoning using the preset’s wire format. `on` leaves it to the endpoint |
 | `CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT` | empty | Optional `none`, `low`, `medium`, `high`, `xhigh`, or `max`. An explicit value overrides the observer toggle and the API agent’s preset default. Empty keeps their existing behavior. Summary turns cap a set effort at `low` |
-| `CLAUDE_MEM_OPENAI_COMPAT_EXTRA_BODY` | empty | Optional JSON object merged into `/chat/completions` requests, e.g. `{"chat_template_kwargs":{"enable_thinking":false}}` for Qwen on vLLM. Cannot set protected keys (`model`, `models`, `messages`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens`) and is never sent to `cmem.ai`. Settings file or environment only |
+| `CLAUDE_MEM_OPENAI_COMPAT_EXTRA_BODY` | empty | Optional JSON object merged into `/chat/completions` requests, e.g. `{"chat_template_kwargs":{"enable_thinking":false}}` for Qwen on vLLM. Cannot set protected keys (`model`, `models`, `messages`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens`). Settings file or environment only |
 | `CLAUDE_MEM_OPENAI_COMPAT_API_KEY` | `''` | API key. Also read from `OPENAI_COMPAT_API_KEY` in `~/.claude-mem/.env` |
 | `CLAUDE_MEM_OPENAI_COMPAT_API_KEYS` | `''` | Extra keys for rotation — see [multi-key rotation](/usage/multi-key-rotation) |
 
@@ -336,8 +278,7 @@ default endpoint's key and position 1 is my-gateway's, so my-gateway only ever
 receives its own key. An entry without `keyIndexes` is used only while the pool
 holds at most one key; with more, it is ignored with one warning, so one
 vendor's key is never rotated onto another vendor's endpoint. A malformed
-`keyIndexes` ignores the entry. A mapped cmem gateway takes only one `cm_pro_`
-key (or none), and a `cm_pro_` key never goes to any other host. A mapped
+`keyIndexes` ignores the entry. A mapped
 `http://` URL sends that key pool in clear text, exactly like
 `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL`; use it only for a loopback, private-network
 or otherwise trusted endpoint.
@@ -505,557 +446,6 @@ A remote endpoint that genuinely needs no authentication still works: set
 toward asking for a key because the alternative is a provider that reports
 itself ready and then fails every observation with a 401.
 
-## OrcaRouter
-
-[OrcaRouter](https://www.orcarouter.ai) serves provider-scoped model ids, such
-as `openai/gpt-4o-mini` (the preset's default) or `anthropic/claude-haiku-4.5`,
-behind one `sk-orca-` key. Its model list is public at
-`https://api.orcarouter.ai/v1/models`.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "orcarouter",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "sk-orca-...",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "anthropic/claude-haiku-4.5"
-}
-```
-
-## API Route
-
-[API Route](https://api-route.com) uses the `api-route` preset with an API Route
-key. It has no default model: set `CLAUDE_MEM_OPENAI_COMPAT_MODEL` to an exact
-model id available to your account on `https://global.api-route.com/v1/models`.
-Choose a model served on `/chat/completions`; the id is passed verbatim.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "api-route",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your API Route key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "<your chat-completions model id>"
-}
-```
-
-Alternatively, store the key as `OPENAI_COMPAT_API_KEY` in
-`~/.claude-mem/.env`. Restart the worker after changing the configuration.
-Without a model or key, this provider is unconfigured and dispatch falls
-through to Claude.
-
-## ModelGo
-
-[ModelGo](https://modelgo.ai) exposes OpenAI-compatible chat completions and
-an authenticated model catalog behind one `mgk_` API key. The preset does not
-choose a default model because the logical model names available to each key
-depend on its account policy. List them with `GET https://api.modelgo.ai/v1/models`
-and select one that supports `/chat/completions`.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "modelgo",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "mgk_...",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "<your chat-completions model id>"
-}
-```
-
-Create a key in the [ModelGo console](https://console.modelgo.ai). Alternatively,
-store it as `OPENAI_COMPAT_API_KEY` in `~/.claude-mem/.env`. Restart the worker
-after changing the configuration.
-
-## Opper
-
-[Opper](https://opper.ai) is an EU-hosted gateway with one OpenAI-compatible
-API and one key for 700+ models. Model ids are pooled names such as
-`gpt-5.4-mini` (the preset's default) or `claude-haiku-4-5`, and Opper picks
-the route per request. A `provider/model` id such as `aws/claude-haiku-4-5-eu`
-pins one provider and region. The catalogue is public at
-`https://api.opper.ai/v3/models`, and keys come from
-[platform.opper.ai](https://platform.opper.ai).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "opper",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Opper key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "claude-haiku-4-5"
-}
-```
-
-## Atlas Cloud
-
-[Atlas Cloud](https://www.atlascloud.ai) serves models from DeepSeek, Z.ai,
-Moonshot, Qwen and other vendors behind one OpenAI-compatible API key. Model ids
-are vendor-prefixed, such as `deepseek-ai/deepseek-v4-flash` (the preset's
-default) or `zai-org/glm-5.3`, and are passed verbatim. The model list is public
-at `https://api.atlascloud.ai/v1/models`, and keys come from
-[console.atlascloud.ai](https://console.atlascloud.ai/api-keys).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "atlascloud",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Atlas Cloud key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-ai/deepseek-v4-flash"
-}
-```
-
-## PopNow
-
-[PopNow](https://popnow.ai/api) serves chat models from DeepSeek, Moonshot, Google,
-OpenAI and other vendors behind one OpenAI-compatible API key, billed per token in
-USD. Model ids end in a task suffix, such as `deepseek/v4-flash/chat` (the preset's
-default) or `moonshot/kimi-k3/chat`, and are passed verbatim. The chat model list
-is at `https://api.popnow.ai/v1/models` (it needs the key), and keys come from
-[popnow.ai/api/console/keys](https://popnow.ai/api/console/keys).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "popnow",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your PopNow key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek/v4-flash/chat"
-}
-```
-
-## Runcrate
-
-[Runcrate](https://www.runcrate.ai) is a GPU cloud that also serves open
-models such as DeepSeek V4.1 Flash, GLM-5.3, Qwen3.8 Flash and gpt-oss 120B
-behind one OpenAI-compatible API key. Model ids are vendor-prefixed, such as `deepseek-ai/DeepSeek-V4.1-Flash` (the preset's default) or
-`zai-org/GLM-5.3`, and are passed verbatim. The model list is public at
-`https://api.runcrate.ai/v1/models`, and keys come from
-[the Runcrate dashboard](https://www.runcrate.ai/dashboard/api-keys).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "runcrate",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Runcrate key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
-}
-```
-
-## cheapaimodel
-
-[cheapaimodel](https://cheapaimodel.ai) is a pay-per-token gateway for open
-models such as DeepSeek V4.1 Flash, GLM-5.3 and Kimi K3, plus Grok 4.7, behind
-one OpenAI-compatible API key. Model ids are plain, such as `deepseek-v4-1-flash`
-(the preset's default) or `glm-5.3`, and are passed verbatim. The model list is
-at `https://api.cheapaimodel.ai/v1/models` (it needs the key), and keys come
-from [the cheapaimodel console](https://console.cheapaimodel.ai/keys).
-`glm-5.3` and `glm-5.3-flash` always think and reject `reasoning: { enabled:
-false }` on streamed requests, so set `CLAUDE_MEM_OPENAI_COMPAT_REASONING` to
-`on` to use them. `kimi-k3` only accepts a temperature of 0.6 or 1, so it
-rejects the requests this provider sends; pick another model.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "cheapaimodel",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your cheapaimodel key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-v4-1-flash"
-}
-```
-
-## Obscurify.ai
-
-[Obscurify.ai](https://obscurify.ai) is an OpenAI-compatible API for 200+
-models. Accounts are a random account number with no email, and Obscurify says
-prompts and responses are not stored on its servers. Model ids are
-vendor-prefixed, such as `deepseek/deepseek-v4-flash` (the preset's default) or
-`z-ai/glm-5.3`, and are passed verbatim. The model list is public at
-`https://obscurify.ai/v1/models`, and the key (`sk-obs1_...`) is under "Show API
-Key" on [your account page](https://obscurify.ai/account).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "obscurify-ai",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Obscurify.ai key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek/deepseek-v4-flash"
-}
-```
-
-## Standard Compute
-
-[Standard Compute](https://standardcompute.com) is an OpenAI-compatible API
-gateway that routes requests across open and frontier models behind one key.
-Model ids are vendor-prefixed, such as `deepseek/deepseek-v4-flash` (the
-preset's default) or `z-ai/glm-5.3`, and are passed verbatim. The model list is
-public at `https://api.stdcmpt.com/v1/models`, and keys come from the
-[Standard Compute dashboard](https://standardcompute.com/dashboard/api-keys). For the US
-endpoint, set `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL` to
-`https://us.stdcmpt.com/v1`. Setup notes are in
-[the Standard Compute docs](https://docs.standardcompute.com).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "standardcompute",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Standard Compute key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek/deepseek-v4-flash"
-}
-```
-
-## MartLLM
-
-[MartLLM](https://martllm.com) (formerly UberLLM) serves models from DeepSeek, Z.ai, Moonshot,
-Qwen, Google, Anthropic and others through one OpenAI-compatible key, billed
-from prepaid credit. Model ids are vendor-prefixed, such as
-`deepseek/deepseek-v4.1-flash` (the preset's default) or `z-ai/glm-5.2`, and are
-passed verbatim. The model list is public at
-`https://api.martllm.com/v1/models`, and keys come from the
-[MartLLM dashboard](https://martllm.com/dashboard/keys).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "uberllm",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your MartLLM key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek/deepseek-v4.1-flash"
-}
-```
-
-## HopBase
-
-[HopBase](https://hop-base.com) is a model API gateway that serves Claude, GPT,
-Gemini, DeepSeek, Qwen, GLM and other models through one OpenAI-compatible base
-URL. Model ids are passed verbatim, such as `deepseek-v4.1-flash` (the preset's
-default) or `claude-haiku-5-5`. `GET https://api.hop-base.com/v1/models`, called
-with your key, lists the ids that key can call; keys come from the HopBase
-console, and the [API docs](https://hop-base.com/en/docs) cover the endpoint.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "hopbase",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your HopBase key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-v4.1-flash"
-}
-```
-
-## TrustedRouter
-
-[TrustedRouter](https://trustedrouter.com) is an OpenAI-compatible gateway that
-routes requests across open and frontier model providers behind one key. Model
-ids are vendor-prefixed, such as `deepseek/deepseek-v4-flash` (the preset's
-default, a cheap fixed model suited to high-volume extraction), and are passed
-verbatim. `trustedrouter/auto` is opt-in: it picks a model per request and is
-priced per routed model, up to frontier rates. The model list is public at
-`https://api.trustedrouter.com/v1/models`, and setup notes are in
-[the TrustedRouter docs](https://trustedrouter.com/docs).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "trustedrouter",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your TrustedRouter key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek/deepseek-v4-flash"
-}
-```
-
-## AtmoRouter
-
-[AtmoRouter](https://atmorouter.dev) is a usage-based gateway with an
-OpenAI-compatible Chat Completions endpoint, billed per token from a prepaid
-USD balance. Model ids carry a route prefix, such as `zai/glm-5.3-flash` (the
-preset's default) or `zai/glm-5.3`, and are passed verbatim. The model list is
-public at `https://atmorouter.dev/v1/models`, and keys (`ar-...`) come from
-Dashboard → API Keys in the [AtmoRouter dashboard](https://atmorouter.dev/dashboard).
-Setup notes are in [the AtmoRouter docs](https://atmorouter.dev/docs/quickstart).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "atmorouter",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your AtmoRouter key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "zai/glm-5.3-flash"
-}
-```
-
-## WorldRouter
-
-[WorldRouter](https://www.worldrouter.ai) is an OpenAI-compatible API gateway
-for models from DeepSeek, Anthropic, OpenAI, Google, Moonshot, MiniMax, Zhipu
-and others behind one key. Model ids are unprefixed, such as `deepseek-v4-flash`
-(the preset's default) or `claude-haiku-5-5`, and are passed verbatim. The
-catalog, with prices, is at [worldrouter.ai/models](https://www.worldrouter.ai/models);
-`GET https://inference-api.worldrouter.ai/v1/models` lists the same ids for
-your key. Setup notes are in
-[the WorldRouter quickstart](https://www.worldrouter.ai/docs/quickstart).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "worldrouter",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your WorldRouter key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-v4-flash"
-}
-```
-
-To run extraction on a newer model, set
-`CLAUDE_MEM_OPENAI_COMPAT_MODEL` to `gemini-4-neon`. It costs more per token
-than the default, which matters because extraction runs on every tool use.
-
-## AIGROW
-
-[AIGROW](https://aigrow.gg) sells prepaid API credit for Claude, GPT, Gemini,
-Grok, Qwen and Kimi models on one key, over the OpenAI format at
-`https://aigrow.gg/v1`. Model ids are unprefixed, such as `claude-haiku-5.5`
-(the preset's default) or `gemini-3.8-flash`, and are passed verbatim.
-`GET https://aigrow.gg/v1/models` lists every id with its per-token price and
-needs no key; prices are also at [aigrow.gg/ai-api](https://aigrow.gg/ai-api).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "aigrow",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your AIGROW key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "claude-haiku-5.5"
-}
-```
-
-## Straitly
-
-[Straitly](https://straitly.ai) is an AI gateway: one OpenAI-compatible API key
-for more than 150 models, including Claude, GPT, Gemini, Grok and DeepSeek, at
-`https://api.straitly.ai/v1`. Model ids are passed verbatim, such as
-`deepseek/deepseek-v4-1-flash-1017` (the preset's default) or
-`claude-haiku-5-5`. The model list is at
-[straitly.ai/models](https://straitly.ai/models), and
-`GET https://api.straitly.ai/v1/models` lists every id with no key needed.
-Setup notes are in [the Straitly quickstart](https://straitly.ai/docs/quickstart).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "straitly",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Straitly key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek/deepseek-v4-1-flash-1017"
-}
-```
-
-## TeamoRouter
-
-[TeamoRouter](https://teamorouter.com) is an OpenAI-compatible API gateway for
-GLM, Kimi, DeepSeek, Qwen, Claude, GPT, Gemini and other models behind one key,
-billed per token from a prepaid balance. Model ids are unprefixed, such as
-`glm-5.3-flash` (the preset's default) or `deepseek-v4-flash`, and are passed
-verbatim. `GET https://api.teamorouter.com/v1/models/pricing` lists every id
-with its price and needs no key; keys come from the API Keys page in the
-[TeamoRouter dashboard](https://teamorouter.com/dashboard). Setup notes are in
-[the TeamoRouter docs](https://teamorouter.com/docs).
-
-TeamoRouter's [privacy policy](https://teamorouter.com/privacy) says its
-request-trace system records request and response content, keeps it as long as
-reasonably necessary on servers in Hong Kong, and deletes it on request.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "teamorouter",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your TeamoRouter key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "glm-5.3-flash"
-}
-```
-
-## LLMTR
-
-[LLMTR](https://llmtr.com) is a prepaid OpenAI-compatible gateway for Qwen,
-GLM, MiniMax, Claude, GPT and other models behind one key, at
-`https://llmtr.com/v1`. Model ids carry a vendor prefix, such as
-`qwen/qwen3.8-flash` (the preset's default) or `qwen/qwen3.8-max`, and are
-passed verbatim. `GET https://llmtr.com/v1/models` lists every id and needs
-no key; keys come from the API keys page in the
-[LLMTR dashboard](https://llmtr.com/dashboard/keys). Setup notes are in
-[the LLMTR docs](https://llmtr.com/docs/en/).
-
-LLMTR's [privacy policy](https://llmtr.com/privacy) says prompt and response
-bodies are not permanently written to its usage and billing database. Some
-models run on LLMTR infrastructure in Türkiye; others are forwarded to
-third-party providers, as the [terms](https://llmtr.com/terms) describe.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "llmtr",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your LLMTR key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "qwen/qwen3.8-flash"
-}
-```
-
-## Synap
-
-[Synap](https://synap402.com) is a pay-as-you-go OpenAI-compatible API for
-open-weight models such as Qwen3, Gemma, GLM and DeepSeek behind one key, at
-`https://synap402.com/v1`. Model ids are passed verbatim, such as
-`qwen3-coder-30b` (the preset's default, which the free tier also covers) or
-`qwen/qwen3-30b-a3b-instruct-2507`. `GET https://synap402.com/v1/models` lists
-every id with its price per million tokens and needs no key; keys come from
-the [Synap account page](https://synap402.com/ai/account.html#keys). Setup notes
-are in [the Synap docs](https://synap402.com/docs).
-
-Synap is operated by Linkrra LLC, a Wyoming company, and its
-[terms](https://synap402.com/terms) are governed by Wyoming law. The
-[privacy policy](https://synap402.com/privacy) says prompt and completion text
-of API requests is not retained or used for training. A model whose
-`pricing.basis` in `/v1/models` is `engine` runs on cloud GPUs Synap rents
-and operates (the machines belong to the marketplace hosts that list them); a
-`brokered` model, or an `engine` model while that capacity is short, is served
-by a commercial upstream provider restricted to zero data retention.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "synap",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Synap key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "qwen3-coder-30b"
-}
-```
-
-## Nodecode
-
-[Nodecode](https://nodecode.ai) is a pay-as-you-go OpenAI-compatible API
-serving Cyber v1 (`nodecode-cyber-v1`, 1M context with implicit prompt caching)
-at `https://api.nodecode.ai/v1`. `GET https://api.nodecode.ai/v1/models` lists
-available models and current prices without an API key. Create an `sk-nc-...`
-key on the [Nodecode API keys page](https://nodecode.ai/account/keys); setup
-notes are in the [Nodecode Cyber v1 docs](https://nodecode.ai/docs/cyber).
-
-Nodecode is operated by Foresight Labs in the Netherlands (KvK `97182214`). Its
-public [terms](https://nodecode.ai/terms) and
-[privacy policy](https://nodecode.ai/privacy) document Dutch/EU jurisdiction
-and memory-only zero data retention (prompts and responses are not stored or
-logged; see [zero data retention](https://nodecode.ai/zero-data-retention)).
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "nodecode",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Nodecode sk-nc-... key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "nodecode-cyber-v1"
-}
-```
-
-## RuAPI
-
-[RuAPI](https://www.ruapi.ai) is an OpenAI-compatible API gateway, at
-`https://www.ruapi.ai/v1`. Model ids are unprefixed, such as `deepseek-flash`
-(the preset's default) or `claude-haiku-5-5`, and are passed verbatim. The
-model list is on the [pricing page](https://www.ruapi.ai/pricing?lng=en), and
-`GET https://www.ruapi.ai/v1/models`, called with your key, lists the ids that
-key can call. Keys come from Console → API Keys after you
-[sign up](https://www.ruapi.ai/register?lng=en). Setup notes are in
-[the RuAPI docs](https://docs.ruapi.ai/en).
-
-RuAPI is operated by CYBERBIT PTE. LTD., a Singapore company, and its
-[terms](https://docs.ruapi.ai/en/legal/terms) are governed by Singapore law.
-Requests pass through the gateway to upstream model providers (OpenAI,
-Anthropic, Google, DeepSeek and others), under their own privacy policies.
-Per its [privacy policy](https://docs.ruapi.ai/en/legal/privacy), RuAPI keeps
-request metadata (model, token counts, time, status code) and, by default on
-new accounts, the client IP address, which can be turned off in the console
-settings.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "ruapi",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your RuAPI key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-flash"
-}
-```
-
-## Inference.net
-
-[Inference.net](https://inference.net) is a pay-as-you-go OpenAI-compatible API
-serving open-weight and frontier models behind one key at
-`https://api.inference.net/v1`. Model ids are passed verbatim, such as
-`deepseek-v4.1-flash-1017` (the preset's default, 1.04M context with prompt
-caching), `moonshotai/kimi-k3.1-pro`, or `glm-5.3`.
-`GET https://api.inference.net/v1/models` lists available models with context
-windows and pricing without an API key; see the
-[Inference.net model catalog](https://inference.net/models). Create a key on the
-[Inference.net API keys page](https://inference.net/dashboard/api-keys); setup
-notes are in the [Inference.net docs](https://inference.net/docs).
-
-Inference.net is operated by Inference R&D, Inc. (doing business as
-Inference.net), a US company. Its public
-[terms of service](https://inference.net/terms-of-service) and
-[privacy policy](https://inference.net/privacy-policy) govern API use. The
-privacy policy says Inference.net does not sell or share your data or use it to
-train AI models. Its
-[Zero Data Retention policy](https://inference.net/zero-data-retention/) is off
-until you turn on the ZDR setting in your team settings. With it on, prompts and
-completions are not logged or kept after the request; models hosted by
-third-party providers are excluded.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "inference",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Inference.net API key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "deepseek-v4.1-flash-1017"
-}
-```
-
-## Atlara
-
-[Atlara](https://atlara.ai) is a local-first, OpenAI-compatible AI API. The
-Atlara desktop app runs open models on your own computer, and the same API at
-`https://api.atlara.ai/v1` serves them in the cloud. Model ids are passed
-verbatim, such as `DeepSeek-V4.1-Flash` (the preset's default) or `GLM-5.3`.
-`GET https://api.atlara.ai/v1/model-catalogue` lists every id with its context
-window and prices, no key needed. Keys come from API Keys at
-[cloud.atlara.ai](https://cloud.atlara.ai); setup notes are in
-[the Atlara API docs](https://cloud.atlara.ai/docs).
-
-Atlara is operated by Saara Inc., a Delaware company, and its
-[terms](https://atlara.ai/terms) are governed by Delaware law. Cloud requests
-go to the model providers named in the
-[privacy policy](https://atlara.ai/privacy) (OpenRouter, DeepInfra and others),
-under their own policies; Atlara keeps request metadata (model, token counts,
-timing), not prompt text. Smaller open models can also be served by other
-people's computers on the Atlara network; to keep transcripts on hosted
-providers only, turn off "Other people's machines" under Inference → Routing in
-the dashboard. `DeepSeek-V4.1-Flash` is served by hosted providers either way.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "atlara",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Atlara key>",
-  "CLAUDE_MEM_OPENAI_COMPAT_MODEL": "DeepSeek-V4.1-Flash"
-}
-```
-
-## Cheaper Inference
-
-This preset sends observer inputs, which may include code and tool results,
-to [Cheaper Inference](https://www.cheaperinference.com/docs) and the upstream
-provider serving the model. Keak AI, Inc. (US) may retain request content by
-default. Review the [privacy policy](https://www.cheaperinference.com/legal/privacy)
-and enable zero data retention in Data Protection before the first request
-if your project requires it. That setting can affect model availability and price.
-
-Create a [key](https://www.cheaperinference.com/dashboard/keys) with Run
-inference access. Keep it in your local settings. Observer requests can incur
-charges. The preset uses `gpt-5.4-mini` unless you specify another model.
-
-```json
-{
-  "CLAUDE_MEM_PROVIDER": "openai-compatible",
-  "CLAUDE_MEM_OPENAI_COMPAT_PRESET": "cheaper-inference",
-  "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": "<your Cheaper Inference key>"
-}
-```
-
-When switching from another preset, clear any previous explicit base URL
-and model override. To choose a different model, use the same key to query
-`GET https://api.cheaperinference.com/v1/models` and set
-`CLAUDE_MEM_OPENAI_COMPAT_MODEL` to an ID that supports `/v1/chat/completions`.
-
 ## QwenCloud
 
 [QwenCloud](https://www.qwencloud.com) is the hosted API for the Qwen models.
@@ -1126,7 +516,7 @@ limit, raise `CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS`.
 
 All six failover keys default to empty and are file/environment-only. When configured, `OpenAICompatProvider` hops synchronously (up to 3 hops) across same-endpoint `CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_MODELS` (up to 8 models) and an isolated secondary endpoint (`CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_PRESET`, `_BASE_URL`, `_MODEL`, `_API_KEY`, `_API_KEYS`) **only** on unpaid pre-work refusals (`429`, `401`, quota exhaustion, `ECONNREFUSED`, or model-not-served). Ambiguous failures (HTTP 5xx, timeouts, deadlines), mid-stream output failures, `400` bad requests, context overflows, and exhausted paid-send budgets never hop.
 
-The secondary profile never inherits `CLAUDE_MEM_OPENAI_COMPAT_API_KEY`, `CLAUDE_MEM_OPENAI_COMPAT_API_KEYS`, or `OPENAI_COMPAT_API_KEY`, and `cm_pro_` keys are withheld on non-gateway hosts. Sessions routed through `CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS` remain isolated from global failover targets.
+The secondary profile never inherits `CLAUDE_MEM_OPENAI_COMPAT_API_KEY`, `CLAUDE_MEM_OPENAI_COMPAT_API_KEYS`, or `OPENAI_COMPAT_API_KEY`. Sessions routed through `CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS` remain isolated from global failover targets.
 
 ## Multi-scope cooldowns
 

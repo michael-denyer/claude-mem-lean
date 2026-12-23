@@ -1,5 +1,4 @@
 import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
-import { isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 import {
   buildAnthropicMaxLocalSettings,
   buildHostObserverSettings,
@@ -16,7 +15,6 @@ import { dirname, join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
-import { isPersistedCmemTupleLocked } from '../../shared/openrouter-endpoint.js';
 import { loadClaudeMemEnv, saveClaudeMemEnv } from '../../shared/EnvManager.js';
 import { ensureWorkerStarted, getLastWorkerBootFailure, type WorkerStartResult } from '../../services/worker-spawner.js';
 import { getInstalledPluginPath } from '../../services/integrations/OpenCodeInstaller.js';
@@ -1330,7 +1328,7 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
   const persistedSettings = readPersistedInstallerSettings();
 
   const useSubscriptionAuth = () => {
-    const wrote = mergeSettings(buildAnthropicMaxLocalSettings(persistedSettings));
+    const wrote = mergeSettings(buildAnthropicMaxLocalSettings());
     if (!wrote) {
       p.cancel('Could not save the local Anthropic Max configuration.');
       process.exit(1);
@@ -1401,12 +1399,7 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 
   const existingKey = getSetting(keyEnvName as keyof SettingsDefaults) as string | undefined;
-  const existingOpenRouterBaseUrl = selectedProvider === 'openrouter'
-    ? String(getSetting('CLAUDE_MEM_OPENROUTER_BASE_URL') ?? '')
-    : '';
-  const existingKeyIsCmem = selectedProvider === 'openrouter'
-    && isCmemGatewayUrl(existingOpenRouterBaseUrl);
-  if (existingKey && existingKey.trim().length > 0 && !existingKeyIsCmem) {
+  if (existingKey && existingKey.trim().length > 0) {
     const wrote = mergeSettings({ CLAUDE_MEM_PROVIDER: selectedProvider });
     if (wrote) log.info(`Saved provider=${selectedProvider} to ~/.claude-mem/settings.json`);
     return selectedProvider;
@@ -1792,14 +1785,11 @@ function isPersistedProvider(value: unknown): value is ProviderId {
     || value === 'openrouter' || value === 'openai-compatible';
 }
 
-/** Match the worker's credential lookup, including the saved CMEM gateway tuple lock. */
-function missingProviderKey(provider: ProviderId, persisted: Record<string, unknown>): { keyName: string; cmemGateway: boolean } | null {
+/** Match the worker's credential lookup: the settings key a saved provider still needs, or null. */
+function missingProviderKey(provider: ProviderId, persisted: Record<string, unknown>): string | null {
   if (provider !== 'gemini' && provider !== 'openrouter') return null;
-  const keyName = provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
-  const cmemGateway = provider === 'openrouter'
-    && isPersistedCmemTupleLocked(persisted.CLAUDE_MEM_OPENROUTER_BASE_URL);
-  const hasKey = cmemGateway ? holdsKey(persisted[keyName]) : hasPersonalProviderKey(provider, persisted);
-  return hasKey ? null : { keyName, cmemGateway };
+  if (hasPersonalProviderKey(provider, persisted)) return null;
+  return provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 }
 
 /** An update repairs only the missing credential; it never switches a saved provider on cancellation. */
@@ -1808,9 +1798,6 @@ async function completeUpdateProviderSetup(options: InstallOptions): Promise<voi
   const missing = missingProviderKey(options.provider, readPersistedInstallerSettings());
   if (!missing) return;
   if (!isInteractive) throw new Error('Provider credentials are missing. Run npx claude-mem update in an interactive terminal to finish setup.');
-  if (missing.cmemGateway) {
-    throw new Error('The saved cmem.ai gateway configuration has no key, and this build does not sign in to cmem.ai. Run npx claude-mem install --provider claude, or pick another provider.');
-  }
   log.info(`The configured ${options.provider} provider needs its missing API key to finish setup.`);
   const apiKey = await p.password({
     message: `Paste your ${options.provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key:`,
@@ -1820,8 +1807,8 @@ async function completeUpdateProviderSetup(options: InstallOptions): Promise<voi
   if (p.isCancel(apiKey) || !String(apiKey).trim()) {
     throw new Error('Provider setup cancelled. Your existing provider configuration was kept.');
   }
-  // Keep the endpoint, model, sync account and any custom provider settings.
-  if (!mergeSettings({ [missing.keyName]: String(apiKey).trim() })) {
+  // Keep the endpoint, model and any custom provider settings.
+  if (!mergeSettings({ [missing]: String(apiKey).trim() })) {
     throw new Error('Could not save the missing provider API key.');
   }
 }
@@ -1839,12 +1826,10 @@ export function validateNonInteractiveProvider(
     // so the missing flag now resolves instead of failing.
     //
     // A persisted provider wins: `npx claude-mem update` calls this path with no
-    // options, and defaulting an existing Pro (openrouter) config to claude would
-    // run useSubscriptionAuth() and wipe the Pro setup. A persisted personal
-    // provider still needs a non-empty key, or the install would report success
-    // with a worker that cannot talk to its provider. Unlike the explicit-flag
-    // check below, a cmem gateway URL is accepted here: a persisted Pro config
-    // keeps its memory key in CLAUDE_MEM_OPENROUTER_API_KEY by design.
+    // options, and defaulting an existing openrouter config to claude would run
+    // useSubscriptionAuth() and wipe it. A persisted personal provider still
+    // needs a non-empty key, or the install would report success with a worker
+    // that cannot talk to its provider.
     const persisted = readPersistedInstallerSettings();
     const persistedProvider = persisted.CLAUDE_MEM_PROVIDER;
     if (isPersistedProvider(persistedProvider)) {
@@ -1853,14 +1838,11 @@ export function validateNonInteractiveProvider(
       // no key at all, so there is nothing to validate before keeping them.
       const missing = missingProviderKey(persistedProvider, persisted);
       if (missing) {
-        const { keyName: persistedKeyName, cmemGateway: persistedCmemGateway } = missing;
         installerError(ErrorSeverity.ABORT, {
           component: 'provider-credentials',
           phase: 'non-interactive-validation',
-          cause: new Error(`The configured ${persistedProvider} provider has no API key saved${persistedCmemGateway ? '' : ' or exported'}, so a non-interactive run cannot keep it.`),
-          remediation: persistedCmemGateway
-            ? `Save ${persistedKeyName} in ~/.claude-mem/settings.json (the cmem gateway ignores an exported key), pass --provider claude to switch to your Anthropic plan, or run the installer in an interactive terminal.`
-            : `Save ${persistedKeyName} in ~/.claude-mem/settings.json or export it in the environment, pass --provider claude to switch to your Anthropic plan, or run the installer in an interactive terminal.`,
+          cause: new Error(`The configured ${persistedProvider} provider has no API key saved or exported, so a non-interactive run cannot keep it.`),
+          remediation: `Save ${missing} in ~/.claude-mem/settings.json or export it in the environment, pass --provider claude to switch to your Anthropic plan, or run the installer in an interactive terminal.`,
         }, summary);
       }
       options.provider = persistedProvider;
@@ -1879,9 +1861,7 @@ export function validateNonInteractiveProvider(
     ? 'CLAUDE_MEM_GEMINI_API_KEY'
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
   const key = String(getSetting(keyName as keyof SettingsDefaults) ?? '').trim();
-  const configuredCmemKey = options.provider === 'openrouter'
-    && isCmemGatewayUrl(String(getSetting('CLAUDE_MEM_OPENROUTER_BASE_URL') ?? ''));
-  if (!key || configuredCmemKey) {
+  if (!key) {
     installerError(ErrorSeverity.ABORT, {
       component: 'provider-credentials',
       phase: 'non-interactive-validation',
@@ -2324,7 +2304,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   // An update whose saved provider lost its key repairs only that credential.
   await completeUpdateProviderSetup(options);
   const selectedProvider = await promptProvider(options);
-  const cmemGatewayConfigured = isCmemGatewayUrl(String(getSetting('CLAUDE_MEM_OPENROUTER_BASE_URL') ?? ''));
   if (selectedProvider === 'claude') {
     await promptClaudeModel(options, isInteractive && !(options.update && options.providerSource === 'persisted'));
   }
@@ -2478,9 +2457,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
     `To watch them live, ${firstSuccessOpener}.`,
     ``,
     `Memory injection starts on your second session in a project.`,
-    cmemGatewayConfigured
-      ? `Memory stays in ${styleText('cyan', '~/.claude-mem')} on this machine. Observations are compressed through the cmem.ai gateway.`
-      : `Everything stays in ${styleText('cyan', '~/.claude-mem')} on this machine. claude-mem sends nothing to cmem.ai.`,
+    `Everything stays in ${styleText('cyan', '~/.claude-mem')} on this machine.`,
     ``,
     `${styleText('dim', `Optional: ${'/learn-codebase'} ingests a whole repo up front (~5 min)   ·   How it works: /how-it-works`)}`,
   ];

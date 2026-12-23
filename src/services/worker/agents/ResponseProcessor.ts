@@ -765,7 +765,6 @@ function clearDebtForAnsweredWork(session: ActiveSession): void {
   session.consecutiveResponseStalls = 0;
   session.consecutiveSdkStreamExits = 0;
   session.consecutiveRateLimitResumes = 0;
-  session.consecutiveUnattendedGatewayResumes = 0;
 }
 
 /** finish_reason values that mean the reply hit its output-token cap (OpenAI-style and Gemini). */

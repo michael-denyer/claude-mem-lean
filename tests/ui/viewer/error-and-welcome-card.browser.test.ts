@@ -94,10 +94,7 @@ const appBundle = () => compileBrowserFixture(`
   import { createRoot } from 'react-dom/client';
   import { App } from './src/ui/viewer/App';
   import { setStoredWelcomeDismissed } from './src/ui/viewer/components/WelcomeCard';
-  import { starCountStorageKey } from './src/ui/viewer/hooks/useGitHubStars';
   setStoredWelcomeDismissed(true);
-  // A star count read this minute is kept, so opening the "…" menu never asks GitHub.
-  localStorage.setItem(starCountStorageKey('thedotmack', 'claude-mem'), JSON.stringify({ count: 1, readAt: Date.now() }));
   createRoot(document.getElementById('root')).render(<App />);
   fetch('/ready');
 `);

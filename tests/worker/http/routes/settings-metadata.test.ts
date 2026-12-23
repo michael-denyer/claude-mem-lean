@@ -70,7 +70,7 @@ describe('settings metadata and changes', () => {
   it('metadata exposes install defaults and locked key names only', async () => {
     process.env[key] = '';
     const openRouterCredential = 'test-openrouter-credential';
-    const compatCredential = 'cm_pro_test_key';
+    const compatCredential = 'test-compat-credential';
     writeFileSync(settingsFile, JSON.stringify({
       [geminiKey]: credential,
       [openRouterKey]: openRouterCredential,
@@ -87,7 +87,7 @@ describe('settings metadata and changes', () => {
       expect(metadata.envOverriddenKeys).toContain(key);
       expect(metadata.restartRequiredKeys).toContain('CLAUDE_MEM_BACKUP_ENABLED');
       expect(metadata.configuredSecretKeys).toContain('CLAUDE_MEM_GEMINI_API_KEY');
-      expect(metadata.configuredSecretKeys).not.toContain('CLAUDE_MEM_OPENAI_COMPAT_API_KEY');
+      expect(metadata.configuredSecretKeys).toContain('CLAUDE_MEM_OPENAI_COMPAT_API_KEY');
       const old = await (await fetch(url)).json();
       expect(old.env).toBeUndefined();
       for (const secret of [credential, openRouterCredential, compatCredential]) {

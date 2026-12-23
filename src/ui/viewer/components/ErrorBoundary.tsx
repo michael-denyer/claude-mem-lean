@@ -8,7 +8,7 @@ import { BarFrame } from './Header';
 interface Props {
   children: ReactNode;
   /**
-   * Draws the bar (BarFrame: the mark, My Work's places and Memory) with the card. The outermost
+   * Draws the bar (BarFrame: the mark and Memory) with the card. The outermost
    * boundary needs it, because a crash there takes the real header down with it;
    * the boundary inside the page leaves the real header on screen.
    */
@@ -26,7 +26,7 @@ interface State {
 
 /**
  * One card that says the viewer stopped while drawing and that saved memories
- * are safe, with "Reload the viewer", "Open My Work" and the raw cause folded
+ * are safe, with "Reload the viewer" and the raw cause folded
  * under "Error details" in monospace with Copy details (G17: plain words first,
  * the raw cause only in the fold). It follows the viewer's theme tokens.
  */
@@ -68,7 +68,6 @@ export class ErrorBoundary extends Component<Props, State> {
           <p className="viewer-error-body">{t('Your saved memories are safe. This page hit an error while drawing the list.')}</p>
           <div className="viewer-error-actions">
             <button type="button" className="mem-btn mem-btn--primary" onClick={() => window.location.reload()}>{t('Reload the viewer')}</button>
-            <a className="mem-btn" href="/">{t('Open My Work')}</a>
           </div>
           <div className="viewer-error-details-row">
             <details className="viewer-error-details">

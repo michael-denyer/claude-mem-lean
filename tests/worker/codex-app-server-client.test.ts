@@ -496,8 +496,8 @@ describe('CodexAppServerClient configuration', () => {
       ...proxy,
       PATH: '/usr/bin', HOME: '/home/tester', CODEX_HOME: '/home/tester/.codex', LANG: 'C.UTF-8',
       OPENROUTER_API_KEY: 'secret', OPENAI_API_KEY: 'secret', ANTHROPIC_API_KEY: 'secret',
-      CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_0123456789abcdef01234567',
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/v1',
+      CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-test-key',
+      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://gateway.example/v1',
       SSH_AUTH_SOCK: '/tmp/agent.sock', CUSTOM_TOKEN: 'secret',
     }, '/tmp/claude-mem-private-codex');
 

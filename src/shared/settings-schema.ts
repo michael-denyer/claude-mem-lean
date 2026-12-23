@@ -42,7 +42,7 @@ export const OBSERVER_MAX_OUTPUT_TOKENS_BOUNDS = { min: 256, max: 1_000_000 } as
 export const PROVIDER_LABELS: Record<SelectableProvider, string> = {
   claude: 'Claude',
   gemini: 'Gemini (uses API key)',
-  openrouter: 'OpenRouter / claude-mem observer',
+  openrouter: 'OpenRouter',
   codex: 'Codex (uses your ChatGPT subscription)',
   'openai-compatible': 'OpenAI-compatible endpoint',
 };
@@ -113,7 +113,7 @@ export const SETTINGS_SCHEMA = {
   CLAUDE_MEM_OBSERVER_ENABLED: field('record-and-summarize', 'Memory capture',
     'Generate new observations and session summaries with the selected AI provider. Turn this off to stop those capture calls; existing memories, search, and SessionStart context remain available.', boolean),
   CLAUDE_MEM_PROVIDER: field('record-and-summarize', 'AI Provider',
-    'Choose the provider that generates observations: Claude (via Agent SDK), Gemini (via REST API), OpenRouter (also used by the claude-mem observer), Codex (your ChatGPT subscription), or any OpenAI-compatible endpoint', { kind: 'select', options: SELECTABLE_PROVIDERS.map(value => ({ value, label: PROVIDER_LABELS[value] })) }),
+    'Choose the provider that generates observations: Claude (via Agent SDK), Gemini (via REST API), OpenRouter, Codex (your ChatGPT subscription), or any OpenAI-compatible endpoint', { kind: 'select', options: SELECTABLE_PROVIDERS.map(value => ({ value, label: PROVIDER_LABELS[value] })) }),
   CLAUDE_MEM_PROVIDER_BY_SOURCE: field('record-and-summarize', "Provider by source",
     "Map session sources to providers in JSON. Leave blank to use the selected provider for every source.", text),
   CLAUDE_MEM_MODEL: field('record-and-summarize', 'Claude Model',

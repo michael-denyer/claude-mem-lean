@@ -18,28 +18,18 @@ import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/Set
 
 const OPENROUTER_AUTH_METHOD_LABELS: Record<OpenRouterEndpointClass, string> = {
   openrouter: 'OpenRouter API key',
-  cmem: 'cmem.ai gateway',
   custom: 'Custom OpenRouter-compatible API key',
 };
 
 export function describeObserverAuthMethod(provider: string, settings?: SettingsDefaults): string {
   const resolved = settings ?? SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
-  // A caller that passes settings already chose the values to name. Reading the
-  // on-disk file here would let a persisted cmem tuple override that, and the
-  // unit tests would depend on whatever settings.json this machine has.
-  const persistedBaseUrl = settings
-    ? ''
-    : SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH, false).CLAUDE_MEM_OPENROUTER_BASE_URL;
   switch (provider) {
     case 'codex':
       return 'Codex CLI subscription';
     case 'gemini':
       return 'Gemini API key';
     case 'openrouter': {
-      const effectiveBaseUrl = resolveEffectiveOpenRouterBaseUrl(
-        persistedBaseUrl,
-        resolved.CLAUDE_MEM_OPENROUTER_BASE_URL,
-      );
+      const effectiveBaseUrl = resolveEffectiveOpenRouterBaseUrl(resolved.CLAUDE_MEM_OPENROUTER_BASE_URL);
       return OPENROUTER_AUTH_METHOD_LABELS[configuredOpenRouterEndpointClass(effectiveBaseUrl)];
     }
     case 'openai-compatible': {

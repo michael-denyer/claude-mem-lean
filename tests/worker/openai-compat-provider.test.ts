@@ -123,37 +123,14 @@ describe('resolveOpenAICompatConfig', () => {
 
   it.each([
     ['nvidia-nim', NIM_BASE, 'nvidia/nemotron-3.5-lightning-30b-a3b'],
-    ['api-route', 'https://global.api-route.com/v1', ''],
-    ['atlascloud', 'https://api.atlascloud.ai/v1', 'deepseek-ai/deepseek-v4-flash'],
-    ['atmorouter', 'https://atmorouter.dev/v1', 'zai/glm-5.3-flash'],
-    ['cheapaimodel', 'https://api.cheapaimodel.ai/v1', 'deepseek-v4-1-flash'],
-    ['hopbase', 'https://api.hop-base.com/v1', 'deepseek-v4.1-flash'],
+    ['deepseek', 'https://api.deepseek.com/v1', 'deepseek-chat'],
+    ['groq', 'https://api.groq.com/openai/v1', ''],
     ['iflytek', 'https://maas-api.cn-huabei-1.xf-yun.com/v2', 'spark-x2.5'],
     ['minimax', 'https://api.minimax.io/v1', 'MiniMax-M3'],
     ['minimax-cn', 'https://api.minimaxi.com/v1', 'MiniMax-M3'],
-    ['modelgo', 'https://api.modelgo.ai/v1', ''],
-    ['obscurify-ai', 'https://obscurify.ai/v1', 'deepseek/deepseek-v4-flash'],
     ['opencode-go', 'https://opencode.ai/inference/go/openai/v1', 'kimi-k3'],
     ['opencode-zen', 'https://opencode.ai/inference/openai/v1', ''],
-    ['opper', 'https://api.opper.ai/v3/compat', 'gpt-5.4-mini'],
-    ['orcarouter', 'https://api.orcarouter.ai/v1', 'openai/gpt-4o-mini'],
-    ['popnow', 'https://api.popnow.ai/v1', 'deepseek/v4-flash/chat'],
-    ['runcrate', 'https://api.runcrate.ai/v1', 'deepseek-ai/DeepSeek-V4.1-Flash'],
-    ['standardcompute', 'https://api.stdcmpt.com/v1', 'deepseek/deepseek-v4-flash'],
-    ['trustedrouter', 'https://api.trustedrouter.com/v1', 'deepseek/deepseek-v4-flash'],
-    ['uberllm', 'https://api.martllm.com/v1', 'deepseek/deepseek-v4.1-flash'],
-    ['worldrouter', 'https://inference-api.worldrouter.ai/v1', 'deepseek-v4-flash'],
-    ['aigrow', 'https://aigrow.gg/v1', 'claude-haiku-5.5'],
-    ['straitly', 'https://api.straitly.ai/v1', 'deepseek/deepseek-v4-1-flash-1017'],
-    ['teamorouter', 'https://api.teamorouter.com/v1', 'glm-5.3-flash'],
-    ['llmtr', 'https://llmtr.com/v1', 'qwen/qwen3.8-flash'],
-    ['synap', 'https://synap402.com/v1', 'qwen3-coder-30b'],
     ['qwencloud', 'https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1', 'qwen3.8-flash'],
-    ['nodecode', 'https://api.nodecode.ai/v1', 'nodecode-cyber-v1'],
-    ['ruapi', 'https://www.ruapi.ai/v1', 'deepseek-flash'],
-    ['inference', 'https://api.inference.net/v1', 'deepseek-v4.1-flash-1017'],
-    ['cheaper-inference', 'https://api.cheaperinference.com/v1', 'gpt-5.4-mini'],
-    ['atlara', 'https://api.atlara.ai/v1', 'DeepSeek-V4.1-Flash'],
   ])('resolves %s with its hosted endpoint and default model', (id, baseUrl, defaultModel) => {
     process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = id;
     process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'fixture-preset-key';
@@ -190,7 +167,7 @@ describe('resolveOpenAICompatConfig', () => {
   });
 
   it('sends a resolved preset with bearer auth and no attribution headers', async () => {
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'atlascloud';
+    process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'deepseek';
     process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'fixture-preset-key';
     process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEYS = '';
     process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = '';
@@ -204,12 +181,12 @@ describe('resolveOpenAICompatConfig', () => {
       }).query([{ role: 'user', content: 'observe' }], resolveOpenAICompatConfig());
 
       const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe('https://api.atlascloud.ai/v1/chat/completions');
+      expect(url).toBe('https://api.deepseek.com/v1/chat/completions');
       const headers = init.headers as Record<string, string>;
       expect(headers.Authorization).toBe('Bearer fixture-preset-key');
       expect(headers['HTTP-Referer']).toBeUndefined();
       expect(headers['X-Title']).toBeUndefined();
-      expect(JSON.parse(String(init.body)).model).toBe('deepseek-ai/deepseek-v4-flash');
+      expect(JSON.parse(String(init.body)).model).toBe('deepseek-chat');
     } finally {
       fetchSpy.mockRestore();
     }
@@ -1341,10 +1318,10 @@ describe('observer model resolution from the host config', () => {
       refusal.mockRestore();
     }
 
-    // `custom` has no preset default; `api-route` is an explicit default-less
+    // `custom` has no preset default; `groq` is an explicit default-less
     // preset (the shape PR3's override setting produces). Neither can be
     // "exhausted by refusals" of a configured model.
-    for (const preset of ['custom', 'api-route']) {
+    for (const preset of ['custom', 'groq']) {
       process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = preset;
       const after = hostConfig();
       expect(after.model).toBe('');
@@ -3105,64 +3082,6 @@ describe('200 error envelopes are classified by what they report', () => {
 
   it('keeps an unrelated 200 envelope unrecoverable', () => {
     expect(classify({ code: 200, message: 'something else' }).kind).toBe('unrecoverable');
-  });
-});
-
-/**
- * #4276's key lock covers every provider: an account-owned cm_pro_ key never
- * leaves for a third-party endpoint, and the gateway never gets another key.
- */
-describe('openai-compatible keys go through the cmem key lock', () => {
-  const LOCK_ENV_KEYS = [...ENV_KEYS, 'CMEM_PRO_ORIGIN'];
-  let savedEnv: Record<string, string | undefined>;
-
-  beforeEach(() => {
-    savedEnv = {};
-    for (const key of LOCK_ENV_KEYS) {
-      savedEnv[key] = process.env[key];
-      delete process.env[key];
-    }
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEYS = '';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_MODEL = 'm';
-  });
-
-  afterEach(() => {
-    resetRefusedHostModelsForTesting();
-    resetServedModelsForTesting();
-    resetSessionEndpointRoutingForTesting();
-    for (const key of LOCK_ENV_KEYS) {
-      if (savedEnv[key] === undefined) delete process.env[key];
-      else process.env[key] = savedEnv[key];
-    }
-  });
-
-  it('withholds a cm_pro_ key from a third-party endpoint', () => {
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'nvidia-nim';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = '';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'cm_pro_0123456789abcdef01234567';
-
-    const config = resolveOpenAICompatConfig();
-    expect(config.apiKey).toBe('');
-    expect(config.apiKeys).toEqual([]);
-    expect(isOpenAICompatAvailable()).toBe(false);
-  });
-
-  it('drops a cm_pro_ key pasted into the rotation list and keeps the endpoint keys', () => {
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'nvidia-nim';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = '';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'nvapi-1';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEYS = 'cm_pro_0123456789abcdef01234567, nvapi-2';
-
-    expect(resolveOpenAICompatConfig().apiKeys).toEqual(['nvapi-1', 'nvapi-2']);
-  });
-
-  it('never sends a personal key to the cmem gateway', () => {
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'custom';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = 'https://cmem.ai/api/inference/v1';
-    process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'nvapi-personal';
-
-    expect(resolveOpenAICompatConfig().apiKeys).toEqual([]);
-    expect(isOpenAICompatAvailable()).toBe(false);
   });
 });
 

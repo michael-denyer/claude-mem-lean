@@ -17,7 +17,6 @@ Declarative Orca v2 plugin (`orca-plugin.json`) that adds the Claude-Mem memory 
 
 - **Host setting, not a plugin default:** `mcp-host-config.json` is a suggested Orca host setting. Installing `orca-plugin.json` does not by itself turn the server off for new workspaces. Enable or disable it in Orca Settings → MCP Servers.
 - **Local-first storage:** Observations and search indexes are stored locally on your machine in SQLite (`~/.claude-mem/`). No credentials or API keys are included in this manifest.
-- **No cloud sync unless configured by you:** Cloud sync is disabled unless you explicitly sign in and configure sync tokens in your own environment.
 - **No background worker code:** This plugin uses `"execution": "declarative"` and requests zero host worker capabilities (`capabilities` omitted).
 
 ## Local Validation

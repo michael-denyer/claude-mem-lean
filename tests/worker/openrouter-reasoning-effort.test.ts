@@ -18,9 +18,9 @@ import { logger } from '../../src/utils/logger.js';
 import { OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT } from '../../src/services/worker/reasoning-budget.js';
 
 // CLAUDE_MEM_OPENROUTER_REASONING_EFFORT (#3001, #2995): a typed reasoning
-// control for openrouter.ai. Unset disables reasoning on openrouter.ai and the
-// cmem gateway. A typed effort never reaches a custom gateway or the cmem
-// gateway, and never overrides a wrap-up's own control.
+// control for openrouter.ai. Unset disables reasoning on openrouter.ai. A typed
+// effort never reaches a custom gateway, and never overrides a wrap-up's own
+// control.
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const base = {
@@ -31,10 +31,8 @@ const base = {
 };
 
 describe('buildOpenRouterRequestBody reasoning effort', () => {
-  it('disables reasoning on openrouter.ai and the cmem gateway when unset, and leaves a custom gateway alone', () => {
+  it('disables reasoning on openrouter.ai when unset, and leaves a custom gateway alone', () => {
     expect(buildOpenRouterRequestBody({ ...base, apiUrl: OPENROUTER_URL }).reasoning).toEqual({ enabled: false });
-    expect(buildOpenRouterRequestBody({ ...base, apiUrl: 'https://cmem.ai/api/inference/v1/chat/completions' }).reasoning)
-      .toEqual({ enabled: false });
     expect(buildOpenRouterRequestBody({ ...base, apiUrl: 'https://api.deepseek.com/chat/completions' }).reasoning)
       .toBeUndefined();
   });
@@ -47,11 +45,9 @@ describe('buildOpenRouterRequestBody reasoning effort', () => {
     expect(OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT).toEqual({ minimal: 455, low: 1024, medium: 4096, high: 16384 });
   });
 
-  it('sends a typed effort to openrouter.ai only; cmem stays reasoning-off and a custom gateway stays unset', () => {
+  it('never sends a typed effort to a custom gateway', () => {
     expect(buildOpenRouterRequestBody({ ...base, apiUrl: 'https://api.deepseek.com/chat/completions', reasoningEffort: 'low' }).reasoning)
       .toBeUndefined();
-    expect(buildOpenRouterRequestBody({ ...base, apiUrl: 'https://cmem.ai/api/inference/v1/chat/completions', reasoningEffort: 'low' }).reasoning)
-      .toEqual({ enabled: false });
   });
 
   it('wins over a reasoning field in CLAUDE_MEM_OPENROUTER_EXTRA_BODY, keeping the rest of it', () => {
@@ -82,11 +78,9 @@ describe('buildOpenRouterRequestBody reasoning effort', () => {
 
   it('asks a field condensation for an answer instead of reasoning, over the effort setting', () => {
     const label = { kind: 'field_compression' as const, sessionId: 'session-1' };
-    for (const apiUrl of [OPENROUTER_URL, 'https://cmem.ai/api/inference/v1/chat/completions']) {
-      const body = buildOpenRouterRequestBody({ ...base, apiUrl, label, reasoningEffort: 'high' });
-      expect(body.reasoning).toEqual({ enabled: false });
-      expect(body.response_format).toEqual({ type: 'text' });
-    }
+    const body = buildOpenRouterRequestBody({ ...base, apiUrl: OPENROUTER_URL, label, reasoningEffort: 'high' });
+    expect(body.reasoning).toEqual({ enabled: false });
+    expect(body.response_format).toEqual({ type: 'text' });
     const observation = buildOpenRouterRequestBody({
       ...base, apiUrl: OPENROUTER_URL, label: { kind: 'observation', sessionId: 'session-1' }, reasoningEffort: 'high',
     });
@@ -175,7 +169,6 @@ describe('reasoning gets its own budget, separate from the answer', () => {
     const cases = [
       { apiUrl: OPENROUTER_URL },
       { apiUrl: OPENROUTER_URL, reasoningEffort: 'none' as const },
-      { apiUrl: 'https://cmem.ai/api/inference/v1/chat/completions', reasoningEffort: 'high' as const },
       { apiUrl: 'https://api.deepseek.com/chat/completions', reasoningEffort: 'high' as const },
       { apiUrl: OPENROUTER_URL, reasoningEffort: 'high' as const, plainText: true },
       { apiUrl: OPENROUTER_URL, reasoningEffort: 'high' as const, label: { kind: 'field_compression' as const, sessionId: 's' } },
@@ -209,7 +202,6 @@ describe('resolveOpenRouterConfig reads the reasoning effort', () => {
     'CLAUDE_MEM_OPENROUTER_REASONING_EFFORT',
     'OPENROUTER_BASE_URL',
     'CLAUDE_MEM_ENV_FILE',
-    'CMEM_PRO_ORIGIN',
   ];
   let tempDir: string;
   let settingsPath: string;
@@ -254,16 +246,6 @@ describe('resolveOpenRouterConfig reads the reasoning effort', () => {
       warn.mockRestore();
     }
   });
-
-  it('attaches nothing for the cmem gateway tuple', () => {
-    writeSettings({
-      CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_0123456789abcdef01234567',
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-      CLAUDE_MEM_OPENROUTER_MODEL: 'cmem-observer',
-      CLAUDE_MEM_OPENROUTER_REASONING_EFFORT: 'none',
-    });
-    expect(resolveOpenRouterConfig(settingsPath).reasoningEffort).toBeUndefined();
-  });
 });
 
 describe('the viewer reasoning-effort select', () => {
@@ -271,12 +253,6 @@ describe('the viewer reasoning-effort select', () => {
     const field = SETTINGS_SCHEMA.CLAUDE_MEM_OPENROUTER_REASONING_EFFORT;
     if (field.kind !== 'select') throw new Error('Expected a reasoning effort select');
     expect(field.options.map(option => option.value)).toEqual(['', ...OPENROUTER_REASONING_EFFORTS]);
-  });
-
-  it('is hidden for the claude-mem observer, which sets its own reasoning policy', () => {
-    const settings = { CLAUDE_MEM_PROVIDER: 'openrouter', CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1' };
-    expect(settingVisible('CLAUDE_MEM_OPENROUTER_REASONING_EFFORT', settings)).toBe(false);
-    expect(settingVisible('CLAUDE_MEM_OPENROUTER_REASONING_EFFORT', { ...settings, CLAUDE_MEM_OPENROUTER_BASE_URL: '' })).toBe(true);
   });
 });
 

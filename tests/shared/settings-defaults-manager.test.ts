@@ -80,7 +80,7 @@ describe('SettingsDefaultsManager', () => {
     expect(SettingsDefaultsManager.loadFromFile(settingsPath)).toMatchObject(defaults);
   });
 
-  it('ships deliverables capture off: the lean fork has no My Work to read the copies', () => {
+  it('ships deliverables capture off', () => {
     expect(SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_DELIVERABLES_ENABLED).toBe('false');
   });
 
@@ -733,7 +733,6 @@ describe('SettingsDefaultsManager', () => {
     describe('retired OpenRouter default model migration', () => {
       const RETIRED = 'xiaomi/mimo-v2-flash:free';
       const CURRENT = SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_OPENROUTER_MODEL;
-      const CMEM_GATEWAY = 'https://cmem.ai/api/inference/v1';
 
       function migrationWarnings(warnings: string[]): string[] {
         return warnings.filter((line) => line.includes('retired default'));
@@ -799,26 +798,6 @@ describe('SettingsDefaultsManager', () => {
         expect(migrationWarnings(second.warnings)).toEqual([]);
       });
 
-      it('never touches a cmem gateway tuple', () => {
-        // A real gateway tuple (cmem-observer) and the retired id behind the
-        // gateway URL: the base-URL gate alone must keep both unwritten.
-        for (const model of ['cmem-observer', RETIRED]) {
-          const raw = JSON.stringify({
-            CLAUDE_MEM_PROVIDER: 'openrouter',
-            CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_test_key_value',
-            CLAUDE_MEM_OPENROUTER_BASE_URL: CMEM_GATEWAY,
-            CLAUDE_MEM_OPENROUTER_MODEL: model,
-          });
-          writeFileSync(settingsPath, raw);
-
-          const { value, warnings } = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, false));
-
-          expect(value.CLAUDE_MEM_OPENROUTER_MODEL).toBe(model);
-          expect(readFileSync(settingsPath, 'utf-8')).toBe(raw);
-          expect(migrationWarnings(warnings)).toEqual([]);
-        }
-      });
-
       it.each([
         'https://api.deepseek.com',
         'http://localhost:1234/v1',
@@ -873,9 +852,8 @@ describe('SettingsDefaultsManager', () => {
     // observer request (#4278) and the oversized-field condensation pass, both
     // sent to the same backend. Every settings.json seeded while 30000 was the
     // default holds it on disk, and a persisted value wins over DEFAULTS, so a
-    // raised default would never reach those installs. The cmem.ai gateway's
-    // normal tail runs past 30s, and an abandoned request can still be billed
-    // upstream.
+    // raised default would never reach those installs. A slow
+    // backend can run past 30s, and an abandoned request can still be billed.
     describe.each([
       ['CLAUDE_MEM_LLM_TIMEOUT_MS'],
       ['CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS'],

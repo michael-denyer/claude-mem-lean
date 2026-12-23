@@ -14,7 +14,7 @@ The OpenHands CLI is not covered: its [install page](https://docs.openhands.dev/
 - Agent Canvas on a **local** backend, with a model configured in its own LLM settings. On a cloud backend, stdio servers start inside the conversation sandbox, where your local worker is not reachable.
 - A Claude-Mem worker. Without `CLAUDE_MEM_WORKER_URL`, the MCP server tries to start a local worker when it is not running. If you set `CLAUDE_MEM_WORKER_URL`, auto-start is off, so start that worker yourself first.
 - Node.js and the absolute path to Claude-Mem's `plugin/scripts/mcp-server.cjs`. A marketplace plugin install usually keeps it at `~/.claude/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs`; use the path that exists on your machine, written out in full.
-- No CMEM Pro account, and no Claude-Mem credentials to enter in Agent Canvas: this connection talks to your local worker. Agent Canvas still needs its own model settings.
+- No Claude-Mem credentials to enter in Agent Canvas: this connection talks to your local worker. Agent Canvas still needs its own model settings.
 
 ## Connect
 
@@ -50,7 +50,7 @@ Agent Canvas rejected an argument that the tool's schema does not declare, so ma
 ## Data and access
 
 - Recalled memory becomes part of the Agent Canvas conversation, so it is sent to whichever model provider that conversation uses.
-- `save_memory` writes to your local worker. What happens to saved memory afterwards follows your existing Claude-Mem settings, such as cloud sync if you turned it on.
+- `save_memory` writes to your local worker. What happens to saved memory afterwards follows your existing Claude-Mem settings.
 - Project arguments restrict the query; they are not a multi-user authorization boundary. This local MCP connection can use the tools and data available to the worker owner.
 - To stop it, disable or delete the server as described in [Disconnect](#disconnect).
 

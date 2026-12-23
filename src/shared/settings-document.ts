@@ -18,7 +18,7 @@ export type SettingsDocumentResult = {
 };
 
 /**
- * settings.json carries secrets (API keys, the CMEM Pro setup token, sync
+ * settings.json carries secrets (API keys and
  * tokens), so every write creates it owner-only from the first byte.
  */
 const SETTINGS_FILE_MODE = 0o600;

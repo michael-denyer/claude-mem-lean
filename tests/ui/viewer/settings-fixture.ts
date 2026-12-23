@@ -14,15 +14,13 @@ export const SETTINGS_START_HASH = settingsHash('next-session');
  * The settings and preview pages wired as App wires them: useSettings, the draft held above both pages
  * (useSettingsDraft, called before the page's own hashchange listener as in App), Memory's bar with its "…" menu going
  * through the draft's requestLeave, and a page switch on the address. Any other address draws `#left-settings` with the
- * view's name, so a test can see that the settings were left. A star count read this minute is kept, so opening the
- * menu never asks GitHub.
+ * view's name, so a test can see that the settings were left.
  */
 export function compileSettingsFixture(script = "fetch('/ready');"): string {
   return compileBrowserFixture(`
     import React, { useEffect, useState } from 'react';
     import { createRoot } from 'react-dom/client';
     import { Header } from './src/ui/viewer/components/Header';
-    import { starCountStorageKey } from './src/ui/viewer/hooks/useGitHubStars';
     import { SettingsPage } from './src/ui/viewer/components/ContextSettingsModal';
     import { ContextPreviewPage } from './src/ui/viewer/components/ContextPreviewPage';
     import { useSettings } from './src/ui/viewer/hooks/useSettings';
@@ -31,7 +29,6 @@ export function compileSettingsFixture(script = "fetch('/ready');"): string {
     window.timelineProjects = [];
     // The pages ask in the page; the browser's own confirm box must never open.
     window.confirm = () => { throw new Error('window.confirm was called'); };
-    localStorage.setItem(starCountStorageKey('thedotmack', 'claude-mem'), JSON.stringify({ count: 1, readAt: Date.now() }));
     function Page({ route, state, draft }) {
       if (route.view === 'settings') {
         return <SettingsPage route={route} settings={state.settings} isLoaded={state.isLoaded} loadError={state.loadError}

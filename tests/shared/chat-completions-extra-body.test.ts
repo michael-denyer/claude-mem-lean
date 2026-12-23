@@ -15,7 +15,6 @@ import {
   withOpenRouterExtraBody,
 } from '../../src/shared/openrouter-extra-body.js';
 
-const GATEWAY_URL = 'https://cmem.ai/api/inference/v1/chat/completions';
 const CUSTOM_URL = 'https://api.deepseek.com/v1/chat/completions';
 
 describe('parseChatCompletionsExtraBody', () => {
@@ -128,15 +127,6 @@ describe('withChatCompletionsExtraBody', () => {
     expect(result.reasoning_effort).toBeUndefined();
     expect(result.response_format).toBeUndefined();
     expect(result.chat_template_kwargs).toEqual({ enable_thinking: false });
-  });
-
-  it('drops all extra fields on cmem.ai URLs', () => {
-    const result = withChatCompletionsExtraBody(
-      baseBody,
-      { chat_template_kwargs: { enable_thinking: false }, top_p: 0.9 },
-      GATEWAY_URL,
-    );
-    expect(result).toEqual(baseBody);
   });
 });
 

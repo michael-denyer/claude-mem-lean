@@ -3,20 +3,16 @@
  * OpenAI-compatible endpoint) answering claude-mem's step questions over chat
  * completions.
  *
- * It exists for one reason. A My Work refresh on an install that chose
- * OpenRouter used to fall through to the local Claude Code CLI, and that CLI
- * spends the owner's Anthropic subscription — the account the owner routed
- * away from on purpose. A background job spending another account's quota is
- * not something the owner asked for.
+ * It exists for one reason. On an install that chose OpenRouter, falling
+ * through to the local Claude Code CLI spends the owner's Anthropic
+ * subscription, the account the owner routed away from on purpose.
  *
  * The agent never starts a subprocess, so it never builds the worker's
  * isolated environment and never injects a Claude Code OAuth token. Its
  * requests carry the provider's own key and nothing else, and a refusal from
  * the provider (401, 429) fails the step instead of moving the work to Claude.
  *
- * The endpoint, key and model come from the providers' own resolvers, so the
- * rules that keep a key with the URL it belongs to (cmem.ai gateway keys,
- * personal keys) hold here too.
+ * The endpoint, key and model come from the providers' own resolvers.
  */
 
 import { randomUUID } from 'crypto';
@@ -60,9 +56,6 @@ export interface ApiTargetResolution {
   reason: string;
 }
 
-/** 'cmem' is the legacy spelling of the hosted gateway, which is OpenRouter-shaped. */
-const OPENROUTER_PROVIDERS = new Set(['openrouter', 'cmem']);
-
 /**
  * A provider refusal, carrying the HTTP status the endpoint answered with.
  *
@@ -88,7 +81,7 @@ export class ApiProviderError extends Error {
 export function resolveSelectedApiProvider(settingsPath: string = paths.settings()): ApiProviderId | null {
   const settings = SettingsDefaultsManager.loadFromFile(settingsPath);
   const provider = String(settings.CLAUDE_MEM_PROVIDER ?? '').trim();
-  if (OPENROUTER_PROVIDERS.has(provider)) return 'openrouter';
+  if (provider === 'openrouter') return 'openrouter';
   if (provider === 'openai-compatible') return 'openai-compatible';
   return null;
 }
@@ -105,7 +98,7 @@ export function resolveApiTarget(settingsPath: string = paths.settings(), select
   const { extraBody, warning } = parseChatCompletionsExtraBody(settings.CLAUDE_MEM_API_AGENT_EXTRA_BODY, 'CLAUDE_MEM_API_AGENT_EXTRA_BODY');
   if (warning) logger.warn('WORKER', warning);
   const extra = extraBody ? { extraBody } : {};
-  if (OPENROUTER_PROVIDERS.has(provider)) {
+  if (provider === 'openrouter') {
     const config = resolveOpenRouterConfig(settingsPath);
     if (!config.apiUrl) return { target: null, reason: `CLAUDE_MEM_PROVIDER is ${provider}, but no endpoint is configured.` };
     if (!config.apiKey) return { target: null, reason: `CLAUDE_MEM_PROVIDER is ${provider}, but no API key is configured.` };
@@ -242,7 +235,7 @@ export async function askApiTarget(target: ApiTarget, prompt: string, options: A
         { role: 'system', content: options.systemPrompt?.trim() || SYSTEM_PROMPT },
         { role: 'user', content: prompt },
       ],
-    }, extraBody, target.url, true)),
+    }, extraBody, true)),
   });
 
   // One original send plus at most one retry per refusal kind: temperature, the reasoning field, the token field,

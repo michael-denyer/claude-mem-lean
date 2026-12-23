@@ -13,7 +13,6 @@ import {
 } from '../../src/services/worker/reasoning-budget.js';
 import { SettingsDefaultsManager } from '../../src/shared/SettingsDefaultsManager.js';
 
-const CMEM_GATEWAY_BASE_URL = 'https://cmem.ai/api/inference/v1';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -342,27 +341,5 @@ describe('OpenRouterProvider chat-completions parity', () => {
     } finally {
       global.fetch = originalFetch;
     }
-  });
-
-  it('preserves cmem.ai gateway key lock and extraBody exclusion', () => {
-    const defaults = SettingsDefaultsManager.getAllDefaults();
-    const persisted = {
-      ...defaults,
-      CLAUDE_MEM_OPENROUTER_BASE_URL: CMEM_GATEWAY_BASE_URL,
-      CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-personal-key',
-    };
-    const resolved = resolveOpenRouterConfigFromSettings(persisted, persisted);
-    expect(resolved.apiKey).toBe('');
-
-    const body = buildOpenRouterRequestBody({
-      model: 'cmem-observer',
-      fallbackModels: [],
-      messages: [{ role: 'user', content: 'hello' }],
-      apiUrl: `${CMEM_GATEWAY_BASE_URL}/chat/completions`,
-      extraBody: { temperature: 0.9, custom_field: true },
-    });
-    expect(body.temperature).toBe(0.3);
-    expect('custom_field' in body).toBe(false);
-    expect(body.reasoning).toEqual({ enabled: false });
   });
 });

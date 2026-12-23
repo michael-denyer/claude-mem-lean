@@ -476,8 +476,7 @@ or a chain that ends on a `~` id resolves to `model_unresolved`.
 A local `CLAUDE_MEM_OPENROUTER_MODEL` with fallbacks qualifies only when the
 primary and every fallback qualify, because OpenRouter may route to any of
 them. Local direct OpenRouter clients qualify their own configured model.
-Local clients pointed at the cmem gateway use only the gateway capability
-response, because the server overrides the client model. Any other base URL is
+Any other base URL is
 unsupported in v1 and never receives images.
 
 Catalog cache: `GET https://openrouter.ai/api/v1/models` is fetched with one
@@ -497,101 +496,6 @@ deferred:
 
 v1 never re-calls a model automatically to inspect deferred images.
 Fixture: `capability.json` `qualification_cases`.
-
-### Pro gateway capability endpoint
-
-`GET /api/inference/v1/capabilities` uses the same authentication as chat
-completions:
-
-- A `cm_pro_` bearer checked with `bearerFrom`.
-- A `pro_users` lookup.
-- `isProActive`.
-- The same rate-limit bucket.
-
-Failures return the existing gateway error envelope (`key_invalid` 401,
-`subscription_inactive` 402, `rate_limited` 429). Success is HTTP 200 with
-`PRIVATE_HEADERS` and exactly these keys:
-
-```json
-{"version":1,"requested_model":"<server-selected observer model>","resolved_model":"<concrete id or null>",
- "supports_image_input":true,"reason":null,
- "bounds":{"max_images_per_request":4,"max_image_decoded_bytes":262144,
-  "max_aggregate_image_decoded_bytes":1048576,"max_aggregate_image_data_url_bytes":1398204,
-  "max_image_dimension":1536,"max_body_bytes":4194304,"image_mime_types":["image/webp"]},
- "qualified_at":"<ISO-8601 catalog qualification time or null>","ttl_seconds":3600}
-```
-
-`supports_image_input` is true only when all of these hold:
-
-- `CMEM_MEDIA_INFERENCE_ENABLED` is on.
-- The server-selected observer model qualifies.
-- The caller is entitled.
-
-The server-selected observer model is the saved selection that chat
-completions and the hook caller send (`activeObserverModel()`), without a
-`:floor` routing suffix. With `CMEM_MEDIA_INFERENCE_ENABLED` off the flag is
-the whole answer: `requested_model` is the environment default
-(`observerModel()`, without `:floor`), and no catalog or saved selection is
-read. When the saved selection cannot be read, the answer is
-`catalog_unavailable` with the environment default.
-
-When it is false, `bounds` is null and `reason` is one of
-`inference_disabled`, `model_not_image_capable`, `model_unresolved`,
-`missing_parameters` or `catalog_unavailable`. `resolved_model` and
-`qualified_at` are null for `inference_disabled` and `catalog_unavailable`.
-Otherwise `qualified_at` is the time the cached catalog was fetched.
-`ttl_seconds` is 60 for `catalog_unavailable` and 3600 otherwise. The response
-never contains a key, token, provider routing or price.
-
-Clients cache the response for `ttl_seconds`, keyed by base URL. They treat a
-network error, timeout, non-2xx status, malformed body or unknown `version` as
-unavailable for 60 seconds. They do not override `bounds` with local values.
-Keys use snake_case to match the OpenAI/OpenRouter wire format and the
-gateway's `request_id` envelope. Fixture: `capability.json` `responses`.
-
-### Gateway request validator
-
-These checks run only while `CMEM_MEDIA_INFERENCE_ENABLED` is on. With it
-off, the route reads the body with `req.json()` as it did before the media
-rollout, so a body over 4 MiB, a text part with extra keys (such as
-`cache_control`) and a caller-supplied image part pass unchanged. With it on,
-they run in `POST /api/inference/v1/chat/completions` after authentication, in
-place of `req.json()`:
-
-1. A `Content-Length` above 4,194,304, or a streamed body that exceeds that
-   byte count, is rejected as `body_too_large`. The body is read with the
-   existing `readRequestBodyWithinLimit`, and only then parsed.
-2. JSON that does not parse is `invalid_json`. A `messages` value that is
-   missing, empty or not an array is `invalid_messages`.
-3. String `content`, a null assistant `content` with `tool_calls`, and `tool`
-   messages pass unchanged. Array content may hold only parts that are
-   `{type:'text',text:string}` or `{type:'image_url',image_url:{url:string}}`.
-   Anything else, including a top-level `input_references` key, is
-   `invalid_content_part`.
-4. An image part outside a `user` message is `image_outside_user_message`.
-   An `image_url.url` that is not a `data:` URL is `external_image_url`,
-   whether it uses http, https or any other scheme. Nothing is fetched.
-5. A data URL must be `data:image/(webp|png|jpeg);base64,`. Otherwise it is
-   `unsupported_image_type` (gif, svg and non-base64 URLs are rejected here).
-   Base64 outside the standard alphabet with padding, or decoded magic bytes
-   that do not match the declared MIME type, is `invalid_image_data`.
-6. More than 4 image parts across all messages is `too_many_images`. A data URL
-   over 349,551 characters, or a decoded image over 262,144 bytes, is
-   `image_too_large`. Data URL length is checked before decoding.
-
-Every rejection is the existing `bad_request` (HTTP 400) envelope with
-`detail` set to `media_request_invalid:<reason>`, and happens before any
-upstream call or ledger write. PNG and JPEG are accepted for compatibility
-with generic OpenAI-compatible clients, but claude-mem clients send WebP only.
-Server model selection, the forced `stream:false`, usage accounting,
-price-first provider routing and the stripping of `models`/`fallbacks` stay
-exactly as they are.
-
-A 400 is unrecoverable to older workers. A worker that receives
-`media_request_invalid:` for an image turn may resend the same turn once,
-text-only, with every image `uninspected`. That retry is not a vision call.
-Fixture: `validator-cases.json`. Its `synthetic` entries describe oversized
-inputs that a test generates.
 
 ### Inspection state and manifest updates
 

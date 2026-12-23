@@ -129,7 +129,7 @@ export class OpenAICompatObservationProvider implements ServerGenerationProvider
       temperature: 0.3,
       stream: false,
       ...(reasoning ?? {}),
-    }, effectiveExtraBody, this.apiUrl, false);
+    }, effectiveExtraBody, false);
   }
 
   private async postWithReasoningCompatibility(

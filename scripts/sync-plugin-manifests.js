@@ -17,7 +17,6 @@ const claudePluginPath = path.join(rootDir, '.claude-plugin', 'plugin.json');
 const bundledClaudePluginPath = path.join(rootDir, 'plugin', '.claude-plugin', 'plugin.json');
 const claudeMarketplacePath = path.join(rootDir, '.claude-plugin', 'marketplace.json');
 const dshPackagePath = path.join(rootDir, 'dsh', 'package.json');
-const mcpRegistryPath = path.join(rootDir, 'server.json');
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -73,17 +72,6 @@ function syncVersionOnly(manifest, pkg) {
   };
 }
 
-function syncMcpRegistryEntry(entry, pkg) {
-  return {
-    ...entry,
-    name: pkg.mcpName,
-    version: pkg.version,
-    packages: entry.packages.map((registryPackage) =>
-      registryPackage.identifier === pkg.name ? { ...registryPackage, version: pkg.version } : registryPackage,
-    ),
-  };
-}
-
 function syncClaudeMarketplace(marketplace, pkg, pluginName) {
   return {
     ...marketplace,
@@ -133,7 +121,6 @@ function main() {
     bundledClaudePluginPath,
     claudeMarketplacePath,
     dshPackagePath,
-    mcpRegistryPath,
   ]) {
     if (!fs.existsSync(filePath)) {
       console.error(`Missing required file: ${filePath}`);
@@ -151,7 +138,6 @@ function main() {
   const bundledClaudePlugin = readJson(bundledClaudePluginPath);
   const claudeMarketplace = readJson(claudeMarketplacePath);
   const dshPackage = readJson(dshPackagePath);
-  const mcpRegistryEntry = readJson(mcpRegistryPath);
 
   writeJson(codexPluginPath, syncCodexPlugin(codexPlugin, pkg));
   writeJson(bundledCodexPluginPath, syncCodexPlugin(bundledCodexPlugin, pkg));
@@ -162,7 +148,6 @@ function main() {
   writeJson(bundledClaudePluginPath, syncClaudePlugin(bundledClaudePlugin, pkg));
   writeJson(claudeMarketplacePath, syncClaudeMarketplace(claudeMarketplace, pkg, claudePlugin.name));
   writeJson(dshPackagePath, syncVersionOnly(dshPackage, pkg));
-  writeJson(mcpRegistryPath, syncMcpRegistryEntry(mcpRegistryEntry, pkg));
 
   console.log('✓ Synced plugin manifests from package.json');
 }

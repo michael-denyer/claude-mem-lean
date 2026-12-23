@@ -7,8 +7,7 @@ before changing capture, queueing, retries, provider dispatch, or recovery.
 - Live observation, file-edit, and summary inputs must not be persisted for
   automatic replay. Use the common live handoff and `SessionMessageBuffer`.
 - Quota exhaustion and authentication failures discard pending inference
-  inputs, except for a trusted pre-inference CMEM credit refusal with an
-  immediate live handoff as specified in the observer lifecycle contract.
+  inputs.
   A quota reset, login, restart, timer, or a later successful store
   never authorizes backfill, and paused work is never resumed on such proof.
 - Keep active buffering bounded. Do not add another batching queue, retry
@@ -38,11 +37,9 @@ changing a status, phase, stage or mode that a person or an agent can see.
 Run relevant behavioral tests, the root TypeScript check, and the bundle build.
 Never call a source-only change shipped: installed clients execute the bundles.
 
-## Plain links people see (owner request, December 19, 2026)
+## Local only (owner request, December 23, 2026)
 
-Links the plugin shows people (session banner, status line, installer, viewer) carry
-no visible tracking tags: no `?from=`, `utm_*`, `renewal_source=`, Google tag or
-sign-in codes. Tagged links read as ads and people don't click them. Use a plain
-cmem.ai path (for example `https://cmem.ai/try-sync`); cmem.ai redirects it and
-records the source on its side.
-
+This fork runs claude-mem on one machine. It has no account, hosted service,
+cloud sync, paid plan, usage analytics or promotion. When you merge upstream,
+leave those parts out, in the code and in the words people see: the session
+context, the installer, the viewer, the MCP instructions and the docs.

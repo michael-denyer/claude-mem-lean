@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { useI18n } from '../../i18n';
 import { settingsHash } from '../utils/memory-route';
+import { DOCS_URL } from '../constants/links';
 import { ArrowRightIcon, BookOpenIcon, XIcon } from './icons';
 
 interface WelcomeCardProps {
@@ -12,7 +13,6 @@ interface WelcomeCardProps {
 }
 
 const STORAGE_KEY = 'claude-mem-welcome-dismissed-v3';
-const DOCS_URL = 'https://docs.claude-mem.ai';
 
 export function getStoredWelcomeDismissed(): boolean {
   try {

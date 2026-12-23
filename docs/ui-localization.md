@@ -1,12 +1,12 @@
 # UI languages
 
-The classic memory viewer (`/viewer`), My Work and first-run setup support
+The memory viewer (`/viewer`) supports
 English, Simplified Chinese, Korean, French, Brazilian Portuguese, Russian and
 Japanese.
 Use the **Language**
-menu in the viewer header, My Work header, or setup header to select **简体中文**,
+menu in the viewer header to select **简体中文**,
 **한국어**, **Français**, **Português (Brasil)**, **Русский**, or **日本語**.
-My Work also supports **Türkçe**. The Settings page uses English as the fallback for Turkish.
+Part of the viewer also supports **Türkçe**; English is its fallback.
 
 English remains the default. The choice is saved in browser local storage and
 shared between pages on the same origin; it does not change
@@ -26,17 +26,16 @@ The display language does not change the language of generated memories. Configu
 
 - `src/ui/i18n/index.ts`: shared React subscription and translation lookup.
 - `src/ui/i18n/locale.ts`: locale normalization and safe placeholder interpolation.
-- `src/ui/i18n/*-zh.ts`, `*-ko.ts`, `*-fr.ts`, `*-pt-BR.ts`, `*-ru.ts`, `*-ja.ts`, `mywork-tr.ts`: catalogs using the exact English source text as keys.
+- `src/ui/i18n/*-zh.ts`, `*-ko.ts`, `*-fr.ts`, `*-pt-BR.ts`, `*-ru.ts`, `*-ja.ts`, `viewer-tr.ts`: catalogs using the exact English source text as keys.
 - `interpolate(t('Moved {title} to {area}'), { title, area })` substitutes once,
   preserving dollar signs and placeholder-like text inside user values.
 - Components subscribe with `useI18n()` so an already-open page updates on selection.
 - Keep unknown/user-authored values out of translation lookup.
 
-Run `npm run typecheck` at the repository root, then `npm run build` and `npm test`
-in `src/ui/my-work`. Additional checks run with:
+Run `npm run typecheck`, then:
 
 ```sh
-bun test tests/ui-i18n.test.ts tests/ui-mywork-interpolation.test.ts
+bun test tests/ui-i18n.test.ts
 # Viewer tests import TSX; use Bun as in the existing viewer test suite:
 bun test tests/viewer/i18n-errors.test.ts
 ```
@@ -58,11 +57,9 @@ dynamic schema text and placeholder parity.
 
 1. Add the locale code and its native name to `LOCALE_NAMES` in `src/ui/i18n/locale.ts`.
    The language menus list it from there.
-2. Add one catalog per area (`viewer`, `mywork`, `setup`, `settings`) with the same keys as
+2. Add one catalog per area (`viewer`, `settings`) with the same keys as
    the `-zh` catalogs, and register them in `catalogs` in `src/ui/i18n/core.ts`.
-3. Add the language's Today, Yesterday, am and pm words to `WORDS` in
-   `src/ui/my-work/src/lib/display-time.ts`.
-4. Add the catalogs to `tests/ui-i18n.test.ts`.
+3. Add the catalogs to `tests/ui-i18n.test.ts`.
 
 The tests verify catalog content, matching placeholders, shared wording, coverage
 of literal `t()` calls, safe user-text interpolation and language-independent
@@ -76,5 +73,4 @@ Use 記憶 for product memory and reserve メモリ for RAM. Use 記録 for obse
 for prompt, セッション for session, and プロジェクト for project. Use 引き継ぐ内容
 for context passed to the next session, 渡す for inject, 記録係の AI for observer,
 and AI の提供元 for provider. Use 意味で探す and 語で探す for meaning and keyword
-search. Keep My Work and other product names as written, and use 注力分野, 依頼,
-確認待ち, マイルール, and 設定 for the corresponding navigation labels.
+search. Keep product names as written, and use 設定 for Settings.

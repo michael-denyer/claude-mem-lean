@@ -7,9 +7,8 @@
  *
  * See src/shared/openai-compat-presets.ts for why this is a provider of its own
  * rather than another special case inside the OpenRouter client. The short
- * version: OpenRouter's client sends openrouter.ai attribution headers and
- * carries the cmem.ai gateway's credential-pinning rules, and neither should
- * follow a user to NVIDIA.
+ * version: OpenRouter's client sends fields only openrouter.ai understands, and
+ * they should not follow a user to NVIDIA.
  *
  * The body is model, messages, temperature, the output-token cap, the standard
  * OpenAI streaming fields, and `reasoning: { enabled: false }` by default
@@ -50,7 +49,6 @@ import {
   selectFailoverTarget,
   withFailoverPool,
 } from './openai-compat-failover.js';
-import { keysForEndpoint } from '../../shared/cmem-gateway.js';
 import { parseOpenAICompatSessionEndpoints, redactUserinfo, type OpenAICompatSessionEndpoint } from '../../shared/openai-compat-session-endpoints.js';
 import {
   describeProfileKeySelectionProblem,
@@ -229,7 +227,7 @@ export interface OpenAICompatConfig {
   defaultDisabled?: boolean;
   /** Ask for plain text rather than the observer's XML. */
   plainText?: boolean;
-  /** Optional provider-specific `/chat/completions` body fields (file/env only, never sent to cmem.ai). */
+  /** Optional provider-specific `/chat/completions` body fields (file/env only). */
   extraBody?: Record<string, unknown>;
   /** Resolved CLAUDE_MEM_OPENAI_COMPAT_REASONING mode. */
   reasoningMode?: 'off' | 'on';
@@ -723,8 +721,8 @@ const CREDENTIAL_REFUSAL = /(?:invalid|revoked|expired|bad)[_\s-]+(?:api[_\s-]+)
  * Classify a failure from an arbitrary OpenAI-compatible endpoint.
  *
  * Kept separate from `classifyOpenRouterError` because the inputs differ in
- * kind, not just in wording. OpenRouter and the cmem gateway send a known
- * taxonomy envelope; a self-hosted vLLM or a vendor gateway sends whatever it
+ * kind, not just in wording. OpenRouter sends a known
+ * envelope; a self-hosted vLLM or a vendor gateway sends whatever it
  * sends. So this leans on status codes first — which are the one thing the
  * OpenAI shape actually standardizes — and consults the body only for the
  * quota-vs-rate-limit distinction that status alone cannot make.
@@ -964,8 +962,6 @@ export function classifyOpenAICompatError(input: {
   });
 }
 
-/** Endpoint a key was last withheld from, so a status poll logs it once, not per read. */
-let lastWithheldKeyUrl: string | null = null;
 
 /**
  * Unmapped host ids already warned about, so alternating ids still warn once
@@ -1094,11 +1090,6 @@ function hostObserverModels(
  * The preset only ever fills a blank — so switching preset never silently
  * moves a user who pinned a base URL or a model, and the two settings remain
  * the source of truth for what is actually sent.
- *
- * Every key goes through the cmem key lock (#4276): an account-owned cm_pro_
- * key is never sent to a third-party endpoint, and no other key is sent to the
- * cmem gateway. A withheld key leaves the endpoint keyless, which a hosted
- * endpoint reports as unconfigured.
  */
 /**
  * The configured key pool, in the order `keyIndexes` counts. One credential
@@ -1228,7 +1219,6 @@ export function buildOpenAICompatRequestBody(input: {
   return withChatCompletionsExtraBody(
     baseBody,
     effectiveExtraBody,
-    input.apiUrl,
     Boolean(answerOnly || input.forceReasoningOff),
   );
 }
@@ -1288,14 +1278,14 @@ export function resolveOpenAICompatConfig(
   // When a named profile omits keyIndexes while the pool has >= 2 keys, refuse
   // to rotate unrelated vendor keys onto that profile.
   const configuredPool = configuredOpenAICompatKeyPool(settings);
-  let configuredKeys: string[];
+  let apiKeys: string[];
   if (useOverride) {
-    configuredKeys = endpointOverride?.keyIndexes
+    apiKeys = endpointOverride?.keyIndexes
       ? endpointOverride.keyIndexes.flatMap(index => (index < configuredPool.length ? [configuredPool[index]] : []))
       : configuredPool;
   } else if (effective.fromProfile) {
     const selection = selectProfileKeys(configuredPool, effective.keyIndexes);
-    configuredKeys = selection.keys;
+    apiKeys = selection.keys;
     if (selection.problem) {
       warnNamedProfileOnce(
         `primary-key-${selection.problem}:${effective.profileName}:${configuredPool.length}`,
@@ -1303,14 +1293,8 @@ export function resolveOpenAICompatConfig(
       );
     }
   } else {
-    configuredKeys = configuredPool;
+    apiKeys = configuredPool;
   }
-  const apiKeys = keysForEndpoint(apiUrl, configuredKeys);
-  if (apiKeys.length < configuredKeys.length && lastWithheldKeyUrl !== apiUrl) {
-    lastWithheldKeyUrl = apiUrl;
-    logger.warn('SDK', 'Withholding openai-compatible keys: the cmem gateway takes one cmem.ai memory key (cm_pro_) and never a pool, and a cm_pro_ key never goes to any other host. Set CLAUDE_MEM_OPENAI_COMPAT_API_KEY to the key this endpoint issued.');
-  }
-
   // The preset's answer only stands while the preset's endpoint does. Once the
   // base URL is overridden — by a setting, profile, or session mapping — ask the
   // endpoint being called.
@@ -1345,7 +1329,7 @@ export function resolveOpenAICompatConfig(
   }
 
   // An explicit id is a different candidate from the implicit one. A preset
-  // without a default (`custom`, `api-route`, `modelgo`) leaves the implicit
+  // without a default (`custom`, `groq`) leaves the implicit
   // branch empty even when the endpoint was fully configured and its pinned
   // model was refused. Count that refusal separately so dispatch stays here
   // instead of silently moving the work to Claude. A withheld key does not.

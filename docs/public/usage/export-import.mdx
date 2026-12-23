@@ -361,7 +361,7 @@ curl --fail-with-body --get "http://127.0.0.1:$WORKER_PORT/api/work-state/export
 
 Omit `list` to export all public work-state lists visible to that checkout,
 including its configured aliases, worktree parent and adopted projects.
-Shared My Work internal records stay excluded. The response contains
+The response contains
 `version: 1`, the primary `project`, the checkout's `projects`, the selected
 `list` (or `null`) and an `entries` array. An empty history returns `entries: []`.
 

@@ -124,7 +124,7 @@ async function waitFor(page: DevToolsPage, expression: string) {
   const fixture = serveSettingsFixture({
     settings: {
       CLAUDE_MEM_PROVIDER: 'openrouter', CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: 'openai-compatible',
-      [endpoint]: 'https://cmem.ai/v1', [key]: 'fixture-hosted', [compatKey]: 'fixture-compat',
+      [endpoint]: 'https://gateway.example/v1', [key]: 'fixture-hosted', [compatKey]: 'fixture-compat',
     },
     post: () => Response.json({ success: true }),
   });

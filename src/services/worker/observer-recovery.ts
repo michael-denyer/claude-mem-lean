@@ -28,7 +28,6 @@ import type { DatabaseManager } from './DatabaseManager.js';
 import type { SessionManager } from './SessionManager.js';
 import { PaidSendBudget } from './paid-send-budget.js';
 import {
-  releaseCmemGatewayProbe,
   selectProviderForGenerator,
   type SelectableProvider,
 } from './provider-dispatch.js';
@@ -234,13 +233,8 @@ export class ObserverRecoveryRunner {
 
     // (4) Live quota/auth admission
     const selection = selectProviderForGenerator(manifest.platformSource);
-    if (selection.capBlocked) {
-      releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
-      return { ok: false, code: 'no_servable_provider' };
-    }
     const admission = tryAdmitQuotaProbe(selection.provider, nowMs);
     if (!admission.admitted) {
-      releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
       return { ok: false, code: 'no_servable_provider' };
     }
 
@@ -277,7 +271,6 @@ export class ObserverRecoveryRunner {
     void this.executeRun(handle, manifest, {
       provider: selection.provider,
       quotaProbeClaimId: admission.claimId,
-      gatewayProbeClaimId: selection.gatewayProbeClaimId,
     }).catch((err: unknown) => {
       logger.error('SESSION', 'Observer recovery run failed unexpectedly', { runId }, err as Error);
     });
@@ -291,7 +284,6 @@ export class ObserverRecoveryRunner {
     initialAdmission: {
       provider: SelectableProvider;
       quotaProbeClaimId: number | null;
-      gatewayProbeClaimId: number | null;
     },
   ): Promise<void> {
     const nowFn = this.deps.now ?? Date.now;
@@ -303,7 +295,6 @@ export class ObserverRecoveryRunner {
     const releaseInitialIfUnused = () => {
       if (!pendingInitial) return;
       releaseQuotaProbe(pendingInitial.provider as QuotaProvider, pendingInitial.quotaProbeClaimId);
-      releaseCmemGatewayProbe(pendingInitial.gatewayProbeClaimId);
       pendingInitial = null;
     };
 
@@ -341,29 +332,20 @@ export class ObserverRecoveryRunner {
 
         let turnProvider: SelectableProvider;
         let turnQuotaClaimId: number | null;
-        let turnGatewayClaimId: number | null;
 
         if (pendingInitial) {
           turnProvider = pendingInitial.provider;
           turnQuotaClaimId = pendingInitial.quotaProbeClaimId;
-          turnGatewayClaimId = pendingInitial.gatewayProbeClaimId;
           pendingInitial = null;
         } else {
           const nextSel = selectProviderForGenerator(manifest.platformSource);
-          if (nextSel.capBlocked) {
-            releaseCmemGatewayProbe(nextSel.gatewayProbeClaimId);
-            snapshot.status = 'failed';
-            break;
-          }
           const nextAdm = tryAdmitQuotaProbe(nextSel.provider, nowFn());
           if (!nextAdm.admitted) {
-            releaseCmemGatewayProbe(nextSel.gatewayProbeClaimId);
             snapshot.status = 'failed';
             break;
           }
           turnProvider = nextSel.provider;
           turnQuotaClaimId = nextAdm.claimId;
-          turnGatewayClaimId = nextSel.gatewayProbeClaimId;
         }
 
         const promptSeed = isFirstDispatchedTurn && ctx.priorContextText
@@ -424,7 +406,6 @@ export class ObserverRecoveryRunner {
             turnProvider,
             'observer-recovery',
             turnQuotaClaimId,
-            turnGatewayClaimId,
             this.deps.generatorDeps,
             { disableResume: true },
           );
@@ -479,7 +460,6 @@ export class ObserverRecoveryRunner {
         } finally {
           handle.activeTransientSession = null;
           releaseQuotaProbe(turnProvider as QuotaProvider, turnQuotaClaimId);
-          releaseCmemGatewayProbe(turnGatewayClaimId);
         }
       }
 

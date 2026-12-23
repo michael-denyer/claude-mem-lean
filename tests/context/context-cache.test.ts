@@ -456,7 +456,6 @@ mock.module('../../src/shared/hook-settings.js', () => ({
     CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE: String(showLastMessage),
     CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES: 'false',
     CLAUDE_MEM_PROVIDER: 'codex',
-    CLAUDE_MEM_PRO_FALLBACK_AT: '',
     CLAUDE_MEM_PRO_PLAN: '',
     CLAUDE_MEM_EXCLUDED_PROJECTS: '',
     CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'true',

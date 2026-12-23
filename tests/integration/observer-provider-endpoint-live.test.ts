@@ -41,7 +41,7 @@ const ENDPOINT_MODEL_B = 'endpoint-model-b';
 const ENDPOINT_FALLBACK_B = 'endpoint-fallback-b';
 const FIXTURE_KEY = 'fixture-key';
 const SECOND_FIXTURE_KEY = 'fixture-key-2';
-const CMEM_KEY = 'cm_pro_fixture';
+const THIRD_FIXTURE_KEY = 'fixture-key-3';
 const HOST_SECRET = 'host-secret-key';
 
 interface WireRequest {
@@ -55,11 +55,10 @@ const ENV_KEYS = [
   'OPENCODE_CONFIG',
   'OPENCODE_CONFIG_DIR',
   'XDG_CONFIG_HOME',
-  // The .env credential fallbacks and the gateway origin: the harness pins its
+  // The .env credential fallbacks: the harness pins its
   // own fixture keys, so a stray process env value must not leak in or out.
   'OPENAI_COMPAT_API_KEY',
   'OPENAI_COMPAT_API_KEYS',
-  'CMEM_PRO_ORIGIN',
 ] as const;
 
 const roots: string[] = [];
@@ -93,11 +92,9 @@ interface HarnessOptions {
   observeBarePrompts?: boolean;
   /** Ids server B refuses with a 410 deprecated-model envelope. */
   refuse410Models?: string[];
-  /** Put the account-owned cm_pro_ key first in the configured pool. */
-  cmemKeyFirst?: boolean;
   /** Write this value as provider['provider-b'].options.apiKey in the host config. */
   hostSecret?: string;
-  /** The provider-b entry's keyIndexes; null leaves the field out. Default: every pool position. */
+  /** The provider-b entry's keyIndexes; null leaves the field out. Default: positions 0 and 2. */
   keyIndexes?: number[] | null;
   /** Keys server B answers 401 "Invalid API key" for. */
   refuseKeysOnB?: string[];
@@ -194,12 +191,8 @@ function harness(opts: HarnessOptions = {}) {
     CLAUDE_MEM_OPENAI_COMPAT_PRESET: 'custom',
     CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: `http://127.0.0.1:${serverA.port}/v1`,
     CLAUDE_MEM_OPENAI_COMPAT_MODEL: GLOBAL_MODEL,
-    // The account key is first in one variant: an unfiltered pool would then
-    // put cm_pro_ on the wire to B, which the mapped-endpoint test forbids.
-    CLAUDE_MEM_OPENAI_COMPAT_API_KEY: opts.cmemKeyFirst ? CMEM_KEY : FIXTURE_KEY,
-    CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: opts.cmemKeyFirst
-      ? `${FIXTURE_KEY},${SECOND_FIXTURE_KEY}`
-      : `${CMEM_KEY},${SECOND_FIXTURE_KEY}`,
+    CLAUDE_MEM_OPENAI_COMPAT_API_KEY: FIXTURE_KEY,
+    CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: `${THIRD_FIXTURE_KEY},${SECOND_FIXTURE_KEY}`,
     CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION: 'true',
     CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_HOST: opts.hostSecret !== undefined ? 'true' : 'false',
     CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS: JSON.stringify({
@@ -213,8 +206,8 @@ function harness(opts: HarnessOptions = {}) {
           [GLOBAL_MODEL]: ENDPOINT_FALLBACK_B,
         },
         // The pool holds three keys, so the entry must say which ones B may
-        // receive; keysForEndpoint still keeps cm_pro_ off the wire.
-        ...(opts.keyIndexes === null ? {} : { keyIndexes: opts.keyIndexes ?? [0, 1, 2] }),
+        // receive.
+        ...(opts.keyIndexes === null ? {} : { keyIndexes: opts.keyIndexes ?? [0, 2] }),
       },
     }),
     CLAUDE_MEM_OBSERVE_BARE_PROMPTS: observeBarePrompts ? 'true' : 'false',
@@ -391,24 +384,6 @@ describe('per-session observer endpoints reach the mapped provider', () => {
       { endpoint: 'b', model: ENDPOINT_MODEL_B },
     ]);
   });
-
-  it('the mapped endpoint never receives a cm_pro_ key', async () => {
-    // The account key is configured first, so only keysForEndpoint can keep it
-    // off the wire: an unfiltered pool would send cm_pro_fixture to server B.
-    const h = harness({ cmemKeyFirst: true });
-    const session = h.createSession('endpoint-live-keys', {
-      observerProvider: 'provider-b',
-      observerModel: 'host-model-b',
-    });
-
-    await h.provider.startSession(session);
-
-    expect(h.requests).toHaveLength(1);
-    expect(h.requests[0].endpoint).toBe('b');
-    expect(h.requests[0].model).toBe(ENDPOINT_MODEL_B);
-    expect([`Bearer ${FIXTURE_KEY}`, `Bearer ${SECOND_FIXTURE_KEY}`]).toContain(h.requests[0].authorization);
-    expect(h.requests[0].authorization).not.toContain(CMEM_KEY);
-  });
 });
 
 describe('a refused model on a mapped endpoint', () => {
@@ -525,7 +500,7 @@ describe('a host key on a mapped provider', () => {
 
 describe('keys and refusals on a mapped endpoint', () => {
   it('a key the entry does not list never reaches the mapped endpoint', async () => {
-    // Pool: [fixture-key, cm_pro_fixture, fixture-key-2]. Only position 2 is B's.
+    // Pool: [fixture-key, fixture-key-3, fixture-key-2]. Only position 2 is B's.
     const h = harness({ keyIndexes: [2] });
     for (const id of ['endpoint-live-index-1', 'endpoint-live-index-2']) {
       await h.provider.startSession(h.createSession(id, {

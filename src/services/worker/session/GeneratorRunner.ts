@@ -9,9 +9,6 @@ import { getLastSessionHostCwd, type OpenAICompatProvider } from '../OpenAICompa
 import type { CodexProvider } from '../CodexProvider.js';
 import type { SessionCompletionHandler } from './SessionCompletionHandler.js';
 import {
-  recordCmemFallbackIfEligible,
-  regularProviderAfterCmemCap,
-  releaseCmemGatewayProbe,
   routeAroundUnservableProvider,
   type SelectableProvider,
 } from '../provider-dispatch.js';
@@ -22,7 +19,6 @@ import {
   RESPONSE_STALL_RESUME_DELAY_MS,
   planRateLimitResume,
   planResponseStallResume,
-  planUnattendedGatewayResume,
 } from './response-pacer.js';
 import { observerUsageLogFields } from '../observer-usage.js';
 import {
@@ -39,7 +35,6 @@ import {
   recordClaudeSetupRequired,
   recordCodexCliSetupRequired,
 } from '../../../shared/dependency-health.js';
-import { canCmemGatewayServe } from '../../../shared/cmem-gateway.js';
 import { sessionObserverProfileKey } from '../../../shared/observer-account.js';
 import {
   releaseQuotaProbe,
@@ -64,7 +59,6 @@ function scopeContextOf(session: ActiveSession): ProviderScopeContext {
   };
 }
 import {
-  CmemAllowanceExhaustedError,
   CODEX_COOLDOWN_REFUSAL_CODE,
   CODEX_LOGIN_REQUIRED_CODE,
   DEADLINE_EXCEEDED_CODE,
@@ -167,8 +161,6 @@ export async function startGeneratorWithProvider(
   source: string,
   /** The quota probe this run claimed, or null when it was admitted without one. */
   quotaProbeClaimId: number | null,
-  /** The cmem-gateway re-probe this run claimed, or null when it took none. */
-  gatewayProbeClaimId: number | null,
   deps: GeneratorRunnerDependencies,
   options?: { disableResume?: boolean },
 ): Promise<void> {
@@ -327,41 +319,7 @@ export async function startGeneratorWithProvider(
       // ensureGeneratorRunning.
       failureBooked = true;
 
-      // The cmem gateway stopped serving this account, or the post-window
-      // re-probe failed: memory runs on the Anthropic plan — the promised
-      // switch, not an outage — so it is neither booked into the health
-      // ledger nor given a breaker (a 30-min breaker over the marker's 15-min
-      // window would leave memory on neither), and the finally resumes it.
-      if (provider === 'openrouter' && recordCmemFallbackIfEligible(error, gatewayProbeClaimId)) {
-        if (disableResume) {
-          session.recoveryFailureReason = classified ? (classified.code ? `${classified.kind}:${classified.code}` : classified.kind) : 'cmem_fallback';
-        } else {
-          // A real HTTP 402 allowance refusal performed no inference. Hand the
-          // still-live batch to the configured provider once, with its original
-          // age and paid-send budget. Never hand off an ambiguous prior send,
-          // an authentication failure, or a failed probe.
-          const budget = session.paidSendBudget;
-          const unspent = budget ? budget.spentPaidSends === 0 : !session.consecutiveUnattendedGatewayResumes;
-          if (classified instanceof CmemAllowanceExhaustedError && unspent
-            && normalizeAbortReason(session.abortReason) === 'quota'
-            && regularProviderAfterCmemCap(session.platformSource, session.observerModel) !== null
-            && planUnattendedGatewayResume(session, 'cmem-cap-fallback', true).resume) {
-            session.abortReason = 'provider_switch:cmem_cap';
-            scheduledResume = { afterMs: 0, source: 'cmem-cap-fallback' };
-          } else if (gatewayProbeClaimId !== null && !['auth', 'quota'].includes(normalizeAbortReason(session.abortReason))
-            && planUnattendedGatewayResume(session, 'cmem-fallback', true).resume) {
-            scheduledResume = { afterMs: 0, source: 'cmem-fallback' };
-          }
-        }
-        // The gateway's words and request id, which its copy asks users to
-        // quote to support.
-        logger.warn('SESSION', 'cmem gateway is not serving this account; local provider routing will check availability', {
-          sessionId: session.sessionDbId,
-          ...(classified ? { kind: classified.kind } : {}),
-          ...(classified?.code ? { code: classified.code } : {}),
-          ...(classified?.requestId ? { requestId: classified.requestId } : {}),
-        }, classified ? describeProviderError(classified) : errorMsg);
-      } else if (classified?.kind === 'transient' && myController.signal.aborted) {
+      if (classified?.kind === 'transient' && myController.signal.aborted) {
         recordDeadlineExpiry(provider, session, classified, sessionManager);
         // The provider PAUSED on a deadline or an upstream fault that outlived
         // its own retries: the batch is kept for the next generator. A fault
@@ -472,7 +430,6 @@ export async function startGeneratorWithProvider(
         // This run is over even though it skips finalization, so it must not
         // keep holding the probe.
         releaseQuotaProbe(provider, quotaProbeClaimId);
-        releaseCmemGatewayProbe(gatewayProbeClaimId);
         return;
       }
 
@@ -484,8 +441,7 @@ export async function startGeneratorWithProvider(
       // here, arming the breaker too, or the prose path keeps the
       // per-observation request storm the classified path no longer has.
       // A thrown classified error was already booked by the catch, once: it
-      // is never re-booked here as a spent allowance (a rate limit is not
-      // one), nor given a breaker over a cmem fallback's window.
+      // is never re-booked here as a spent allowance (a rate limit is not one).
       if (normalizedReason === 'quota' && !failureBooked) {
         // Book what actually stopped the observer (quotaPauseForExit): the
         // SessionStart banner must not call a 95% reserve pause a spent
@@ -531,8 +487,7 @@ export async function startGeneratorWithProvider(
       // ledger stays green through a full auth outage — every observation is
       // dropped, yet /api/health and the session-start warning report healthy
       // (#4150). Only that Claude prose path is booked here: a classified auth
-      // error is booked by the .catch with the provider's own words, and the
-      // cmem gateway's key_invalid is the trial-expiry fallback, not an outage.
+      // error is booked by the .catch with the provider's own words.
       // It is booked as the refused credential it is (auth_invalid), so the
       // SessionStart banner shows at once with the /login remedy rather than
       // waiting out the failure threshold and then offering a restart. The same
@@ -600,7 +555,6 @@ export async function startGeneratorWithProvider(
       // this covers aborts and crashes, so a claim can never outlive its
       // request and wedge the provider shut.
       releaseQuotaProbe(provider, quotaProbeClaimId);
-      releaseCmemGatewayProbe(gatewayProbeClaimId);
 
       if (disableResume && reason !== null && !session.recoveryFailureReason
         && reason !== `transport:${PAID_SEND_BUDGET_EXHAUSTED_CODE}` && reason !== 'idle') {
@@ -789,9 +743,6 @@ function bookClassifiedFailure(
       // resumes run out, withhold requests behind the breaker instead of
       // resuming into it; a 'rate_limit' window holds for the short throttle
       // cooldown (resolveQuotaCooldownMs), not the quota one.
-      // On the cmem gateway the resume also draws on the unattended budget it
-      // shares with transport and fallback resumes; once that is spent, the
-      // breaker takes over here too.
       // When the fallback (by default the Anthropic plan) can take the work,
       // the limit already outlasted the provider's in-place retries: hold the
       // provider for the throttle cooldown and move the work there now, rather
@@ -801,8 +752,7 @@ function bookClassifiedFailure(
         break;
       }
       const plan = error.retryAfterMs !== undefined ? planRateLimitResume(session) : null;
-      if (plan?.resume && error.retryAfterMs !== undefined
-        && planUnattendedGatewayResume(session, 'rate-limit', canCmemGatewayServe(session.platformSource)).resume) {
+      if (plan?.resume && error.retryAfterMs !== undefined) {
         resume = {
           afterMs: Math.min(Math.max(error.retryAfterMs, 0), QUOTA_EXHAUSTED_RECHECK_COOLDOWN_MS),
           source: 'rate-limit',

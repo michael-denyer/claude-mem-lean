@@ -23,7 +23,7 @@ describe('openai-compat-failover', () => {
       .toEqual(['iceman', 'deepseek', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
   });
 
-  it('resolves isolated secondary profile without inheriting primary or env keys and withholds cm_pro_', () => {
+  it('resolves isolated secondary profile without inheriting primary or env keys', () => {
     const prevEnv = process.env.OPENAI_COMPAT_API_KEY;
     try {
       process.env.OPENAI_COMPAT_API_KEY = 'sk-env-primary';
@@ -31,10 +31,6 @@ describe('openai-compat-failover', () => {
       expect(resolveOpenAICompatFallbackConfig({
         ...base, CLAUDE_MEM_OPENAI_COMPAT_API_KEY: 'sk-primary',
         CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_BASE_URL: 'https://go.example/v1', CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_MODEL: 'iceman',
-      })).toBeNull();
-      expect(resolveOpenAICompatFallbackConfig({
-        ...base, CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_BASE_URL: 'https://go.example/v1',
-        CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_MODEL: 'iceman', CLAUDE_MEM_OPENAI_COMPAT_FALLBACK_API_KEY: 'cm_pro_leak',
       })).toBeNull();
     } finally {
       if (prevEnv === undefined) delete process.env.OPENAI_COMPAT_API_KEY;

@@ -641,7 +641,6 @@ function legacyQuotaProviderName(provider: string, auth?: string): string {
     case 'gemini': return 'Gemini';
     case 'codex': return 'Codex';
     case 'openai-compatible': return 'your OpenAI-compatible endpoint';
-    case 'cmem-gateway': return 'cmem.ai';
     default: return 'your memory provider';
   }
 }
@@ -669,9 +668,8 @@ export function renderObserverQuotaCooldownNotice(
   const main = context.holds.find(hold => hold.role === 'main' && hold.until > nowMs);
   if (!main) {
     // A held backup says nothing is wrong only while another provider is
-    // actually saving. When the backup was the one serving (cmem.ai switched
-    // to Claude via CLAUDE_MEM_PRO_FALLBACK_AT, then Claude was held), saving
-    // has stopped and the user must hear it.
+    // actually saving. When the backup was the one serving and is now
+    // held, saving has stopped and the user must hear it.
     const serving = context.servingProvider;
     // A held Claude credential stops nothing while the other one is serving
     // (CLAUDE_MEM_QUOTA_FALLBACK_AUTH_METHOD).

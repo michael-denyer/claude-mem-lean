@@ -1,7 +1,7 @@
 // Host adapters normalize the `mcp_<server>_<tool>` spelling that Antigravity, Gemini CLI and
 // Kiro use for MCP calls into the `mcp__<server>__<tool>` form shared by
 // isRecursiveMemoryTool and isExplicitMemoryWrite. Only known claude-mem server
-// slugs are rewritten (local claude-mem, CMEM Pro's `cmem` recall server); other
+// slugs are rewritten (local claude-mem, and a recall server named `cmem`); other
 // MCP tools keep their native names. Longest first, so `mcp_claude_mem_` is not
 // read as server `claude`.
 //

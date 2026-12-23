@@ -7,7 +7,7 @@ import { logger } from '../../src/utils/logger.js';
 
 const ENV = {
   CLAUDE_MEM_PROVIDER: 'openai-compatible',
-  CLAUDE_MEM_OPENAI_COMPAT_PRESET: 'atlascloud',
+  CLAUDE_MEM_OPENAI_COMPAT_PRESET: 'deepseek',
   CLAUDE_MEM_OPENAI_COMPAT_API_KEY: 'fixture-titans-key',
   CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: '',
   CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: '',

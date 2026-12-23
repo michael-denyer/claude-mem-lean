@@ -6,7 +6,6 @@ import { isWelcomeHintEnabled } from '../../../shared/welcome-hint-setting';
 import type { Settings } from '../types';
 import { openAICompatPresetOption } from '../constants/openai-compat-presets';
 import { formatCount } from '../utils/formatters';
-import { isClaudeMemObserverBaseUrl } from '../utils/observer-endpoint';
 import { settingOptionLabel } from '../utils/settings-form';
 import { InlineConfirm } from './InlineConfirm';
 import { LockIcon, WarningIcon } from './icons';
@@ -95,10 +94,9 @@ export function SettingsField({ settingKey, value, metadata, issue, onChange, on
     }
   }, [confirmClear]);
 
-  const hostedKey = settingKey === 'CLAUDE_MEM_OPENROUTER_API_KEY' && isClaudeMemObserverBaseUrl(values.CLAUDE_MEM_OPENROUTER_BASE_URL);
   const fileOnly = field.fileOnly || metadata.fileOnlyKeys.includes(settingKey);
   const env = metadata.envOverriddenKeys.includes(settingKey) || issue?.code === 'env-overridden';
-  const locked = env || fileOnly || hostedKey;
+  const locked = env || fileOnly;
   const stale = env && isDraftEdit;
   const defaultValue = metadata.defaults[settingKey] ?? '';
   const numeric = field.kind === 'number' || field.kind === 'count';
@@ -158,7 +156,7 @@ export function SettingsField({ settingKey, value, metadata, issue, onChange, on
     }
     case 'secret': {
       const status = t(configured ? 'Credential configured' : 'Credential unconfigured');
-      if (fileOnly || hostedKey) {
+      if (fileOnly) {
         control = <div className="field-readonly"><LockIcon size={16} /><input {...props} readOnly value={status} /></div>;
         break;
       }
@@ -229,7 +227,6 @@ export function SettingsField({ settingKey, value, metadata, issue, onChange, on
           message="Set {key} in {settingsFile} or {envKey} in {envFile}."
           values={{ key: <code>{settingKey}</code>, settingsFile: <code>{SETTINGS_FILE}</code>, envKey: <code>OPENAI_COMPAT_API_KEY</code>, envFile: <code>{ENV_FILE}</code> }} /></p>}
         {settingKey === 'CLAUDE_MEM_OPENAI_COMPAT_PRESET' && preset.note && <p>{t(preset.note)}</p>}
-        {hostedKey && <p>{t('Managed by the claude-mem observer. Run npx claude-mem install to use your own endpoint.')}</p>}
       </div>
       {(stale || canReset) && <button type="button" className="mem-textbtn settings-field-reset"
         onClick={onReset}>{t(stale ? 'Discard edit' : field.secret ? 'Undo credential edit' : 'Reset to default')}</button>}

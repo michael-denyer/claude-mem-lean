@@ -23,7 +23,7 @@ it('reads only an explicit private opt-in file and rejects malformed credentials
       expect(() => loadRemoteEmbedder(dir)).toThrow();
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-  for (const apiKey of ['cm_pro_test', 'token\nextra', '', 42]) {
+  for (const apiKey of ['token\nextra', '', 42]) {
     expect(() => remoteEmbedder({ ...config, apiKey })).toThrow();
   }
 });

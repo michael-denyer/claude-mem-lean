@@ -2,10 +2,9 @@ import { SETTINGS_SECTIONS, type SettingsSection } from './settings-form';
 import type { SessionRef } from './sessions';
 
 /**
- * Memory's pages and their addresses (My Work design pass, Phase 11). The one definition: the page switch in App.tsx,
+ * Memory's pages and their addresses . The one definition: the page switch in App.tsx,
  * the tabs, the bar's "…" menu and the tests import it. Every address is a hash, so the viewer stays one page that the
- * worker serves at /viewer (and the server runtime at /), and My Work links into it from src/ui/app-places.ts
- * (MEMORY_SETTINGS_ADDRESS is `#/settings`, memoryFindAddress is `#/?find=<words>`).
+ * worker serves at /viewer and at /.
  *
  * - `#/` (or no hash): the timeline; `#/?find=<words>` opens it with those words in "Find in loaded memories".
  * - `#/sessions`: the Sessions list; `#/sessions/<platform>/<id>`: one session.

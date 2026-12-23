@@ -3,7 +3,6 @@ import { isValidNumericSetting, SETTINGS_GROUPS, SETTINGS_SCHEMA, SETTING_KEYS, 
 import type { Locale } from '../../i18n';
 import type { Settings } from '../types';
 import { claudeProviderOptionLabel } from './claude-auth-method';
-import { isClaudeMemObserverBaseUrl } from './observer-endpoint';
 
 export { SETTINGS_GROUPS as SETTINGS_SECTIONS };
 export type SettingsSection = SettingsGroup;
@@ -29,14 +28,9 @@ export function settingVisible(key: SettingKey, draft: Settings): boolean {
   const fallback = draft.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER?.trim() || 'claude';
   const { visibleFor } = SETTINGS_SCHEMA[key];
   if (key === 'CLAUDE_MEM_QUOTA_FALLBACK_MODEL') return fallback === 'claude';
-  if (isHostedObserverReasoningSetting(key, draft)) return false;
   if (!visibleFor) return true;
   const selected = [primary, fallback, ...providersMappedBySource(draft.CLAUDE_MEM_PROVIDER_BY_SOURCE)];
   return visibleFor.some(provider => selected.includes(provider));
-}
-
-export function isHostedObserverReasoningSetting(key: SettingKey, settings: Settings): boolean {
-  return key === 'CLAUDE_MEM_OPENROUTER_REASONING_EFFORT' && isClaudeMemObserverBaseUrl(settings.CLAUDE_MEM_OPENROUTER_BASE_URL);
 }
 
 /**

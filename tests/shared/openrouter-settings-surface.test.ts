@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'bun:test';
 import { SETTINGS_SCHEMA } from '../../src/shared/settings-schema.js';
 import { FILE_ONLY_SETTING_KEYS } from '../../src/services/worker/http/routes/SettingsRoutes.js';
-import { isClaudeMemObserverBaseUrl } from '../../src/ui/viewer/utils/observer-endpoint.js';
 import {
   OPENAI_COMPAT_PRESET_OPTIONS,
   openAICompatPresetOption,
@@ -36,21 +35,5 @@ describe('openai-compatible settings surface', () => {
     expect(openAICompatPresetOption('nvidia-nimm').id).toBe('custom');
     expect(openAICompatPresetOption('').id).toBe('custom');
     expect(openAICompatPresetOption(' NVIDIA-NIM ').id).toBe('nvidia-nim');
-  });
-});
-
-describe('isClaudeMemObserverBaseUrl', () => {
-  it('recognizes the observer gateway', () => {
-    expect(isClaudeMemObserverBaseUrl('https://cmem.ai/api/inference/v1')).toBe(true);
-    expect(isClaudeMemObserverBaseUrl(' https://CMEM.ai/api/inference/v1 ')).toBe(true);
-  });
-
-  it('does not label other endpoints as managed by the observer', () => {
-    for (const value of [
-      undefined, '', 'https://openrouter.ai/api/v1', 'https://api.deepseek.com',
-      'http://localhost:1234/v1', 'https://cmem.ai.evil.example/v1', 'not a url',
-    ]) {
-      expect(isClaudeMemObserverBaseUrl(value)).toBe(false);
-    }
   });
 });

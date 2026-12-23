@@ -138,19 +138,19 @@ function answerClaude(react: (sdk: FakeSdk) => void) {
 }
 
 describe('a batch whose paid sends are spent', () => {
-  it('is not sent to the Claude fallback after two gateway answers without XML, and the next batch is', async () => {
+  it('is not sent to the Claude fallback after two OpenRouter answers without XML, and the next batch is', async () => {
     Object.assign(process.env, {
       CLAUDE_MEM_PROVIDER: 'openrouter',
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-      CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_0123456789abcdef01234567',
+      CLAUDE_MEM_OPENROUTER_BASE_URL: '',
+      CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-test-key',
       CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: '',
     });
     const previousReadiness = setClaudeFallbackReadinessForTesting(() => true);
-    const gatewayBodies: string[] = [];
+    const openRouterBodies: string[] = [];
     globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
       const body = String(init?.body ?? '');
       if (!body.includes('"messages"')) return Response.json({ data: [] });
-      gatewayBodies.push(body);
+      openRouterBodies.push(body);
       return Response.json({
         choices: [{ message: { role: 'assistant', content: 'I will wait for more work.' }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
@@ -163,7 +163,7 @@ describe('a batch whose paid sends are spent', () => {
       await until(() => h.parked() === 1 && h.session.generatorPromise === null, 'the spent batch parked');
       // Long enough for a wrongly scheduled resume to reach Claude.
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(gatewayBodies.filter(body => body.includes('step 0 end'))).toHaveLength(2);
+      expect(openRouterBodies.filter(body => body.includes('step 0 end'))).toHaveLength(2);
       expect(claude.prompts).toEqual([]);
       expect(h.pending()).toBe(0);
       const hold = getQuotaCooldown('openrouter');
@@ -175,7 +175,7 @@ describe('a batch whose paid sends are spent', () => {
       await until(() => claude.prompts.length === 1 && h.pending() === 0, 'the next batch answered by Claude');
       expect(claude.prompts[0]).toContain('step 1 end');
       expect(claude.prompts[0]).not.toContain('step 0 end');
-      expect(gatewayBodies).toHaveLength(2);
+      expect(openRouterBodies).toHaveLength(2);
     } finally {
       claude.stop();
       setClaudeFallbackReadinessForTesting(previousReadiness);

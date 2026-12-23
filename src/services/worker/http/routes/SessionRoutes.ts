@@ -15,7 +15,7 @@ import { OpenRouterProvider } from '../../OpenRouterProvider.js';
 import { OpenAICompatProvider, getLastSessionHostCwd } from '../../OpenAICompatProvider.js';
 import type { CodexProvider } from '../../CodexProvider.js';
 import { claudeQuotaStandIn } from '../../../../shared/claude-fallback-readiness.js';
-import { getSelectedProvider, recordCmemFallbackIfEligible, releaseCmemGatewayProbe, selectProviderForGenerator, type SelectableProvider } from '../../provider-dispatch.js';
+import { getSelectedProvider, selectProviderForGenerator, type SelectableProvider } from '../../provider-dispatch.js';
 import type { WorkerService } from '../../../worker-service.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
 import { SessionEventBroadcaster } from '../../events/SessionEventBroadcaster.js';
@@ -205,7 +205,6 @@ export class SessionRoutes extends BaseRouteHandler {
             getLastSessionHostCwd(activeSession),
             claudeProfile,
           );
-    if (selection.capBlocked) throw new Error('CMEM credits are exhausted and the configured fallback is unavailable');
     const activeModelId = activeSession?.currentProvider ? activeSession.lastModelId : undefined;
     return { selection, activeModelId };
   }
@@ -213,30 +212,21 @@ export class SessionRoutes extends BaseRouteHandler {
   /** TITANS: one conversation-observation request (worker/conversation-observation.ts). */
   private observeConversation = async (input: ConversationObserverInput): Promise<ConversationObserverReply> => {
     const { selection, activeModelId } = this.selectStandaloneProvider(input);
-    try {
-      switch (selection.provider) {
-        case 'codex':
-          if (!this.codexAgent) throw new Error('Codex provider is not available');
-          return await this.codexAgent.observeConversation(
-            input, activeModelId === 'codex-default' ? undefined : activeModelId,
-          );
-        case 'gemini':
-          return await this.geminiAgent.observeConversation(input, activeModelId);
-        case 'openrouter':
-          return await this.openRouterAgent.observeConversation(input, activeModelId);
-        case 'openai-compatible':
-          if (!this.openAICompatAgent) throw new Error('OpenAI-compatible provider is not available');
-          return await this.openAICompatAgent.observeConversation(input, activeModelId);
-        default:
-          return await this.sdkAgent.observeConversation(input, activeModelId);
-      }
-    } catch (error) {
-      if (selection.provider === 'openrouter') {
-        recordCmemFallbackIfEligible(error, selection.gatewayProbeClaimId);
-      }
-      throw error;
-    } finally {
-      releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
+    switch (selection.provider) {
+      case 'codex':
+        if (!this.codexAgent) throw new Error('Codex provider is not available');
+        return await this.codexAgent.observeConversation(
+          input, activeModelId === 'codex-default' ? undefined : activeModelId,
+        );
+      case 'gemini':
+        return await this.geminiAgent.observeConversation(input, activeModelId);
+      case 'openrouter':
+        return await this.openRouterAgent.observeConversation(input, activeModelId);
+      case 'openai-compatible':
+        if (!this.openAICompatAgent) throw new Error('OpenAI-compatible provider is not available');
+        return await this.openAICompatAgent.observeConversation(input, activeModelId);
+      default:
+        return await this.sdkAgent.observeConversation(input, activeModelId);
     }
   };
 
@@ -363,20 +353,17 @@ export class SessionRoutes extends BaseRouteHandler {
     // Nothing is buffered, so a generator would only open with its INIT turn
     // and idle out: one paid request per user prompt, including prompts that
     // never use a tool (#3454). Gated BEFORE provider selection, so this path
-    // never takes the single cmem-gateway re-probe (or a quota probe) that it
-    // would then have to release. The first observation or summarize enqueues
-    // work and starts the generator, INIT turn included, through this same
-    // method. Resume sources (overflow-recycle, response-stall, rate-limit,
-    // cmem-fallback, the periodic sweep) pass the same gate: with nothing
-    // buffered there is nothing to resume.
+    // never takes a quota probe that it would then have to release. The first
+    // observation or summarize enqueues work and starts the generator, INIT
+    // turn included, through this same method. Resume sources
+    // (overflow-recycle, response-stall, rate-limit, the periodic sweep) pass
+    // the same gate: with nothing buffered there is nothing to resume.
     if (this.sessionManager.getMessageBuffer().getPendingCount(sessionDbId) === 0) {
       logger.debug('SESSION', 'Skipping generator start with an empty queue', { sessionId: sessionDbId, source });
       await this.completeIdleDeferredSessionEnd(sessionDbId, source);
       return;
     }
 
-    // The claiming variant: this path is about to SEND, so it must take the
-    // single gateway re-probe rather than merely reading the clock.
     const claudeProfile = sessionObserverProfileKey(session);
     const selection = claudeProfile === undefined
       ? selectProviderForGenerator(
@@ -393,15 +380,6 @@ export class SessionRoutes extends BaseRouteHandler {
           claudeProfile,
         );
     const selectedProvider = selection.provider;
-    if (selection.capBlocked || (source === 'cmem-cap-fallback' && selectedProvider === 'openrouter')) {
-      releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
-      if (!session.generatorPromise) {
-        this.discardOnProviderHold(session, 'quota');
-      }
-      logger.warn('SESSION', 'CMEM credits exhausted and no local provider can take this work', { sessionId: sessionDbId });
-      return;
-    }
-
     if (!session.generatorPromise) {
       // Overflow breaker (#3800). Recycling twice without producing a
       // conversation that fits means a restart can only abort on the same
@@ -413,7 +391,6 @@ export class SessionRoutes extends BaseRouteHandler {
           source,
           retryInMs: session.overflowPausedUntilMs - Date.now(),
         });
-        releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
         return;
       }
       if (session.overflowPausedUntilMs) {
@@ -435,7 +412,6 @@ export class SessionRoutes extends BaseRouteHandler {
               status: claudeStatus.kind,
               message: claudeStatus.message,
             });
-            releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
             return;
           }
 
@@ -454,7 +430,6 @@ export class SessionRoutes extends BaseRouteHandler {
                 source,
                 executablePath: resolvedPath,
               });
-              releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
               return;
             }
             clearDependencyStatus('claude_cli');
@@ -465,15 +440,6 @@ export class SessionRoutes extends BaseRouteHandler {
             });
           } catch (error) {
             if (this.maybeSelfHealStaleClaudeSpawn(error, source, sessionDbId)) {
-              // The self-heal restart can be delayed or fail to hand off, and a
-              // second session hitting the already-triggered flag returns here
-              // while the first restart is still pending — in any of those
-              // windows this worker keeps running. No generator is started to
-              // carry the claim, so release it now like every other early
-              // return in this block; otherwise the gateway probe stays
-              // in-flight and suppresses later gateway checks in a worker that
-              // survived its own restart trigger.
-              releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
               return;
             }
             const err = error instanceof Error ? error : new Error(String(error));
@@ -486,7 +452,6 @@ export class SessionRoutes extends BaseRouteHandler {
               source,
               error: classified.message,
             }, err);
-            releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
             return;
           }
         }
@@ -504,7 +469,6 @@ export class SessionRoutes extends BaseRouteHandler {
               source,
               error: error instanceof Error ? error.message : String(error),
             });
-            releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
             return;
           }
           clearDependencyStatus('observer_dir');
@@ -515,7 +479,7 @@ export class SessionRoutes extends BaseRouteHandler {
         }
       }
       await this.admitAndStartGenerator(
-        session, sessionDbId, selectedProvider, source, selection.gatewayProbeClaimId, null, selection.fallbackFrom ?? null,
+        session, sessionDbId, selectedProvider, source, null, selection.fallbackFrom ?? null,
       );
       return;
     }
@@ -547,15 +511,11 @@ export class SessionRoutes extends BaseRouteHandler {
       session.abortController.abort();
 
       await this.admitAndStartGenerator(
-        session, sessionDbId, selectedProvider, source, selection.gatewayProbeClaimId, oldGeneratorPromise,
+        session, sessionDbId, selectedProvider, source, oldGeneratorPromise,
         selection.fallbackFrom ?? null,
       );
       return;
     }
-
-    // A generator is already running, so this call never sends and must not
-    // keep the gateway re-probe it claimed on the way in.
-    releaseCmemGatewayProbe(selection.gatewayProbeClaimId);
 
     // A running generator in an active session never idles out, so it ends at
     // its next message boundary and the runner resumes on the selected
@@ -586,7 +546,6 @@ export class SessionRoutes extends BaseRouteHandler {
     sessionDbId: number,
     selectedProvider: SelectableProvider,
     source: string,
-    gatewayProbeClaimId: number | null,
     /** The parked generator a provider switch is replacing, if any. */
     previousGenerator: Promise<void> | null = null,
     /** The provider this run stands in for when dispatch took the quota fallback, else null. */
@@ -611,7 +570,6 @@ export class SessionRoutes extends BaseRouteHandler {
       if (selectedProvider === 'codex') {
         const codexStatus = getDependencyStatus('codex_cli');
         if (codexStatus && isDependencyStatusInCooldown(codexStatus, CODEX_CLI_SETUP_RECHECK_COOLDOWN_MS)) {
-          releaseCmemGatewayProbe(gatewayProbeClaimId);
           if (codexStatus.loginRequired) {
             this.discardOnProviderHold(session, 'auth');
           }
@@ -648,8 +606,6 @@ export class SessionRoutes extends BaseRouteHandler {
       const standIn = !admission.admitted && selectedProvider === 'claude' ? claudeQuotaStandIn() : null;
       session.claudeAuthOverride = standIn;
       if (!admission.admitted && !standIn) {
-        // This run is not starting, so it must not hold the gateway re-probe.
-        releaseCmemGatewayProbe(gatewayProbeClaimId);
         const cooldown = getQuotaCooldown(selectedProvider, scopeContext);
         // A quota/auth outage must not turn later hooks into a backlog. A
         // short rate limit may retain the bounded live buffer; spent quota
@@ -678,12 +634,11 @@ export class SessionRoutes extends BaseRouteHandler {
       await this.applyTierRouting(session);
       // Tier routing yields before the generator is installed. Deletion can
       // remove the session in that gap; do not restart its aborted controller or
-      // retain either probe claim for an orphaned generator.
+      // retain the probe claim for an orphaned generator.
       if (this.sessionManager.getSession(sessionDbId) !== session
         || this.sessionManager.isSessionDeleting?.(sessionDbId)
         || session.abortReason === 'shutdown') {
         releaseQuotaProbe(selectedProvider, quotaProbeClaimId);
-        releaseCmemGatewayProbe(gatewayProbeClaimId);
         return;
       }
       this.applyQuotaFallbackModel(session, selectedProvider, fallbackFrom);
@@ -691,14 +646,13 @@ export class SessionRoutes extends BaseRouteHandler {
       // The claim travels with the run that took it: only that run may release
       // it, or an earlier generator's exit would clear a later session's probe.
       await this.startGeneratorWithProvider(
-        session, selectedProvider, source, quotaProbeClaimId, gatewayProbeClaimId,
+        session, selectedProvider, source, quotaProbeClaimId,
       );
     } catch (error) {
-      // Neither claim may outlive a run that never started, or it wedges its
+      // The claim may not outlive a run that never started, or it wedges its
       // probe shut until it goes stale. A generator that did start releases
       // its own on exit; releasing again is a no-op, scoped to the claim id.
       releaseQuotaProbe(selectedProvider, quotaProbeClaimId);
-      releaseCmemGatewayProbe(gatewayProbeClaimId);
       throw error;
     }
   }
@@ -709,10 +663,8 @@ export class SessionRoutes extends BaseRouteHandler {
     source: string,
     /** The quota probe this run claimed, or null when it was admitted without one. */
     quotaProbeClaimId: number | null,
-    /** The cmem-gateway re-probe this run claimed, or null when it took none. */
-    gatewayProbeClaimId: number | null = null,
   ): Promise<void> {
-    return startGeneratorWithProvider(session, provider, source, quotaProbeClaimId, gatewayProbeClaimId, {
+    return startGeneratorWithProvider(session, provider, source, quotaProbeClaimId, {
       sessionManager: this.sessionManager,
       sdkAgent: this.sdkAgent,
       geminiAgent: this.geminiAgent,

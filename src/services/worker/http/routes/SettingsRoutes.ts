@@ -15,7 +15,6 @@ import { snapshotDependencyHealth } from '../../../../shared/dependency-health.j
 import { ensureSettingsDocument, updateSettingsDocument } from '../../../../shared/settings-document.js';
 import { SETTINGS_SCHEMA, SETTING_KEYS, isSettingKey, type SettingIssue, type SettingsMetadata } from '../../../../shared/settings-schema.js';
 import { emitContextInvalidation, noteUserSettingsSaved } from '../../../../shared/context-invalidation.js';
-import { isCmemGatewayUrl } from '../../../../shared/cmem-gateway.js';
 import { isGeminiAvailable } from '../../GeminiProvider.js';
 import { resolveOpenAICompatConfig } from '../../OpenAICompatProvider.js';
 import { resolveOpenRouterConfigFromSettings } from '../../OpenRouterProvider.js';
@@ -351,14 +350,12 @@ export class SettingsRoutes extends BaseRouteHandler {
       metadata.remainingSecretKeys.push(geminiKey);
     }
 
-    const openRouter = resolveOpenRouterConfigFromSettings(persisted, effective);
+    const openRouter = resolveOpenRouterConfigFromSettings(effective);
     if (openRouter.apiKeys.length) metadata.configuredSecretKeys.push(openRouterKey);
-    const storedOpenRouterUrl = persisted.CLAUDE_MEM_OPENROUTER_BASE_URL;
-    const canClearOpenRouter = canClear(openRouterKey) && !isCmemGatewayUrl(openRouter.apiUrl)
-      && !(typeof storedOpenRouterUrl === 'string' && isCmemGatewayUrl(storedOpenRouterUrl));
+    const canClearOpenRouter = canClear(openRouterKey);
     if (canClearOpenRouter) metadata.clearableSecretKeys.push(openRouterKey);
     const remainingOpenRouter = canClearOpenRouter
-      ? resolveOpenRouterConfigFromSettings({ ...persisted, [openRouterKey]: '' }, { ...effective, [openRouterKey]: '' })
+      ? resolveOpenRouterConfigFromSettings({ ...effective, [openRouterKey]: '' })
       : openRouter;
     if (remainingOpenRouter.apiKeys.length) metadata.remainingSecretKeys.push(openRouterKey);
 

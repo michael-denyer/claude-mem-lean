@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'os';
 import path from 'path';
 
-import { PRO_FALLBACK_NOTICE_MARKER } from '../../../src/shared/cmem-gateway.js';
 import {
   SESSION_START_CARD_REQUEST_WAIT_MS,
   sessionStartCardRequestPath,
@@ -59,8 +58,6 @@ let compactionNoteSetting: string | undefined;
 let provider = 'claude';
 let providerBySource = '';
 let quotaFallbackProvider = '';
-let proFallbackAt = '';
-let openRouterBaseUrl = '';
 let staleReason: string | null = null;
 let workerContext = 'context from worker';
 /** CLAUDE_MEM_RULES_INJECT_MODE, or undefined as in a settings file that predates it. */
@@ -78,8 +75,6 @@ mock.module('../../../src/shared/hook-settings.js', () => ({
     CLAUDE_MEM_PROVIDER: provider,
     CLAUDE_MEM_PROVIDER_BY_SOURCE: providerBySource,
     CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: quotaFallbackProvider,
-    CLAUDE_MEM_PRO_FALLBACK_AT: proFallbackAt,
-    CLAUDE_MEM_OPENROUTER_BASE_URL: openRouterBaseUrl,
     ...(compactionNoteSetting === undefined ? {} : { CLAUDE_MEM_COMPACTION_NOTE_ENABLED: compactionNoteSetting }),
   }),
 }));
@@ -130,8 +125,6 @@ beforeEach(() => {
   provider = 'claude';
   providerBySource = '';
   quotaFallbackProvider = '';
-  proFallbackAt = '';
-  openRouterBaseUrl = '';
   staleReason = null;
   workerContext = 'context from worker';
   workerModelContext = null;
@@ -357,24 +350,6 @@ describe('contextHandler SessionStart path', () => {
     expect(result.hookSpecificOutput!.additionalContext).toContain('claude auth login');
   });
 
-  it('keeps the gateway notice when the body fills the budget', async () => {
-    const marker = path.join(paths.dataDir(), PRO_FALLBACK_NOTICE_MARKER);
-    rmSync(marker, { force: true });
-    providerBySource = '{"codex":"openrouter"}';
-    openRouterBaseUrl = 'https://cmem.ai/api/inference/v1';
-    proFallbackAt = new Date().toISOString();
-    staleReason = 'expired keychain entry';
-    workerContext = 'recent observation\n'.repeat(600).slice(0, 10_000);
-    try {
-      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
-      const result = await contextHandler.execute({ sessionId: 'full-context-fallback', cwd: '/tmp/repo', platform: 'codex' });
-      const output = result.hookSpecificOutput!.additionalContext!;
-      expect(output.length).toBeLessThanOrEqual(10_000);
-      expect(output).toContain('Memory is using your Anthropic plan for now.');
-      expect(output).toContain('claude auth login');
-    } finally { rmSync(marker, { force: true }); }
-  });
-
   it('preserves exact fits after accounting for the separator', async () => {
     const { composeSessionStartContext } = await import('../../../src/cli/handlers/context.js');
     // The timeline body comes last, so later updates can append rows to it.
@@ -580,7 +555,7 @@ describe('contextHandler SessionStart path', () => {
 
   const loginHintCases: Array<{
     name: string; provider: string; quotaFallback?: string; bySource?: string;
-    baseUrl?: string; fallbackAt?: boolean; expectHint: boolean;
+    expectHint: boolean;
   }> = [
     ...['codex', 'openai-compatible', 'openrouter', 'gemini'].map(provider => ({
       name: `${provider} with fallback off`, provider, quotaFallback: 'off', expectHint: false,
@@ -588,7 +563,6 @@ describe('contextHandler SessionStart path', () => {
     ...['claude', ''].map(provider => ({ name: provider || 'default', provider, expectHint: true })),
     { name: 'default fallback', provider: 'gemini', quotaFallback: '', expectHint: true },
     { name: 'Claude fallback', provider: 'codex', quotaFallback: ' claude ', expectHint: true },
-    { name: 'gateway fallback', provider: 'openrouter', baseUrl: 'https://cmem.ai/api/gateway', fallbackAt: true, expectHint: true },
     { name: 'source mapped to Claude', provider: 'codex', quotaFallback: 'gemini', bySource: '{"claude":"claude"}', expectHint: true },
     { name: 'source mapped elsewhere', provider: 'codex', quotaFallback: 'gemini', bySource: '{"cursor":"gemini"}', expectHint: false },
     { name: 'malformed source map', provider: 'codex', quotaFallback: 'gemini', bySource: '{"claude":"nope"}', expectHint: false },
@@ -599,8 +573,6 @@ describe('contextHandler SessionStart path', () => {
       provider = row.provider;
       quotaFallbackProvider = row.quotaFallback ?? '';
       providerBySource = row.bySource ?? '';
-      openRouterBaseUrl = row.baseUrl ?? '';
-      proFallbackAt = row.fallbackAt ? new Date().toISOString() : '';
       staleReason = 'expired keychain entry';
       const { contextHandler } = await import('../../../src/cli/handlers/context.js');
       const result = await contextHandler.execute({ sessionId: `login-hint-${row.name}`, cwd: '/tmp/repo', platform: 'codex' });
@@ -614,67 +586,6 @@ describe('contextHandler SessionStart path', () => {
       }
     });
   }
-
-  describe('cmem fallback notice with a source mapped to the gateway', () => {
-    const noticeMarker = path.join(paths.dataDir(), PRO_FALLBACK_NOTICE_MARKER);
-
-    beforeEach(() => rmSync(noticeMarker, { force: true }));
-    afterEach(() => rmSync(noticeMarker, { force: true }));
-
-    it('tells the user once that memory moved to the Anthropic plan', async () => {
-      provider = 'claude';
-      providerBySource = '{"codex":"openrouter"}';
-      openRouterBaseUrl = 'https://cmem.ai/api/inference/v1';
-      proFallbackAt = new Date().toISOString();
-      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
-
-      const first = await contextHandler.execute({ sessionId: 'session-mapped-gateway', cwd: '/tmp/repo', platform: 'codex' });
-      expect(first.hookSpecificOutput?.additionalContext).toContain('Memory is using your Anthropic plan for now.');
-
-      const second = await contextHandler.execute({ sessionId: 'session-mapped-gateway-2', cwd: '/tmp/repo', platform: 'codex' });
-      expect(second.hookSpecificOutput?.additionalContext).not.toContain('Memory is using your Anthropic plan');
-    });
-
-    it('delivers the gateway notice only once across concurrent session starts', async () => {
-      provider = 'claude';
-      providerBySource = '{"codex":"openrouter"}';
-      openRouterBaseUrl = 'https://cmem.ai/api/inference/v1';
-      proFallbackAt = new Date().toISOString();
-      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
-      const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-        contextHandler.execute({ sessionId: 'notice-concurrent-' + i, cwd: '/tmp/repo', platform: 'codex' })));
-      expect(results.filter(result => result.hookSpecificOutput?.additionalContext?.includes('Memory is using your Anthropic plan'))).toHaveLength(1);
-      expect(results.every(result => result.hookSpecificOutput?.additionalContext?.includes('context from worker'))).toBe(true);
-    });
-
-    it('does not consume the fallback notice when the worker is unavailable', async () => {
-      provider = 'claude';
-      providerBySource = '{"codex":"openrouter"}';
-      openRouterBaseUrl = 'https://cmem.ai/api/inference/v1';
-      proFallbackAt = new Date().toISOString();
-      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
-      workerUnreachable = true;
-      try {
-        const failed = await contextHandler.execute({ sessionId: 'notice-outage', cwd: '/tmp/repo', platform: 'codex' });
-        expect(failed.hookSpecificOutput?.additionalContext).not.toContain('Memory is using your Anthropic plan');
-      } finally { workerUnreachable = false; }
-      const retry = await contextHandler.execute({ sessionId: 'notice-retry', cwd: '/tmp/repo', platform: 'codex' });
-      expect(retry.hookSpecificOutput?.additionalContext).toContain('Memory is using your Anthropic plan for now.');
-      const next = await contextHandler.execute({ sessionId: 'notice-next', cwd: '/tmp/repo', platform: 'codex' });
-      expect(next.hookSpecificOutput?.additionalContext).not.toContain('Memory is using your Anthropic plan');
-    });
-
-    it('stays silent for a source mapped to OpenRouter on a personal key', async () => {
-      provider = 'claude';
-      providerBySource = '{"codex":"openrouter"}';
-      openRouterBaseUrl = 'https://openrouter.ai/api/v1';
-      proFallbackAt = new Date().toISOString();
-      const { contextHandler } = await import('../../../src/cli/handlers/context.js');
-
-      const result = await contextHandler.execute({ sessionId: 'session-mapped-personal', cwd: '/tmp/repo', platform: 'codex' });
-      expect(result.hookSpecificOutput?.additionalContext).not.toContain('Memory is using your Anthropic plan');
-    });
-  });
 
   it('injects Codex context with one bounded worker startup and request', async () => {
     calls.length = 0;
@@ -1100,19 +1011,12 @@ describe('contextHandler SessionStart path', () => {
   });
 
   describe('context cache reserve (#5672)', () => {
-    const fallbackMarker = path.join(paths.dataDir(), PRO_FALLBACK_NOTICE_MARKER);
     const cacheKeys = () => contextCacheKeys(['parent-project', 'repo-project'], 'claude', false);
     const seedCache = (body: string) => writeContextCache(cacheKeys(), body, Date.now());
     const clearCache = () => removeContextCache(cacheKeys());
 
-    beforeEach(() => {
-      rmSync(fallbackMarker, { force: true });
-      clearCache();
-    });
-    afterEach(() => {
-      rmSync(fallbackMarker, { force: true });
-      clearCache();
-    });
+    beforeEach(clearCache);
+    afterEach(clearCache);
 
     it('shares one room definition between the cache read and the compose step', async () => {
       const { sessionStartBodyRoom } = await import('../../../src/cli/handlers/context.js');
@@ -1123,7 +1027,6 @@ describe('contextHandler SessionStart path', () => {
 
     it('treats a cached body over the reserve-adjusted room as a miss and fetches live', async () => {
       staleReason = 'x'.repeat(2_000);
-      proFallbackAt = new Date().toISOString();
       workerContext = 'LIVE BODY FROM WORKER';
       // Rendered for the full budget, over the room the notices leave (about
       // 8.7k here) but under the raw 10k limit: exactly the body #5672 saw
@@ -1144,7 +1047,6 @@ describe('contextHandler SessionStart path', () => {
 
     it('still serves a cached body that fits the reserve-adjusted room', async () => {
       staleReason = 'x'.repeat(2_000);
-      proFallbackAt = new Date().toISOString();
       workerContext = 'LIVE BODY FROM WORKER';
       const cachedBody = 'CACHED BODY MARKER\n' + 'y'.repeat(4_981);
       expect(cachedBody.length).toBe(5_000);

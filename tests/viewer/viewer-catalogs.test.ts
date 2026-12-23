@@ -10,12 +10,10 @@ import { settingsKo } from '../../src/ui/i18n/settings-ko';
 import { settingsFr } from '../../src/ui/i18n/settings-fr';
 import { viewerJa } from '../../src/ui/i18n/viewer-ja';
 import { settingsJa } from '../../src/ui/i18n/settings-ja';
-import { FIND_WORK_PLACE, MEMORY_PLACE, MY_WORK_PLACES } from '../../src/ui/app-places';
 
 /**
  * Plan rule 4: every string the classic viewer shows has an entry in its own surface's catalogs (viewer-* for the
- * viewer, settings-* for its Settings dialog). core.ts merges every catalog at run time, so a word that only My Work's
- * or setup's catalog holds still shows translated today, and a rewording there would quietly change the viewer (L9).
+ * viewer, settings-* for its Settings dialog).
  */
 const VIEWER = join(import.meta.dir, '../../src/ui/viewer');
 const files = (dir: string): string[] => readdirSync(dir).flatMap(name => {
@@ -48,12 +46,6 @@ describe('the classic viewer\'s words are in the viewer\'s own catalogs', () => 
       expect(keys.length).toBeGreaterThan(300);
       const missing = keys.filter(({ key }) => !(key in catalog) && key !== 'GitHub').map(({ path, key }) => `${path}: ${key}`);
       expect(missing).toEqual([]);
-    });
-
-    // Memory's bar draws My Work's places through t(place.label) (design pass Phase 11), which no literal key shows.
-    it(`every place Memory's bar names has a viewer-${locale} entry`, () => {
-      const words = [...MY_WORK_PLACES.flatMap(place => [place.label, place.shortLabel]), MEMORY_PLACE.label, FIND_WORK_PLACE.label];
-      expect(words.filter(word => !(word in catalog))).toEqual([]);
     });
   }
 });

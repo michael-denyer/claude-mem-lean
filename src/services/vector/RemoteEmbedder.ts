@@ -1,6 +1,5 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isKeyAllowedForEndpoint } from '../../shared/cmem-gateway.js';
 import { REMOTE_INDEX_PREFIX, textHash } from './search-documents.js';
 
 const CHUNK_SIZE = 1024;
@@ -35,7 +34,6 @@ export function remoteEmbedder(config: Record<string, unknown>): RemoteEmbedder 
   const url = new URL(base);
   if (url.protocol !== 'https:' && !/^http:\/\/(127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(base)) throw invalid;
   url.pathname = url.pathname.replace(/\/+$/, '') + '/embeddings';
-  if (key && !isKeyAllowedForEndpoint(url.href, key)) throw invalid;
   return new RemoteEmbedder(url.href, model, dims, key);
 }
 
