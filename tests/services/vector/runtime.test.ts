@@ -42,6 +42,13 @@ it('leaves lockfile formats without a known floor to the install itself', () => 
   expect(searchRuntimeLockfileError('1.3.14', 'not json at all')).toBeNull();
 });
 
+it('ships no adm-zip older than 0.6.1, the first version without a known advisory', () => {
+  // onnxruntime-node 1.23.2 asks for ^0.5.16, so only an override gets past 0.5.18.
+  const versions = [...VECTOR_RUNTIME_LOCKFILE.matchAll(/\["adm-zip@([^"]+)"/g)].map(match => match[1]!);
+  expect(versions).not.toBeEmpty();
+  for (const version of versions) expect(Bun.semver.satisfies(version, '>=0.6.1'), version).toBe(true);
+});
+
 function installTopLevelPackages(target: string) {
   const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
   expect(manifest.dependencies['@huggingface/transformers'])
@@ -95,6 +102,18 @@ it.each(['missing packages', 'outdated packages'])('replaces an existing runtime
     .toBe('1.23.2');
 });
 
+it('replaces a working runtime that was installed with the vulnerable adm-zip', async () => {
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    dependencies: { '@huggingface/transformers': TRANSFORMERS_VERSION, 'onnxruntime-node': '1.23.2', 'adm-zip': '0.5.18' },
+  }));
+  installTopLevelPackages(dir);
+  expect(await ensureVectorRuntime({ dir, install: async staging => installTopLevelPackages(staging) }))
+    .toEqual({ ok: true, dir });
+  expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'adm-zip', 'package.json'), 'utf8')).version)
+    .toBe('0.6.1');
+});
+
 it('keeps a complete runtime published by another installer during staging', async () => {
   expect(await ensureVectorRuntime({ dir, install: async staging => {
     installTopLevelPackages(staging);
@@ -113,7 +132,7 @@ it('keeps the runtime from the process that already holds the publication lock',
   const winner = join(root, 'winner');
   mkdirSync(winner);
   writeFileSync(join(winner, 'package.json'), JSON.stringify({
-    dependencies: { '@huggingface/transformers': TRANSFORMERS_VERSION, 'onnxruntime-node': '1.23.2' },
+    dependencies: { '@huggingface/transformers': TRANSFORMERS_VERSION, 'onnxruntime-node': '1.23.2', 'adm-zip': '0.6.1' },
   }));
   installTopLevelPackages(winner);
   writeFileSync(join(winner, 'other-installer'), '');

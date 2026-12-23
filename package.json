@@ -142,7 +142,8 @@
   "overrides": {
     "tmp": "^0.2.7",
     "onnxruntime-node": "1.23.2",
-    "onnxruntime-web": "npm:onnxruntime-common@1.23.2"
+    "onnxruntime-web": "npm:onnxruntime-common@1.23.2",
+    "adm-zip": "^0.6.1"
   },
   "//typescript-note": "TypeScript 7 runs the typechecks. The typescript-compiler-api alias keeps the TypeScript 6 JavaScript parser API for comment stripping and AST-based tests. Typecheck scripts invoke TypeScript 7 directly because both packages declare a tsc binary.",
   "devDependencies": {

@@ -13,9 +13,12 @@ import { VECTOR_RUNTIME_LOCKFILE } from './runtime-lockfile.js';
 // These are the resolved versions in the root lockfile. The ONNX
 // overrides below keep the transformer from pulling in 1.30, which ships no
 // macOS x86_64 binary (from 1.24 on), so Intel Macs would lose search by meaning.
+// onnxruntime-node 1.23.2 asks for adm-zip ^0.5.16, which stays on the vulnerable
+// 0.5.18. Listing it here also replaces a runtime installed with the old copy.
 const DEPENDENCIES = {
   '@huggingface/transformers': '4.3.2',
   'onnxruntime-node': '1.23.2',
+  'adm-zip': '0.6.1',
 };
 const RUNTIME_MANIFEST = {
   name: 'claude-mem-vector-runtime',
@@ -24,6 +27,7 @@ const RUNTIME_MANIFEST = {
   overrides: {
     'onnxruntime-node': DEPENDENCIES['onnxruntime-node'],
     'onnxruntime-web': 'npm:onnxruntime-common@1.23.2',
+    'adm-zip': DEPENDENCIES['adm-zip'],
   },
 };
 
@@ -54,7 +58,8 @@ export function searchRuntimeLockfileError(bunVersion: string | undefined, lockf
 
 export function vectorRuntimeDir(): string {
   // The original unversioned directory may contain an interrupted install.
-  // Bump this directory version when the pinned runtime dependencies change.
+  // A new version in DEPENDENCIES replaces the install in place. Bump this
+  // directory version when only other packages in the lockfile change.
   return join(resolveDataDir(), 'runtime', 'vector-v1');
 }
 
