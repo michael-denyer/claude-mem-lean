@@ -85,7 +85,7 @@ import { findMissingPluginDependencies } from '../shared/plugin-dependency-closu
 // process's PATH, but the other hooks run with the PATH Claude Code started with.
 const claudeCodeHookProcessPath = process.env.PATH ?? '';
 
-const REINSTALL_FIX = 'Fix: run `npx claude-mem install`, then restart Claude Code.';
+const REINSTALL_FIX = 'Fix: reinstall claude-mem as its README describes, then restart Claude Code.';
 const RESTART_FIX = 'Fix: restart Claude Code from a new terminal so it picks up the updated PATH.';
 const MISSING_DEPENDENCIES_LOG_LIMIT = 5;
 // The Setup installer's own `bun install` timeout is 120 s; leave it room to

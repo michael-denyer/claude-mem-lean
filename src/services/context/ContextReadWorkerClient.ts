@@ -64,7 +64,7 @@ export class ContextReadTimeoutError extends Error {
 /** Refused at once: earlier reads of this method timed out and are still running. */
 export class ContextReadPausedError extends Error {
   constructor(readonly method: ContextReadMethod) {
-    super(`Context ${method} reads are paused: ${MAX_STUCK_READS_PER_METHOD} timed-out ones are still running. They resume when one finishes, or after "npx claude-mem restart"`);
+    super(`Context ${method} reads are paused: ${MAX_STUCK_READS_PER_METHOD} timed-out ones are still running. They resume when one finishes, or after "claude-mem restart"`);
     this.name = 'ContextReadPausedError';
   }
 }

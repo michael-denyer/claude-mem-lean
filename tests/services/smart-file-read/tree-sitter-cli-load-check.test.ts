@@ -256,13 +256,12 @@ describe('treeSitterCliUnavailableMessage', () => {
     expect(treeSitterCliUnavailableMessage({ present: true, loadable: true })).toBeNull();
   });
 
-  it('reports a missing CLI as missing, with the repair and PATH fixes', () => {
+  it('reports a missing CLI as missing, with the PATH fix', () => {
     const message = treeSitterCliUnavailableMessage(
       checkTreeSitterCliLoadable(binaryName, join(scratchRoot, 'no-such-path')),
     );
     expect(message).toContain('not installed');
     expect(message).toContain('not an unsupported language');
-    expect(message).toContain('npx claude-mem repair');
     expect(message).toContain('on PATH');
   });
 

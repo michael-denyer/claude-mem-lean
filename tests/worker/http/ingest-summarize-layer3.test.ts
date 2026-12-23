@@ -11,6 +11,7 @@ import { keepTurnTranscript } from '../../../src/services/worker/transcript-capt
 import { getTranscriptText, saveTranscriptText } from '../../../src/services/sqlite/transcript-segments.js';
 import { ingestSummarize, setIngestContext } from '../../../src/services/worker/http/shared.js';
 import { resetConversationObservationState } from '../../../src/services/worker/conversation-observation.js';
+import * as observerHealth from '../../../src/shared/observer-health.js';
 import { logger } from '../../../src/utils/logger.js';
 import { ModeManager } from '../../../src/services/domain/ModeManager.js';
 
@@ -27,6 +28,8 @@ beforeEach(() => {
   settings = { ...SettingsDefaultsManager.getAllDefaults(), CLAUDE_MEM_CONVERSATION_OBSERVER_ENABLED: 'true' };
   spies = [
     spyOn(SettingsDefaultsManager, 'loadFromFile').mockImplementation(() => settings),
+    // Test files run in one process share observer-health.json; an earlier one may leave it failing.
+    spyOn(observerHealth, 'readObserverHealth').mockReturnValue(null),
     spyOn(logger, 'debug').mockImplementation(() => {}),
     spyOn(logger, 'info').mockImplementation(() => {}),
     spyOn(logger, 'warn').mockImplementation(() => {}),

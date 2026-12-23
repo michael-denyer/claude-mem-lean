@@ -17,6 +17,7 @@ const SHIPPED = [
 
 const REMOVED: ReadonlyArray<[what: string, pattern: RegExp]> = [
   ['the hosted service', /cmem\.ai|\bCMEM Pro\b|TeamBrain/i],
+  ["the vendor's site", /\b(?:claude|grok)-mem\.ai\b/i],
   ['the paid gateway', /PRO_FALLBACK|cmem[-_ ]gateway/i],
   ['usage analytics', /posthog/i],
   ['social links', /(?:x|twitter)\.com\/claude_memory|discord\.gg\/|star-history\.com/i],
@@ -51,6 +52,15 @@ describe('local only', () => {
       }
     }
     expect(hits).toEqual([]);
+  });
+
+  // `npx claude-mem` downloads upstream's package, which still has the hosted
+  // service. The opt-in repo-index commands exist only in the installer.
+  it('never sends a person or an agent to the npm package at run time', () => {
+    const run = spawnSync('git', ['grep', '-n', 'npx claude-mem', '--', 'src/shared', 'src/cli', 'src/launcher', 'src/integrations', 'src/services', 'plugin/scripts/*.js', ':!src/services/integrations'], { cwd: REPO_ROOT, encoding: 'utf-8' });
+    expect(run.status, run.stderr).toBe(0);
+    const messages = run.stdout.split('\n').filter(line => line !== '' && !/^[^:]+:\d+:\s*(?:\*|\/\/|\/\*)/.test(line) && !line.includes('repo-index'));
+    expect(messages).toEqual([]);
   });
 
   it('leaves the removed product areas out of the tree', () => {

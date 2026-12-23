@@ -503,7 +503,7 @@ export async function startGeneratorWithProvider(
           message: `claude-mem could not read your Claude Code login: ${unreadableLoginReason}`,
           kind: 'auth_invalid',
           code: CLAUDE_KEYCHAIN_LOOKUP_FAILED_CODE,
-          action: 'If `claude auth status` says you are logged in, run `npx claude-mem restart` so the worker regains macOS keychain access. If you are logged out, run /login',
+          action: 'If `claude auth status` says you are logged in, run `claude-mem restart` so the worker regains macOS keychain access. If you are logged out, run /login',
         } : {
           message: `claude-mem could not read your Claude Code login: ${unreadableLoginReason}`,
           kind: 'auth_invalid',

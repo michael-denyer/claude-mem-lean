@@ -161,7 +161,7 @@ export function startHarnessWorker(): Promise<void> {
   const runner = join(root, 'plugin', 'scripts', 'bun-runner.js');
   const worker = join(root, 'plugin', 'scripts', 'worker-service.cjs');
   if (!existsSync(runner) || !existsSync(worker)) {
-    return Promise.reject(new Error('Run npx claude-mem install to install the worker.'));
+    return Promise.reject(new Error('Install claude-mem as its README describes, to get the worker.'));
   }
   const attempt = new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, [runner, worker, 'start'], {
@@ -193,7 +193,7 @@ export function createHarnessWorkerClient({ startIfNeeded = true }: { startIfNee
       } catch (error) {
         // An HTTP failure belongs to the running server. Only a transport failure starts a worker.
         if (!isConnectionRefusedError(error)) throw error;
-        if (!startIfNeeded) throw new Error('Start Claude-Mem in Terminal with npx claude-mem start, then listen again.');
+        if (!startIfNeeded) throw new Error('Start Claude-Mem in Terminal with claude-mem start, then listen again.');
         await startHarnessWorker();
       }
     },

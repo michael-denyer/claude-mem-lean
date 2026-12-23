@@ -535,7 +535,7 @@ async function fetchContextFromWorker(
   if (!skipWorkerStart) {
     const workerReady = await ensureWorkerRunning();
     if (!workerReady) {
-      throw new Error('Worker is not running and could not be started. Start it with `npx claude-mem start`.');
+      throw new Error('Worker is not running and could not be started. Start it with `claude-mem start`.');
     }
   }
   // With skipWorkerStart the request still goes out: a worker that is
@@ -650,7 +650,7 @@ file with \`npx claude-mem aider sync\` before a session, and save notes
 with POST /api/memory/save (see docs).
 
 Next steps:
-  1. Start claude-mem worker: npx claude-mem start
+  1. Start claude-mem worker: claude-mem start
   2. Run Aider from the project root: aider
 `);
   return 0;

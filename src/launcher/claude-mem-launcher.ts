@@ -445,7 +445,7 @@ async function main(): Promise<void> {
   // runtime ignored it, and spawning again would start an endless chain.
   // Exit 1 (never 2, which blocks in Claude Code); the parent fails open.
   if (process.env.BUN_BE_BUN === '1') {
-    process.stderr.write(`claude-mem: started with BUN_BE_BUN=1 but Bun ${process.versions.bun ?? 'unknown'} ignored it; not starting the worker again (upgrade Bun to 1.2.16+ and run \`npx claude-mem install\`)\n`);
+    process.stderr.write(`claude-mem: started with BUN_BE_BUN=1 but Bun ${process.versions.bun ?? 'unknown'} ignored it; not starting the worker again (upgrade Bun to 1.2.16+ and reinstall claude-mem)\n`);
     process.exit(1);
   }
 

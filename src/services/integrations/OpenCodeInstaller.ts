@@ -790,7 +790,7 @@ Plugin installed to: ${getInstalledPluginPath()}
 Memory context: injected by the plugin into each project's requests
 
 Next steps:
-  1. Start claude-mem worker: npx claude-mem start
+  1. Start claude-mem worker: claude-mem start
   2. Restart OpenCode to load the plugin
   3. Memory capture is automatic from then on
 `);

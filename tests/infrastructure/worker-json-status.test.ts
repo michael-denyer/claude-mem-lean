@@ -40,12 +40,12 @@ describe('worker-json-status', () => {
 
         expect(result).toEqual({
           continue: true,
-          systemMessage: 'claude-mem worker failed to start. Run npx claude-mem doctor.',
+          systemMessage: 'claude-mem worker failed to start. Check the newest log in ~/.claude-mem/logs.',
         });
         expect(result.systemMessage).not.toContain('raw boot failure diagnostic');
         expect(buildCodexSessionStartOutput('error')).toEqual({
           continue: true,
-          systemMessage: 'claude-mem worker failed to start. Run npx claude-mem doctor.',
+          systemMessage: 'claude-mem worker failed to start. Check the newest log in ~/.claude-mem/logs.',
         });
       });
     });
@@ -85,7 +85,7 @@ describe('worker-json-status', () => {
         },
       });
 
-      expect(hint).toBe('  Dependencies: degraded (Claude CLI setup required). Run npx claude-mem doctor for remediation.');
+      expect(hint).toBe('  Dependencies: degraded (Claude CLI setup required). See the newest log in ~/.claude-mem/logs.');
     });
 
     it('words every dependency the worker can report, never its raw identifier', () => {
@@ -97,7 +97,7 @@ describe('worker-json-status', () => {
           },
         });
 
-        expect(hint).toBe(`  Dependencies: degraded (${labels.statusCommandHint}). Run npx claude-mem doctor for remediation.`);
+        expect(hint).toBe(`  Dependencies: degraded (${labels.statusCommandHint}). See the newest log in ~/.claude-mem/logs.`);
         expect(hint).not.toContain(`${dependency}: ${labels.kind}`);
       }
     });

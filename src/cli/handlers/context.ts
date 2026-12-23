@@ -269,7 +269,7 @@ export function storedCatalogScope(
 export const SESSION_START_TIMELINE_SKIP_NOTICES: Record<SessionStartTimelineSkip, string> = {
   'worker-unreachable': '[claude-mem] Recent context skipped: excluded projects could not be checked (worker not ready).',
   'catalog-unavailable': '[claude-mem] Recent context skipped: excluded projects could not be checked (the worker did not return its project list).',
-  'catalog-incomplete': '[claude-mem] Recent context skipped: excluded projects could not be checked (the worker is out of date; run `npx claude-mem restart`).',
+  'catalog-incomplete': '[claude-mem] Recent context skipped: excluded projects could not be checked (the worker is out of date; run `claude-mem restart`).',
 };
 
 // Supplying only timeoutMs shares one budget across startup and request.

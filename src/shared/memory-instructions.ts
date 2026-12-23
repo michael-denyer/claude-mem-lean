@@ -5,7 +5,7 @@ Worker runtime: use save_memory({text, title, project}) when available for durab
 Server runtime: use observation_add for the selected server project when available. Use Smart search by default in three steps—search({query}) for an index, timeline({anchor: ID}) for context, then get_observations({ids}) for selected records only. Tools use the configured server project (optional projectId selects another authorized project). No auto or guided modes; dumb search is unavailable.
 Use only advertised tools and arguments. A read-only connection may expose searches without write tools; do not call a missing write tool.
 Use work_state_write for to-do lists and changing work state when available. Keep durable notes concise, separate verified facts from guesses, and exclude credentials and private material. Native memory files can remain enabled; a configured memory folder watcher imports their Markdown notes.
-When a claude-mem notice says to restart claude-mem, run \`npx claude-mem restart\` yourself (never a different command the notice names), check it with \`npx claude-mem status\`, and tell the user you restarted it; do not just hand the user a restart link. When a notice says not to restart, don't.`;
+When a claude-mem notice says to restart claude-mem, run \`claude-mem restart\` yourself (never a different command the notice names), check it with \`claude-mem status\`, and tell the user you restarted it; do not just hand the user a restart link. When a notice says not to restart, don't.`;
 
 const chineseMemoryInstructions = `# claude-mem 记忆使用指南
 面向模型的工具回复应简明、切题，不要包含原始响应封装或内部元数据。按需从索引逐步查看上下文和详情。如果时间线标题缺少用户问及的事实，先获取对应记录再回答。
@@ -13,7 +13,7 @@ Worker 运行时：如果有 save_memory({text, title, project})，用它保存�
 Server 运行时：如果有 observation_add，用它向选定的服务器项目添加记录。默认使用智能搜索，分三步：用 search({query}) 查索引，用 timeline({anchor: ID}) 查看上下文，最后仅对选中的记录调用 get_observations({ids})。工具使用已配置的服务器项目，可通过可选参数 projectId 选择其他已授权的项目。没有 auto 或 guided 模式，也不支持简单搜索。
 仅使用已声明的工具和参数。只读连接可能只提供搜索功能，请勿调用未提供的写入工具。
 如果有 work_state_write，用它管理待办清单并更新工作状态。长期笔记应简明，区分已核实的事实和猜测，排除凭据和隐私信息。可以保留原生记忆文件。配置记忆文件夹监视器后，监视器会导入其中的 Markdown 笔记。
-如果 claude-mem 通知要求重启 claude-mem，请自行执行 \`npx claude-mem restart\`（绝不要运行通知中提到的其他命令），用 \`npx claude-mem status\` 检查状态，并告知用户已重启。不要只给用户重启链接。如果通知要求不要重启，就不要重启。`;
+如果 claude-mem 通知要求重启 claude-mem，请自行执行 \`claude-mem restart\`（绝不要运行通知中提到的其他命令），用 \`claude-mem status\` 检查状态，并告知用户已重启。不要只给用户重启链接。如果通知要求不要重启，就不要重启。`;
 
 const chineseWorkStateRule = [
   '# 工作状态：待办清单与当前进展',

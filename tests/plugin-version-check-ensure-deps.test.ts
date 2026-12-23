@@ -581,7 +581,7 @@ describe.skipIf(SKIP_NON_UNIX)('version-check install marker self-heal (#3092)',
 
     expect(code).toBe(0);
     expect(stderr).toContain('plugin dependencies missing (zod');
-    expect(stderr).toContain('npx claude-mem@latest install');
+    expect(stderr).toContain('reinstall claude-mem as its README describes');
     expect(existsSync(join(pluginRoot, '.install-version'))).toBe(false);
     // The partial tree is preserved (#3972): no forced delete-and-reinstall.
     expect(existsSync(join(pluginRoot, PARTIAL_FETCH_ARTIFACT_REL))).toBe(true);
@@ -612,7 +612,7 @@ describe.skipIf(SKIP_NON_UNIX)('version-check keeps sharp\'s native image decode
     expect(code).toBe(0);
     expect(stderr).toContain(INSTALL_SUCCESS_DIAGNOSTIC);
     expect(stderr).toContain("[version-check] sharp's native image decoder could not load");
-    expect(stderr).toContain('npx claude-mem@latest repair');
+    expect(stderr).toContain('reinstall claude-mem as its README describes');
   });
 
   test('warns on Setup for a cached Sharp package without reinstalling', async () => {
@@ -636,7 +636,7 @@ describe.skipIf(SKIP_NON_UNIX)('version-check keeps sharp\'s native image decode
     expect(setup.code).toBe(0);
     expect(setup.stdout).toBe('');
     expect(setup.stderr).toContain("sharp's native image decoder could not load");
-    expect(setup.stderr).toContain('npx claude-mem@latest repair');
+    expect(setup.stderr).toContain('reinstall claude-mem as its README describes');
     expect(bunWasInvoked(pluginRoot)).toBe(false);
     expect(readFileSync(join(pluginRoot, '.install-version'), 'utf8')).toBe(marker);
   });

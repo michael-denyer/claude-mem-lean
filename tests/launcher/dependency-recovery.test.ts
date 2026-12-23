@@ -140,7 +140,7 @@ describe.skipIf(process.platform === 'win32')('SessionStart dependency recovery 
     writeFileSync(join(lock, process.pid + '-12345678-1234-1234-1234-123456789abc'), '');
     const { stderr } = run(setup);
     expect(stderr).toContain('repair is already in progress (missing: shell-quote)');
-    expect(stderr).not.toContain('npx claude-mem');
+    expect(stderr).not.toMatch(/npx claude-mem|reinstall claude-mem/);
     expect(existsSync(join(root, 'calls'))).toBe(false);
   });
 

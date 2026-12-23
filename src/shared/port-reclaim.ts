@@ -692,8 +692,7 @@ export async function reclaimUnresponsiveWorkerPort(
     }
     if (now() >= waitUntil || lacksBudget(DEAD_OWNER_SOCKET_RELEASE_POLL_MS)) {
       logger.warn('PROCESS', 'Port is still bound after the legacy Chroma reclaim, although netstat lists only dead owners. '
-        + 'A live process that inherited the socket handle (for example a child of the old worker) still owns it. '
-        + 'Run `npx claude-mem doctor` to see which process owns the port.', {
+        + 'A live process that inherited the socket handle (for example a child of the old worker) still owns it.', {
         port, killedPids, deadOwners: remaining, lastProbe: probe.occupancy,
       });
       return { reclaimed: false, reason: 'still-bound', killedPids };

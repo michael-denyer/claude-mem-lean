@@ -24,7 +24,7 @@
  * reason that file's own docblock already gives: the state must survive worker
  * restarts. An in-memory-only breaker is cleared by every restart — the
  * `/api/admin/restart` endpoint (the process serving it IS the process holding
- * the Map), `npx claude-mem restart`, a reboot, a plugin-version SIGKILL, a
+ * the Map), `claude-mem restart`, a reboot, a plugin-version SIGKILL, a
  * crash-and-respawn, and this repo's own documented `npm run build-and-sync`.
  * A crash-restart loop is the worst shape: crash, respawn, empty breaker,
  * doomed request, repeat — the storm again with extra steps.

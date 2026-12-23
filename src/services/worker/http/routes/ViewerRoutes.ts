@@ -78,7 +78,7 @@ export function sendUiMissingPage(res: Response, uiName: string): void {
 <main>
   <h1>${uiName} files are missing</h1>
   <p>The claude-mem worker cannot find its UI files. This usually happens when claude-mem updates while the worker keeps running.</p>
-  <p><a href="/restart">Restart the worker</a> to load the current install. If the page stays missing, run <code>npx claude-mem doctor</code>.</p>
+  <p><a href="/restart">Restart the worker</a> to load the current install. If the page stays missing, run <code>claude-mem status</code>.</p>
 </main>
 </body>
 </html>`);
@@ -204,7 +204,7 @@ const RESTART_PAGE_HTML = `<!doctype html>
     if (await waitForSuccessor(deadlineMs)) {
       status.textContent = 'Memory worker restarted. You can close this tab.';
     } else {
-      status.textContent = 'Still not answering. Run: npx claude-mem doctor';
+      status.textContent = 'Still not answering. Run: claude-mem status';
       button.disabled = false;
     }
   });

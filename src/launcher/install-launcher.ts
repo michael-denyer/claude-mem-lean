@@ -178,7 +178,7 @@ export function launcherSignatureFixHint(
 export function bunSignatureUpgradeHint(platform: NodeJS.Platform, bunVersion: string | null): string {
   if (platform !== 'darwin') return '';
   if (bunVersion === null || bunVersionHonoursMacosSignatureFix(bunVersion)) return '';
-  return `; Bun ${bunVersion} cannot produce a launcher macOS 27 accepts, so reinstalling cannot fix this: run \`bun upgrade\` (${MINIMUM_BUN_VERSION_FOR_SIGNED_LAUNCHER_ON_DARWIN} or newer), then \`npx claude-mem install\``;
+  return `; Bun ${bunVersion} cannot produce a launcher macOS 27 accepts, so reinstalling cannot fix this: run \`bun upgrade\` (${MINIMUM_BUN_VERSION_FOR_SIGNED_LAUNCHER_ON_DARWIN} or newer), then reinstall claude-mem`;
 }
 
 function sleepSync(milliseconds: number): void {
@@ -533,7 +533,7 @@ export function resolveCompileBunPath(
   }
   const shortPath = shortPathResult.stdout.trim();
   if (isAsciiPath(shortPath)) return shortPath;
-  throw new Error(`Bun at ${bunPath} is on a path with non-ASCII characters, which bun build --compile cannot read on Windows, and Windows has no 8.3 short name for it; install Bun in a folder whose path is ASCII only (for example C:\\bun), then run \`npx claude-mem install\``);
+  throw new Error(`Bun at ${bunPath} is on a path with non-ASCII characters, which bun build --compile cannot read on Windows, and Windows has no 8.3 short name for it; install Bun in a folder whose path is ASCII only (for example C:\\bun), then reinstall claude-mem`);
 }
 
 /**
@@ -1088,7 +1088,7 @@ export function ensureLauncherOnPath(options: {
   // no-bun-on-PATH fallback would re-exec itself forever (#4933).
   const bunVersion = (options.readBunVersion ?? readBunVersionFromExecutable)(bunPath);
   if (bunVersion !== null && !bunVersionHonoursBunBeBun(bunVersion)) {
-    throw new Error(`Bun ${bunVersion} at ${bunPath} is older than ${MINIMUM_BUN_VERSION_FOR_BUN_BE_BUN}, which the claude-mem launcher needs; run \`bun upgrade\` (or update Bun with your version manager), then \`npx claude-mem install\``);
+    throw new Error(`Bun ${bunVersion} at ${bunPath} is older than ${MINIMUM_BUN_VERSION_FOR_BUN_BE_BUN}, which the claude-mem launcher needs; run \`bun upgrade\` (or update Bun with your version manager), then reinstall claude-mem`);
   }
 
   const compileBunPath = resolveCompileBunPath(bunPath, host.platform, options.runPowerShell ?? runPowerShellHidden);

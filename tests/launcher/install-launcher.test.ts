@@ -206,7 +206,7 @@ describe('resolveCompileBunPath (#5038)', () => {
     const message = thrownMessage(() => resolveCompileBunPath(cyrillicBun, 'win32', powerShellReturning(cyrillicBun)));
     expect(message).toContain(cyrillicBun);
     expect(message).toContain('non-ASCII');
-    expect(message).toContain('npx claude-mem install');
+    expect(message).toContain('then reinstall claude-mem');
     expect(message).toContain('no 8.3 short name');
   });
 
@@ -710,7 +710,7 @@ describe.skipIf(!isPosixHost)('ensureLauncherOnPath', () => {
     expect(message).toContain('launcher signing or strict verification failed (exit 1): fake codesign failure');
     expect(message).toContain(`kept the existing launcher at ${binaryPath} (protocol 1)`);
     expect(message).toContain('Bun 1.3.13 cannot produce a launcher macOS 27 accepts');
-    expect(message).toContain('run `bun upgrade` (1.4.1 or newer), then `npx claude-mem install`');
+    expect(message).toContain('run `bun upgrade` (1.4.1 or newer), then reinstall claude-mem');
     expect(readFileSync(binaryPath)).toEqual(original);
     expect(readdirSync(path.dirname(binaryPath))).toEqual(['claude-mem']);
   });
@@ -1277,7 +1277,7 @@ describe.skipIf(!isPosixHost)('plugin/scripts/ensure-launcher.cjs under plain no
     return fixtureRoot;
   }
 
-  const REINSTALL_FIX = 'Fix: run `npx claude-mem install`, then restart Claude Code.';
+  const REINSTALL_FIX = 'Fix: reinstall claude-mem as its README describes, then restart Claude Code.';
   const RESTART_FIX = 'Fix: restart Claude Code from a new terminal so it picks up the updated PATH.';
 
   /** The exact stdout contract for a failure: one JSON object, one line, nothing else. */

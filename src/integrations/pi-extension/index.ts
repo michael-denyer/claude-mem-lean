@@ -173,7 +173,7 @@ export default function claudeMemPi(pi: PiExtensionAPI): void {
     current === session && ctx.sessionManager.getSessionId() === session.id && ctx.cwd === session.cwd;
   const warn = (ctx: PiContext, error: unknown): void => {
     if (!notificationShown && ctx.hasUI && ctx.ui) {
-      ctx.ui.notify('Claude-Mem is unavailable. Run npx claude-mem doctor. ' + String(error), 'warning');
+      ctx.ui.notify('Claude-Mem is unavailable. Run claude-mem status. ' + String(error), 'warning');
       notificationShown = true;
     }
   };

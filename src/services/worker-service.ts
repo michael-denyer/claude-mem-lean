@@ -249,7 +249,7 @@ export function buildCodexSessionStartOutput(
   // worker status fields and raw diagnostics internal; systemMessage gets only
   // a fixed, actionable summary.
   const systemMessage = status === 'error'
-    ? 'claude-mem worker failed to start. Run npx claude-mem doctor.'
+    ? 'claude-mem worker failed to start. Check the newest log in ~/.claude-mem/logs.'
     : message
       ? 'claude-mem worker is still warming up.'
       : undefined;
@@ -879,7 +879,7 @@ export class WorkerService implements WorkerRef {
       // provisionTreeSitterCliForPluginRoot for why the worker does it.
       const pluginRoot = path.dirname(__dirname);
       provisionTreeSitterCliForPluginRoot(pluginRoot).catch(error => {
-        logger.warn('SYSTEM', 'tree-sitter CLI provisioning failed: smart_search, smart_outline and smart_unfold cannot parse, and the File Read Gate stays off, until the next worker start retries (or npx claude-mem repair)', { pluginRoot }, error instanceof Error ? error : new Error(String(error)));
+        logger.warn('SYSTEM', 'tree-sitter CLI provisioning failed: smart_search, smart_outline and smart_unfold cannot parse, and the File Read Gate stays off, until the next worker start retries', { pluginRoot }, error instanceof Error ? error : new Error(String(error)));
       });
 
       // A restore staged by `npx claude-mem restore` lands here, before
@@ -2404,7 +2404,7 @@ export function formatDependencyHealthHint(health: WorkerHealthSnapshot): string
     dependencyStatusLabels(status.dependency, status.kind)?.statusCommandHint ?? `${status.dependency}: ${status.kind}`);
 
   // doctor prints each status with its remediation; no Settings screen shows them.
-  return `  Dependencies: degraded (${labels.join(', ')}). Run npx claude-mem doctor for remediation.`;
+  return `  Dependencies: degraded (${labels.join(', ')}). See the newest log in ~/.claude-mem/logs.`;
 }
 
 /**

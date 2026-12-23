@@ -409,7 +409,7 @@ describe('SessionRoutes — classified provider failures', () => {
       const notice = observerHealthWarning();
       expect(notice).toContain('User not found.');
       expect(notice).toContain('~/.claude-mem/settings.json');
-      expect(notice).not.toContain('npx claude-mem restart');
+      expect(notice).not.toContain('claude-mem restart');
 
       // A cooldown, so the next captured event does not buy the same refusal
       // — and it is an auth cooldown, never presented as a quota one.
@@ -645,7 +645,7 @@ describe('SessionRoutes — classified provider failures', () => {
       expect(notice).toContain('What to do: Run /login in Claude Code');
       expect(notice).toContain('If you are already signed in, check the worker log for OAUTH credential-store lookup errors');
       expect(notice).toContain('credentials have been refused');
-      expect(notice).not.toContain('npx claude-mem restart');
+      expect(notice).not.toContain('claude-mem restart');
     });
 
     it('when claude-mem could not read the login, says so and names the item instead of sending the user to /login (#6319)', async () => {
@@ -677,7 +677,7 @@ describe('SessionRoutes — classified provider failures', () => {
       expect(notice).toContain('~/.claude-mem/.env as CLAUDE_CODE_OAUTH_TOKEN');
       expect(notice).not.toContain('credentials have been refused');
       expect(notice).not.toContain('Run /login in Claude Code');
-      expect(notice).not.toContain('npx claude-mem restart');
+      expect(notice).not.toContain('claude-mem restart');
     });
 
     it('when macOS keychain lookup failed, books keychain code and directs the user to restart the worker (#5250)', async () => {
@@ -700,7 +700,7 @@ describe('SessionRoutes — classified provider failures', () => {
 
       const notice = observerHealthWarning();
       expect(notice).toContain('could not access the macOS keychain');
-      expect(notice).toContain('npx claude-mem restart');
+      expect(notice).toContain('claude-mem restart');
       expect(notice).not.toContain('Restarting will NOT help here');
     });
 

@@ -303,7 +303,7 @@ function warnIfImageDecoderCannotLoad(pluginRoot) {
     createRequire(manifestPath)('sharp');
   } catch (err) {
     const reason = err && err.message ? String(err.message).split('\n')[0] : String(err);
-    console.error(`${VERSION_CHECK_LOG_PREFIX} sharp's native image decoder could not load (${reason}); image observations will be skipped - run: npx claude-mem@latest repair`);
+    console.error(`${VERSION_CHECK_LOG_PREFIX} sharp's native image decoder could not load (${reason}); image observations will be skipped - reinstall claude-mem as its README describes`);
   }
 }
 
@@ -518,7 +518,7 @@ try {
   } else if (missingDependencies.length > 0) {
     // The only state worth a hint: modules are still missing after the install
     // attempt, so the worker would crash. Name them (#3092).
-    emitUpgradeHint(`claude-mem: plugin dependencies missing (${formatMissing(missingDependencies)}) - run: npx claude-mem@latest install`);
+    emitUpgradeHint(`claude-mem: plugin dependencies missing (${formatMissing(missingDependencies)}) - reinstall claude-mem as its README describes`);
   } else if (
     typeof pkg.version === 'string'
     && (!existsSync(markerPath) || readInstallMarkerVersion(markerPath) !== pkg.version)
@@ -533,6 +533,6 @@ try {
     }
   }
 } catch {
-  emitUpgradeHint('claude-mem: install marker unreadable - run: npx claude-mem@latest install');
+  emitUpgradeHint('claude-mem: install marker unreadable - reinstall claude-mem as its README describes');
 }
 process.exit(0);

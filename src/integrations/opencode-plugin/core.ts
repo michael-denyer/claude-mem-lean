@@ -589,7 +589,7 @@ export function createCore(ctx: CoreContext): ClaudeMemCore {
 
     async timeline(anchor) {
       const text = await workerGetText(`/api/timeline?anchor=${encodeURIComponent(anchor)}`);
-      if (!text) return 'claude-mem worker is not running. Start it with: npx claude-mem start';
+      if (!text) return 'claude-mem worker is not running. Start it with: claude-mem start';
       try { return formatWorkerMcpResponse('search', JSON.parse(text)).content[0].text; }
       catch { return 'Failed to parse memory timeline.'; }
     },
@@ -606,7 +606,7 @@ export function createCore(ctx: CoreContext): ClaudeMemCore {
           return 'The worker could not fetch the selected observations.';
         }
         return formatWorkerMcpResponse('observations', await response.json()).content[0].text;
-      } catch { return 'claude-mem worker is not running. Start it with: npx claude-mem start'; }
+      } catch { return 'claude-mem worker is not running. Start it with: claude-mem start'; }
     },
 
     async search(query) {
@@ -616,7 +616,7 @@ export function createCore(ctx: CoreContext): ClaudeMemCore {
         WORKER_SEARCH_TIMEOUT_MS,
       );
       if (!text) {
-        return "Memory search did not complete. Check the worker with: npx claude-mem status";
+        return "Memory search did not complete. Check the worker with: claude-mem status";
       }
       return parseSearchResponse(text, query);
     },

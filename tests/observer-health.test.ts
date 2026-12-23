@@ -554,7 +554,7 @@ describe('a precautionary pause and the ambiguous quota record', () => {
     expect(warning).toContain('30-minute cooldown');
     expect(warning).not.toContain('allowance on claude is used up');
     expect(warning).not.toContain('nothing from this session');
-    expect(warning).not.toContain('npx claude-mem restart');
+    expect(warning).not.toContain('claude-mem restart');
     expect(warning).not.toContain('clears the backoff');
   });
 
@@ -568,7 +568,7 @@ describe('a precautionary pause and the ambiguous quota record', () => {
     expect(warning).toContain('usage-related pause');
     expect(warning).toContain('Claude Settings');
     expect(warning).not.toContain('allowance on claude is used up');
-    expect(warning).not.toContain('npx claude-mem restart');
+    expect(warning).not.toContain('claude-mem restart');
   });
 
   it('keeps confirmed provider exhaustion distinct from the reserve guard', () => {
@@ -579,7 +579,7 @@ describe('a precautionary pause and the ambiguous quota record', () => {
     }), FRESH);
     expect(warning).toContain('allowance on openrouter is used up');
     expect(warning).not.toContain('clears the backoff');
-    expect(warning).not.toContain('npx claude-mem restart');
+    expect(warning).not.toContain('claude-mem restart');
   });
 
   it('directs legacy quota pauses on other providers to their own usage settings', () => {
@@ -720,12 +720,12 @@ describe('renderObserverHealthWarning', () => {
     expect(warning).toContain('~/.claude-mem/settings.json');
   });
 
-  it('offers both a click-to-restart link and the terminal command, then doctor', () => {
+  it('offers both a click-to-restart link and the terminal command, then the log', () => {
     const warning = renderObserverHealthWarning(unhealthyState());
     expect(warning).toContain(workerRestartUrl());
-    expect(warning).toContain('npx claude-mem restart');
-    expect(warning).toContain('npx claude-mem doctor');
-    expect(warning.indexOf(workerRestartUrl())).toBeLessThan(warning.indexOf('npx claude-mem doctor'));
+    expect(warning).toContain('claude-mem restart');
+    expect(warning).toContain('the newest log in ~/.claude-mem/logs');
+    expect(warning.indexOf(workerRestartUrl())).toBeLessThan(warning.indexOf('the newest log in ~/.claude-mem/logs'));
   });
 
   it('points the restart link at the worker port, not a hardcoded one', () => {
@@ -736,8 +736,8 @@ describe('renderObserverHealthWarning', () => {
     const instruction = renderObserverHealthWarning(unhealthyState());
     const assistantBlock = instruction.slice(instruction.indexOf('(Assistant:'));
     expect(assistantBlock).toContain('restart the memory worker yourself right now');
-    expect(assistantBlock).toContain('npx claude-mem restart');
-    expect(assistantBlock).toContain('npx claude-mem status');
+    expect(assistantBlock).toContain('claude-mem restart');
+    expect(assistantBlock).toContain('claude-mem status');
     expect(assistantBlock).toContain('say you restarted');
     expect(assistantBlock).not.toContain('press it');
   });
@@ -760,7 +760,7 @@ describe('renderObserverHealthWarning', () => {
     expect(instruction).toContain(`restarted at ${new Date(restartedAfterLastFailure).toISOString()}, and the observer has not`);
     expect(assistantBlock).toContain('do NOT restart the worker again');
     expect(assistantBlock).not.toContain('restart the memory worker yourself');
-    expect(instruction).not.toContain('npx claude-mem restart');
+    expect(instruction).not.toContain('claude-mem restart');
     expect(instruction).not.toContain(workerRestartUrl());
   });
 
@@ -785,19 +785,19 @@ describe('renderObserverHealthWarning', () => {
     const instruction = renderObserverHealthWarning(rekinded, rekinded.lastErrorAt + 1, restartedMidOutage);
     const assistantBlock = instruction.slice(instruction.indexOf('(Assistant:'));
     expect(assistantBlock).toContain('do NOT restart the worker again');
-    expect(assistantBlock).toContain('npx claude-mem doctor');
-    expect(instruction).not.toContain('npx claude-mem restart');
+    expect(assistantBlock).toContain('claude-mem status');
+    expect(instruction).not.toContain('claude-mem restart');
   });
 
-  it('sends the assistant to doctor, not another restart, once a restart during this outage did not clear it', () => {
+  it('sends the assistant to the status and log, not another restart, once a restart during this outage did not clear it', () => {
     const state = unhealthyState();
     const restartedMidOutage = state.failingSinceAt! + 30_000;
     const instruction = renderObserverHealthWarning(state, state.lastErrorAt! + 1, restartedMidOutage);
     const assistantBlock = instruction.slice(instruction.indexOf('(Assistant:'));
     expect(instruction).toContain(`restarted at ${new Date(restartedMidOutage).toISOString()} and it is still failing`);
     expect(assistantBlock).toContain('do NOT restart the worker again');
-    expect(assistantBlock).toContain('npx claude-mem doctor');
-    expect(assistantBlock).not.toContain('npx claude-mem restart');
+    expect(assistantBlock).toContain('claude-mem status');
+    expect(assistantBlock).not.toContain('claude-mem restart');
     expect(instruction).not.toContain(workerRestartUrl());
   });
 
@@ -806,7 +806,7 @@ describe('renderObserverHealthWarning', () => {
       lastErrorAction: 'Add credits to keep going now.',
     }));
     expect(warning).toContain(workerRestartUrl());
-    expect(warning).toContain('npx claude-mem doctor');
+    expect(warning).toContain('the newest log in ~/.claude-mem/logs');
     expect(warning).toContain('What to do: Add credits to keep going now.');
     expect(warning).not.toContain('~/.claude-mem/settings.json');
   });
@@ -832,7 +832,7 @@ describe('renderObserverHealthWarning', () => {
     expect(withoutAction).toContain('~/.claude-mem/settings.json');
     // A restart cannot fix a refused credential.
     expect(withoutAction).not.toContain(workerRestartUrl());
-    expect(withoutAction).not.toContain('npx claude-mem restart');
+    expect(withoutAction).not.toContain('claude-mem restart');
     expect(withoutAction).toContain('Do NOT restart the worker');
 
     const withAction = renderObserverHealthWarning({
@@ -1091,7 +1091,7 @@ describe('auth warning for a verdict read from an exit', () => {
     expect(warning).toContain('Restarting will NOT help here: the provider refused the credentials');
   });
 
-  it('offers npx claude-mem restart for macOS keychain lookup failures before a restart, and stops looping after a failed restart (#5250)', () => {
+  it('offers claude-mem restart for macOS keychain lookup failures before a restart, and stops looping after a failed restart (#5250)', () => {
     const started = 1_754_700_000_000;
     const base = {
       ...authState('claude_keychain_lookup_failed'),
@@ -1100,17 +1100,17 @@ describe('auth warning for a verdict read from an exit', () => {
       streakStartedAt: started,
       lastErrorAt: started + 10_000,
       lastErrorMessage: 'claude-mem could not read your Claude Code login: macOS keychain lookup failed for service "Claude Code-credentials" (account=alice): Command failed',
-      lastErrorAction: 'If `claude auth status` says you are logged in, run `npx claude-mem restart` so the worker regains macOS keychain access. If you are logged out, run /login',
+      lastErrorAction: 'If `claude auth status` says you are logged in, run `claude-mem restart` so the worker regains macOS keychain access. If you are logged out, run /login',
     };
     const beforeRestart = renderObserverHealthWarning(base, started + 60_000, started - 60_000);
     expect(beforeRestart).toContain('could not access the macOS keychain');
-    expect(beforeRestart).toContain('npx claude-mem restart');
+    expect(beforeRestart).toContain('claude-mem restart');
     expect(beforeRestart).not.toContain('Restarting will NOT help here');
 
     const afterUntestedRestart = renderObserverHealthWarning(base, started + 120_000, started + 30_000);
     expect(afterUntestedRestart).toContain('already restarted');
     expect(afterUntestedRestart).toContain('do NOT restart the worker again');
-    expect(afterUntestedRestart).not.toContain('npx claude-mem restart');
+    expect(afterUntestedRestart).not.toContain('claude-mem restart');
 
     const afterFailedRestart = renderObserverHealthWarning(
       { ...base, lastErrorAt: started + 120_000 },
@@ -1120,7 +1120,7 @@ describe('auth warning for a verdict read from an exit', () => {
     expect(afterFailedRestart).toContain('keychain lookup is still failing');
     expect(afterFailedRestart).toContain('do NOT restart the worker again');
     expect(afterFailedRestart).toContain('CLAUDE_CODE_OAUTH_TOKEN');
-    expect(afterFailedRestart).not.toContain('npx claude-mem restart');
+    expect(afterFailedRestart).not.toContain('claude-mem restart');
   });
 });
 

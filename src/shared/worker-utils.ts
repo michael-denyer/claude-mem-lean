@@ -1319,7 +1319,7 @@ function neverReadyWorkerMayBeRecycled(readiness: WorkerReadyResult, buildKey: s
   const previous = readNeverReadyRecycleRecord();
   if (previous !== null && previous.buildKey === buildKey && previous.failureMessage === failureMessage) {
     if (!previous.refusalLogged) {
-      logger.error('SYSTEM', 'Worker keeps failing to start the same way after a recycle; not recycling again. Run `npx claude-mem doctor` and check the worker logs', {
+      logger.error('SYSTEM', 'Worker keeps failing to start the same way after a recycle; not recycling again. Check the worker logs', {
         outcome: readiness.outcome,
         failureMessage,
         logsDir: path.join(resolveDataDir(), 'logs'),
@@ -1706,7 +1706,7 @@ export async function ensureWorkerRunning(timeoutMs?: number): Promise<boolean> 
 }
 
 const ORPHANED_PORT_REMEDIATION =
-  'Run `npx claude-mem doctor` and verify which process owns the port before stopping anything. Change CLAUDE_MEM_WORKER_PORT only if another application needs this port';
+  'Verify which process owns the port before stopping anything. Change CLAUDE_MEM_WORKER_PORT only if another application needs this port';
 
 /**
  * Port with an unreachable listener of uncertain ownership during this hook
@@ -2214,10 +2214,10 @@ function buildWorkerOutageNotice(consecutiveFailures: number): string {
     : orphanedPortDiagnosis !== null
       ? `Port ${orphanedPortDiagnosis} is occupied and the listener could not be verified. ${ORPHANED_PORT_REMEDIATION}.`
       : [
-        'Run `npx claude-mem restart`; if it keeps failing, run `npx claude-mem doctor`.',
-        '(Assistant: restart the worker yourself right now: run `npx claude-mem restart`, then `npx claude-mem status`',
+        'Run `claude-mem restart`; if it keeps failing, check the newest log in ~/.claude-mem/logs.',
+        '(Assistant: restart the worker yourself right now: run `claude-mem restart`, then `claude-mem status`',
         'to confirm it is running. At the start of your reply, tell the user claude-mem was down and you restarted it.',
-        'If it is still down, run `npx claude-mem doctor` and report what it found.)',
+        'If it is still down, read the newest log in ~/.claude-mem/logs and report what it says.)',
       ].join('\n');
   return `claude-mem worker unreachable for ${consecutiveFailures} consecutive hooks — memory features are degraded, but your prompts are not blocked. ${recovery}`;
 }

@@ -114,7 +114,7 @@ function writeMcpConfigAndContext(
   }
   summaryLines.push('');
   summaryLines.push('Next steps:');
-  summaryLines.push('  1. Start claude-mem worker: npx claude-mem start');
+  summaryLines.push('  1. Start claude-mem worker: claude-mem start');
   summaryLines.push(`  2. Restart ${config.ideLabel} to pick up the MCP server`);
   summaryLines.push('');
   console.log(summaryLines.join('\n'));
@@ -354,7 +354,7 @@ Note: This is an MCP-only integration providing search tools and context.
 Transcript capture is not available for Goose.
 
 Next steps:
-  1. Start claude-mem worker: npx claude-mem start
+  1. Start claude-mem worker: claude-mem start
   2. Restart Goose to pick up the MCP server
 `);
 }
@@ -820,7 +820,7 @@ transcript access, so native Zed Agent sessions are not recorded. Use the
 MCP tools to search memory and save explicit notes.
 
 Next steps:
-  1. Start claude-mem worker: npx claude-mem start
+  1. Start claude-mem worker: claude-mem start
   2. Restart Zed to pick up the MCP server, then check Settings -> AI -> MCP Servers
      for a green "Server is active" dot next to claude-mem
 `);
@@ -924,7 +924,7 @@ Amp sessions are not captured automatically: this integration adds no hook or
 transcript adapter. Use the MCP tools to search memory and save notes on purpose.
 
 Next steps:
-  1. Start claude-mem worker: npx claude-mem start
+  1. Start claude-mem worker: claude-mem start
   2. Restart Amp, then run: amp mcp doctor
      and amp tools show to confirm the claude-mem tools are available
 `);
