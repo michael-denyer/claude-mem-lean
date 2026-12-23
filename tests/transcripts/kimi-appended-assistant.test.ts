@@ -43,7 +43,6 @@ describe('Kimi appended assistant messages', () => {
       CLAUDE_MEM_OBSERVER_ENABLED: 'true',
       CLAUDE_MEM_CAPTURE_ADVISOR_CALLS: 'false',
       CLAUDE_MEM_DELIVERABLES_ENABLED: 'false',
-      CLAUDE_MEM_RUNTIME: 'worker',
     });
   });
 

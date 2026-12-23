@@ -48,7 +48,6 @@ function captureHandlers(routes: SettingsRoutes): {
 
 const SECRET_ENV_KEYS = [
   ...Object.keys(SettingsDefaultsManager.getAllDefaults()).filter(key => /(_API_KEYS?|_TOKEN|_SECRET)$/.test(key)),
-  'CLAUDE_MEM_REDIS_URL',
   'CLAUDE_MEM_GROK_BOT_WEBHOOK_URL',
 ];
 

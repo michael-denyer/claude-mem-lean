@@ -101,7 +101,7 @@ export async function runWorkStateRecoverCli(args: string[], io: RecoveryCliIo =
     }
     const settings = SettingsDefaultsManager.loadFromFile(settingsPath, true, { readOnly: true });
 
-    if (values.apply && (settings.CLAUDE_MEM_RUNTIME !== 'worker' || settings.CLAUDE_MEM_WORKER_URL.trim())) {
+    if (values.apply && settings.CLAUDE_MEM_WORKER_URL.trim()) {
       throw new Error('Work-state recovery writes to a local SQLite worker. Run this command on the machine holding the local database.');
     }
 

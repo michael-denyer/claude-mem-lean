@@ -4,9 +4,9 @@ import { DEFAULT_EMBEDDING_MODEL } from '../../../src/services/vector/models.js'
 
 // Runs the real tokenizer and model (all-MiniLM-L6-v2, about 90 MB, fetched
 // on first use). Without them, say offline, these tests skip, except under
-// CLAUDE_MEM_TEST_PGVECTOR=1 (the integration CI step), where a model that cannot
-// load fails them instead of letting them pass untested.
-const requireModel = process.env.CLAUDE_MEM_TEST_PGVECTOR === '1';
+// CLAUDE_MEM_TEST_REQUIRE_EMBEDDER=1 (the integration CI step), where a model that
+// cannot load fails them instead of letting them pass untested.
+const requireModel = process.env.CLAUDE_MEM_TEST_REQUIRE_EMBEDDER === '1';
 const embedder = new LocalEmbedder(DEFAULT_EMBEDDING_MODEL);
 const probe = await embedder.embed(['probe']).then(() => null, (error: unknown) => error);
 if (probe && !requireModel) {

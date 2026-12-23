@@ -5,7 +5,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { OpenAICompatProvider } from '../../src/services/worker/OpenAICompatProvider.js';
 import { OpenRouterProvider } from '../../src/services/worker/OpenRouterProvider.js';
 import { GeminiProvider } from '../../src/services/worker/GeminiProvider.js';
-import { OpenRouterObservationProvider } from '../../src/server/generation/providers/OpenRouterObservationProvider.js';
 import { resolveOpenAICompatPreset } from '../../src/shared/openai-compat-presets.js';
 import { SettingsDefaultsManager } from '../../src/shared/SettingsDefaultsManager.js';
 import { logger } from '../../src/utils/logger.js';
@@ -414,38 +413,6 @@ describe('reasoning budget exhaustion', () => {
     } finally {
       fetchSpy.mockRestore();
     }
-  });
-
-  it('server runtime OpenRouter retries an empty length reply with reasoning disabled', async () => {
-    const bodies: Body[] = [];
-    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as Body;
-      bodies.push(body);
-      const payload = reasoningDisabled(body) ? observationReply(body) : lengthBurn(body);
-      return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }) as typeof fetch;
-    const errorSpy = spyOn(logger, 'error').mockImplementation(() => {});
-    spies.push(errorSpy);
-    const provider = new OpenRouterObservationProvider({
-      apiKey: 'sk-or-v1-fixture',
-      baseUrl: 'https://gateway.example/v1',
-      model: 'deepseek-v4-flash',
-      fetchImpl,
-    });
-    const context = {
-      job: { id: 'job-1' },
-      events: [{
-        id: 'evt-1', eventType: 'tool_use', payload: { tool: 'bash', input: 'ls' }, metadata: {},
-        occurredAtEpoch: 0,
-      }],
-      project: { projectName: 'demo' },
-    };
-    const result = await provider.generate(context as never);
-    expect(result.rawText).toContain('Kept the answer');
-    expect(reasoningDisabled(bodies[0] ?? {})).toBe(false);
-    expect(bodies[1]?.reasoning).toEqual({ enabled: false });
-    // Both calls were metered: the empty length reply (800 + 4096) and the observation (840).
-    expect(result.tokensUsed).toBe(800 + 4096 + 840);
   });
 
   it('counts the reasoning retry on the paid-send budget and sums billed output', async () => {

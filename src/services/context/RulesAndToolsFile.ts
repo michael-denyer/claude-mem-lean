@@ -29,11 +29,8 @@ export function rulesAndToolsDisplayPath(filePath: string = rulesAndToolsFilePat
   return homeRelativePath(filePath);
 }
 
-/**
- * The file's text for the active mode and runtime. Server runtime has no by-id
- * fetch (fetchByIdSupported false) and its own search tools.
- */
-export function renderRulesAndToolsFile(fetchByIdSupported: boolean): string {
+/** The file's text for the active mode. */
+export function renderRulesAndToolsFile(): string {
   // One file for every project and every render (startup, briefings, preview):
   // the worker's global mode as startup memory reads it. A render in another
   // mode carries its own legend line (modeLegendLine).
@@ -44,10 +41,9 @@ export function renderRulesAndToolsFile(fetchByIdSupported: boolean): string {
   const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
   const rules = mcpServerInstructions({
     language: mode.language,
-    runtime: fetchByIdSupported ? 'worker' : 'server',
     workStateEnabled: isWorkStateEnabled(settings.CLAUDE_MEM_WORK_STATE_ENABLED),
     memoryInstructionsEnabled: settings.CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED !== 'false',
-    repoIndexEnabled: fetchByIdSupported && repoIndexTraceEnabled(),
+    repoIndexEnabled: repoIndexTraceEnabled(),
   });
   return [
     strings.title,
@@ -57,7 +53,7 @@ export function renderRulesAndToolsFile(fetchByIdSupported: boolean): string {
     strings.format,
     `${strings.legend} ${typeLegend(mode)}`,
     `${strings.mode} ${mode.name} (${mode.id})`,
-    fetchByIdSupported ? strings.workerFetch : strings.serverFetch,
+    strings.workerFetch,
     ...(rules ? ['', rules] : []),
     '',
   ].join('\n');
@@ -89,9 +85,9 @@ export function modeLegendLine(language?: string): string | null {
  * rendered, so the line never points at a missing or stale file. A failed write
  * is logged and the render goes on: the timeline is still worth delivering.
  */
-export function ensureRulesAndToolsFile(fetchByIdSupported: boolean, filePath: string = rulesAndToolsFilePath()): void {
+export function ensureRulesAndToolsFile(filePath: string = rulesAndToolsFilePath()): void {
   try {
-    const text = renderRulesAndToolsFile(fetchByIdSupported);
+    const text = renderRulesAndToolsFile();
     if (existsSync(filePath) && readFileSync(filePath, 'utf-8') === text) return;
     writeTextFileAtomic(filePath, text);
   } catch (error) {

@@ -1,9 +1,8 @@
 """claude-mem memory for Hermes Agent.
 
 A Hermes memory provider. Each user prompt, each tool call and the end of each
-session go to claude-mem (the local worker, or the hosted server when claude-mem is
-set to use one), and at the start of a turn the notes that match the prompt
-come back, so Hermes and your other agents share one memory per project.
+session go to claude-mem's local worker, and at the start of a turn the notes that match
+the prompt come back, so Hermes and your other agents share one memory per project.
 
 Select it in ``$HERMES_HOME/config.yaml``::
 

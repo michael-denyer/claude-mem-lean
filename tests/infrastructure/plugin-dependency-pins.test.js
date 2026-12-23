@@ -12,13 +12,10 @@ test('the build and the installed plugin use the same patched shell-quote pin', 
   expect(lock.packages['shell-quote'][0]).toBe('shell-quote@' + pin);
 });
 
-test('all locked copies of adm-zip and zod meet the upstream security floors', () => {
-  for (const [name, floor] of Object.entries({ 'adm-zip': '0.6.1', zod: '4.6.6' })) {
-    const prefix = name + '@';
-    const versions = Object.values(lock.packages).map(entry => entry[0]).filter(id => id.startsWith(prefix));
-    expect(versions.length).toBeGreaterThan(0);
-    for (const id of versions) {
-      expect(Bun.semver.satisfies(id.slice(prefix.length), '>=' + floor), id).toBe(true);
-    }
+test('all locked copies of zod meet the upstream security floor', () => {
+  const versions = Object.values(lock.packages).map(entry => entry[0]).filter(id => id.startsWith('zod@'));
+  expect(versions.length).toBeGreaterThan(0);
+  for (const id of versions) {
+    expect(Bun.semver.satisfies(id.slice('zod@'.length), '>=4.6.6'), id).toBe(true);
   }
 });

@@ -29,11 +29,6 @@ export function normalizePlatformSource(value?: string | null): string {
   return source;
 }
 
-export function normalizePlatformSourceOrNull(value?: string | null): string | null {
-  if (typeof value !== 'string') return null;
-  return normalizePlatformSource(value);
-}
-
 /** Preserve caller provenance and leave invalid metadata for the route to reject. */
 export function withDefaultPlatformSource(metadata: Record<string, unknown> | undefined, source?: string) {
   if (!source?.trim() || metadata?.platformSource !== undefined) return metadata;

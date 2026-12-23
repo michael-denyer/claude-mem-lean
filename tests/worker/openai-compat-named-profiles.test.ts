@@ -19,7 +19,6 @@ import {
 } from '../../src/services/worker/openai-compat-failover.js';
 import { resetKeyPoolStateForTesting } from '../../src/shared/api-key-pool.js';
 import { observerProviderCheck } from '../../src/npx-cli/commands/doctor.js';
-import { instantiateServerGenerationProvider } from '../../src/server/runtime/create-server-service.js';
 
 const tempDirs: string[] = [];
 
@@ -288,7 +287,7 @@ describe('openai-compat named profiles (primary, session, security)', () => {
   });
 });
 
-describe('openai-compat named profiles (failover, doctor, server parity)', () => {
+describe('openai-compat named profiles (failover, doctor)', () => {
   test('routes failover from PRIMARY_PROFILE to FALLBACK_PROFILE on 2 distinct loopback Bun.serve endpoints without using openrouter', async () => {
     const serverARequests: Array<{ auth: string | null; model: string }> = [];
     const serverBRequests: Array<{ auth: string | null; model: string }> = [];
@@ -539,57 +538,5 @@ describe('openai-compat named profiles (failover, doctor, server parity)', () =>
       },
     });
     expect(check.detail).toContain('unknown profile "missing"');
-  });
-
-  test('honors CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE in server instantiateServerGenerationProvider', async () => {
-    const savedEnv = {
-      CLAUDE_MEM_OPENAI_COMPAT_PROFILES: process.env.CLAUDE_MEM_OPENAI_COMPAT_PROFILES,
-      CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE: process.env.CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE,
-      CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL,
-      CLAUDE_MEM_OPENAI_COMPAT_MODEL: process.env.CLAUDE_MEM_OPENAI_COMPAT_MODEL,
-      CLAUDE_MEM_OPENAI_COMPAT_PRESET: process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET,
-      CLAUDE_MEM_OPENAI_COMPAT_API_KEY: process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY,
-      CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEYS,
-      OPENAI_COMPAT_API_KEY: process.env.OPENAI_COMPAT_API_KEY,
-      OPENAI_COMPAT_API_KEYS: process.env.OPENAI_COMPAT_API_KEYS,
-      CLAUDE_MEM_SERVER_MODEL: process.env.CLAUDE_MEM_SERVER_MODEL,
-    };
-    try {
-      delete process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL;
-      delete process.env.CLAUDE_MEM_OPENAI_COMPAT_MODEL;
-      delete process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET;
-      delete process.env.CLAUDE_MEM_SERVER_MODEL;
-      delete process.env.OPENAI_COMPAT_API_KEY;
-      delete process.env.OPENAI_COMPAT_API_KEYS;
-      process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'sk-server-0';
-      process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEYS = 'sk-server-1';
-      process.env.CLAUDE_MEM_OPENAI_COMPAT_PROFILES = JSON.stringify({
-        srv: {
-          baseUrl: 'https://srv.example.com/v1',
-          model: 'srv-model',
-          keyIndexes: [1],
-        },
-      });
-      process.env.CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE = 'srv';
-
-      const instance = await instantiateServerGenerationProvider('openai-compatible');
-      expect(instance).not.toBeNull();
-      const internals = instance as unknown as { apiUrl: string; model: string; apiKey: string | undefined };
-      expect(internals.apiUrl).toBe('https://srv.example.com/v1/chat/completions');
-      expect(internals.model).toBe('srv-model');
-      expect(internals.apiKey).toBe('sk-server-1');
-
-      // Without a profile, the server keeps reading only the single key, as before profiles existed.
-      delete process.env.CLAUDE_MEM_OPENAI_COMPAT_PRIMARY_PROFILE;
-      delete process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY;
-      process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = 'https://flat.example.com/v1';
-      process.env.CLAUDE_MEM_OPENAI_COMPAT_MODEL = 'flat-model';
-      expect(await instantiateServerGenerationProvider('openai-compatible')).toBeNull();
-    } finally {
-      for (const [key, val] of Object.entries(savedEnv)) {
-        if (val === undefined) delete process.env[key];
-        else process.env[key] = val;
-      }
-    }
   });
 });

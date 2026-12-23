@@ -12,9 +12,8 @@ import { logger } from '../../../src/utils/logger.js';
 // re-register the snapshots in afterAll so these partial stubs do not leak
 // into later test files (bun's mock.module is process-global; mock.restore()
 // does NOT undo it). A leaked ModeManager stub (no class prototype, no
-// loadMode) breaks tests/server/server-boot.test.ts, server-runtime-smoke and
-// the tests/sdk parser suites; leaked worker-utils stubs break
-// any later file that imports the real modules.
+// loadMode) breaks the tests/sdk parser suites; leaked worker-utils stubs break any
+// later file that imports the real modules.
 import * as realWorkerUtilsModule from '../../../src/shared/worker-utils.js';
 import * as realModeManagerModule from '../../../src/services/domain/ModeManager.js';
 import * as realSettingsDefaultsModule from '../../../src/shared/SettingsDefaultsManager.js';
@@ -40,7 +39,6 @@ afterAll(() => {
 function mockSettingsDefaults(): Record<string, string> {
   return {
     CLAUDE_MEM_FOLDER_CLAUDEMD_ENABLED: mockFolderClaudeMdEnabled,
-    CLAUDE_MEM_QUEUE_ENGINE: 'sqlite',
     CLAUDE_MEM_WELCOME_HINT_ENABLED: 'true',
     CLAUDE_MEM_WORKER_PORT: '37777',
     ...extraMockSettings,

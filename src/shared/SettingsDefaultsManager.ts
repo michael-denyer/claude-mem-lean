@@ -8,7 +8,7 @@ import { parseJsonWithBom, stripUtf8Bom, writeJsonFileAtomic } from './atomic-js
 import { isOpenRouterApiUrl } from './openrouter-base-url.js';
 import { settingsTarget, withoutStaleRootCopies } from './settings-document.js';
 import { expandHome } from './expand-home.js';
-import { getDefaultServerPort, getDefaultWorkerPort, parseWorkerPortValue } from './install-port.js';
+import { getDefaultWorkerPort, parseWorkerPortValue } from './install-port.js';
 
 // OpenRouter retires `:free` model ids on its own schedule, and settings seeding
 // (every default written on first load, persisted values winning over
@@ -387,12 +387,9 @@ export interface SettingsDefaults {
   CLAUDE_MEM_TIER_SUMMARY_MODEL: string;
   CLAUDE_MEM_TIER_FAST_MODEL: string;        // #2289 — resolved by $TIER:fast in CLAUDE_MEM_MODEL
   CLAUDE_MEM_TIER_SMART_MODEL: string;       // #2289 — resolved by $TIER:smart in CLAUDE_MEM_MODEL
-  CLAUDE_MEM_SERVER_VECTOR_SEARCH: string;       // server search by meaning: 'auto', 'true' or 'false'
-  CLAUDE_MEM_EMBEDDING_BACKFILL_THREADS: string; // hosted server only: CPU threads for embedding stored rows; '' = half, 0 = all
   CLAUDE_MEM_EMBEDDING_PROCESS_NICE: string;     // niceness for local embedding host (non-Windows, needs `nice`); 0 = off, 0-19
   CLAUDE_MEM_EMBEDDING_BACKFILL_PAUSE_RATIO: string; // local backfill sleeps embed-time x ratio after each batch; 0 = off, 0-10
   CLAUDE_MEM_EMBEDDING_MAX_THREADS: string;      // local embedding host intra-op thread cap; '' = half cores, 0 = uncapped
-  CLAUDE_MEM_EMBEDDING_MODEL: string;            // in-process embedding model for server search by meaning
   CLAUDE_MEM_SEARCH_RECENCY_DAYS: string;        // Implicit 90-day recency window on date-less semantic searches (#4770); 0 = no window
   CLAUDE_MEM_SEARCH_MAX_DISTANCE: string;
   CLAUDE_MEM_SEARCH_BY_MEANING: string;
@@ -451,23 +448,6 @@ export interface SettingsDefaults {
   CLAUDE_MEM_GROK_BOT_INJECT_MAX_LINE_CHARS: string;
   CLAUDE_MEM_GROK_BOT_INJECT_DEBOUNCE_MS: string;
   CLAUDE_MEM_GROK_BOT_INJECT_STANDING_LINE: string;
-  CLAUDE_MEM_QUEUE_ENGINE: string;
-  CLAUDE_MEM_REDIS_URL: string;
-  CLAUDE_MEM_REDIS_HOST: string;
-  CLAUDE_MEM_REDIS_PORT: string;
-  CLAUDE_MEM_REDIS_MODE: string;
-  CLAUDE_MEM_QUEUE_REDIS_PREFIX: string;
-  CLAUDE_MEM_AUTH_MODE: string;
-  CLAUDE_MEM_RUNTIME: string;
-  // Phase 1a (cmem-sdk rename): canonical server settings keys. Hooks read
-  // these first and fall back to the legacy `*_BETA_*` keys below.
-  CLAUDE_MEM_SERVER_URL: string;
-  CLAUDE_MEM_SERVER_API_KEY: string;
-  CLAUDE_MEM_SERVER_PROJECT_ID: string;
-  // Legacy keys retained for back-compat with existing settings.json files.
-  CLAUDE_MEM_SERVER_BETA_URL: string;
-  CLAUDE_MEM_SERVER_BETA_API_KEY: string;
-  CLAUDE_MEM_SERVER_BETA_PROJECT_ID: string;
   CLAUDE_MEM_DEDUP_ENABLED: string;                // #3038 — near-duplicate dedup (off by default; probabilistic)
   CLAUDE_MEM_DEDUP_COSINE_THRESHOLD: string;       // Tier-1 IDF-cosine threshold (0.80 = empirical short-title sweet spot)
   CLAUDE_MEM_DEDUP_IDF_VETO_DF: string;            // token in <= N project records is "discriminating" (vetoes a merge)
@@ -559,9 +539,7 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_GEMINI_RATE_LIMITING_ENABLED: 'true',  // Rate limiting ON by default for free tier users
     CLAUDE_MEM_OPENROUTER_API_KEY: '',  // Empty by default, can be set via UI or env
     CLAUDE_MEM_OPENROUTER_API_KEYS: '',  // Optional extra keys (newline/comma separated). Rotates on rate_limit/quota_exhausted/auth_invalid — see src/shared/api-key-pool.ts.
-    // Default OpenRouter model (free tier). The hosted server runtime falls back
-    // to it through OpenRouterObservationProvider when CLAUDE_MEM_SERVER_MODEL
-    // is unset.
+    // Default OpenRouter model (free tier).
     // Changing it strands installs that were seeded with the old id: add that
     // id to RETIRED_OPENROUTER_DEFAULT_MODELS.
     // Picked 2026-12-18: 0.2% of 71,102 observer turns on it ended in an error
@@ -677,28 +655,9 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_TIER_SUMMARY_MODEL: '',                // Empty = use default model for summaries
     CLAUDE_MEM_TIER_FAST_MODEL: 'haiku',              // #2289 — $TIER:fast resolves here (portable alias)
     CLAUDE_MEM_TIER_SMART_MODEL: 'sonnet',            // #2289 — $TIER:smart resolves here (portable alias)
-    // The server's search by meaning (pgvector): it embeds every observation
-    // in process, existing rows in the background at startup. 'true'
-    // turns it on and 'false' off. 'auto' turns it on for a new database and
-    // leaves a database from before it keyword-only, so an upgrade adds no
-    // embedding work until that deployment sets 'true'.
-    CLAUDE_MEM_SERVER_VECTOR_SEARCH: 'auto',
-    // A server start that finds stored observations without vectors from the
-    // current model (search by meaning just turned on, or the model changed)
-    // embeds them in the background, which can take hours on a large store.
-    // That start caps the embedder at this many CPU threads until the next
-    // restart: empty is half the machine's threads, 0 is every thread.
-    CLAUDE_MEM_EMBEDDING_BACKFILL_THREADS: '',
-    // Embedding model the server's search by meaning uses: a key of
-    // EMBEDDING_MODELS in src/services/vector/models.ts, which lists them and
-    // their vector widths. 'all-MiniLM-L6-v2' is the English default
-    // (English-tuned). Any other value is rejected. Changing it re-embeds
-    // every observation, and search by meaning covers only rows already
-    // re-embedded until that finishes.
     CLAUDE_MEM_EMBEDDING_PROCESS_NICE: '10',           // Local embedding host starts under `nice -n N` where `nice` exists (non-Windows). 0 = off, max 19.
     CLAUDE_MEM_EMBEDDING_BACKFILL_PAUSE_RATIO: '1',    // Local backfill sleeps (batch embed time x ratio) after each batch: 1 = ~50% duty, 0 = off, max 10.
     CLAUDE_MEM_EMBEDDING_MAX_THREADS: '',              // Local embedding host intra-op thread cap: '' = half the CPU cores, 0 = uncapped.
-    CLAUDE_MEM_EMBEDDING_MODEL: 'all-MiniLM-L6-v2',
     CLAUDE_MEM_SEARCH_RECENCY_DAYS: '90',      // Per-prompt injection, date-ordered search and the timeline only rank matches from the last N days (#4770); relevance-ordered search reads any age. 0 = no window (every match eligible); an explicit dateStart/dateEnd always wins. Restart the worker after changing it
     CLAUDE_MEM_SEARCH_MAX_DISTANCE: '',       // Empty disables the semantic cutoff; keyword matches are unaffected. Restart after changing it.
     CLAUDE_MEM_SEARCH_BY_MEANING: 'true',
@@ -758,23 +717,6 @@ export class SettingsDefaultsManager {
     CLAUDE_MEM_GROK_BOT_INJECT_MAX_LINE_CHARS: '160',
     CLAUDE_MEM_GROK_BOT_INJECT_DEBOUNCE_MS: '1500',
     CLAUDE_MEM_GROK_BOT_INJECT_STANDING_LINE: '',
-    CLAUDE_MEM_QUEUE_ENGINE: 'sqlite',
-    CLAUDE_MEM_REDIS_URL: '',
-    CLAUDE_MEM_REDIS_HOST: '127.0.0.1',
-    CLAUDE_MEM_REDIS_PORT: '6379',
-    CLAUDE_MEM_REDIS_MODE: 'external',
-    CLAUDE_MEM_QUEUE_REDIS_PREFIX: `claude_mem_${process.env.CLAUDE_MEM_WORKER_PORT ?? String(getDefaultWorkerPort())}`,
-    CLAUDE_MEM_AUTH_MODE: 'api-key',
-    CLAUDE_MEM_RUNTIME: 'worker',
-    // Phase 1a (cmem-sdk rename): canonical server settings keys. Hooks read
-    // these first; the legacy `*_BETA_*` defaults below remain so existing
-    // settings.json files still resolve correctly.
-    CLAUDE_MEM_SERVER_URL: `http://127.0.0.1:${process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort())}`,  // Default server runtime URL — aligned with the per-install port fallback
-    CLAUDE_MEM_SERVER_API_KEY: '',                          // Local hook API key, populated by installer when runtime=server
-    CLAUDE_MEM_SERVER_PROJECT_ID: '',                       // Default Postgres project_id used by hooks when runtime=server
-    CLAUDE_MEM_SERVER_BETA_URL: `http://127.0.0.1:${process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort())}`,  // Legacy server-beta runtime URL — aligned with the per-install port fallback
-    CLAUDE_MEM_SERVER_BETA_API_KEY: '',                     // Legacy local hook API key (read as fallback when CLAUDE_MEM_SERVER_API_KEY unset)
-    CLAUDE_MEM_SERVER_BETA_PROJECT_ID: '',                  // Legacy Postgres project_id (read as fallback when CLAUDE_MEM_SERVER_PROJECT_ID unset)
     CLAUDE_MEM_DEDUP_ENABLED: 'false',                      // #3038 — opt-in; Tier-0 exact auto-merge + Tier-1 review-only candidates
     CLAUDE_MEM_DEDUP_COSINE_THRESHOLD: '0.80',             // empirical near-dup sweet spot for short titles (F1≈0.95)
     CLAUDE_MEM_DEDUP_IDF_VETO_DF: '10',                   // token in <=10 project records vetoes the merge (Fellegi-Sunter blocking key)
@@ -798,11 +740,7 @@ export class SettingsDefaultsManager {
     const defaults = { ...this.DEFAULTS };
     const dataDir = dirname(settingsPath);
     const workerPort = String(parseWorkerPortValue(process.env.CLAUDE_MEM_WORKER_PORT) ?? getDefaultWorkerPort(dataDir));
-    const serverPort = process.env.CLAUDE_MEM_SERVER_PORT ?? String(getDefaultServerPort(dataDir));
     defaults.CLAUDE_MEM_WORKER_PORT = workerPort;
-    defaults.CLAUDE_MEM_QUEUE_REDIS_PREFIX = `claude_mem_${workerPort}`;
-    defaults.CLAUDE_MEM_SERVER_URL = `http://127.0.0.1:${serverPort}`;
-    defaults.CLAUDE_MEM_SERVER_BETA_URL = `http://127.0.0.1:${serverPort}`;
     return defaults;
   }
 

@@ -35,7 +35,7 @@ import type { Request as ExpressRequest } from 'express';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest, RootsListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { isLocalhost } from '../server/middleware/request-auth-helpers.js';
+import { isLocalhost } from '../services/server/request-auth-helpers.js';
 import { isOwnPageOrigin, type WorkerOriginPolicy } from '../services/worker/http/origin-policy.js';
 import { extractLocalApiToken, safeEqualSecret } from '../shared/local-api-token.js';
 import { logger } from '../utils/logger.js';

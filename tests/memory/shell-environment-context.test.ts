@@ -59,7 +59,6 @@ beforeEach(async () => {
     CLAUDE_CONFIG_DIR: join(root, 'native-config'),
     CLAUDE_MEM_WORKER_URL: `http://127.0.0.1:${port}`,
     CLAUDE_MEM_WORKER_AUTOSTART: 'false',
-    CLAUDE_MEM_RUNTIME: 'worker',
     CLAUDE_MEM_TELEMETRY: '0',
     CLAUDE_MEM_EXCLUDED_PROJECTS: '',
     CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED: 'true',

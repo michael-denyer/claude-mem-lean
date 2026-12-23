@@ -45,40 +45,6 @@ describe('Server', () => {
     mock.restore();
   });
 
-  describe('constructor', () => {
-    it('should register pre-body-parser routes before normal middleware', async () => {
-      server = new Server({
-        ...mockOptions,
-        preBodyParserRoutes: [{
-          setupRoutes(app) {
-            app.post('/api/auth/*splat', (req, res) => {
-              res.json({
-                bodyParsed: req.body !== undefined,
-              });
-            });
-          },
-        }],
-      });
-
-      const testPort = await listenOnEphemeralPort(server);
-
-      const response = await fetch(`http://127.0.0.1:${testPort}/api/auth/session`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Origin: 'http://localhost:37777',
-        },
-        body: JSON.stringify({ ok: true }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(response.headers.get('access-control-allow-origin')).toBe('http://localhost:37777');
-
-      const body = await response.json();
-      expect(body.bodyParsed).toBe(false);
-    });
-  });
-
   describe('listen', () => {
     it('should reject if port is already in use', async () => {
       server = new Server(mockOptions);
@@ -193,72 +159,6 @@ describe('Server', () => {
       expect(body.initialized).toBe(true);
     });
 
-    it('should return degraded health when BullMQ Redis health is errored', async () => {
-      server = new Server({
-        ...mockOptions,
-        memorySearch: true,
-        getQueueHealth: () => ({
-          engine: 'bullmq',
-          redis: {
-            status: 'error',
-            mode: 'external',
-            host: '127.0.0.1',
-            port: 6379,
-            prefix: 'test_prefix',
-            error: 'connection refused',
-          },
-        }),
-      });
-      const testPort = await listenOnEphemeralPort(server);
-
-      const response = await fetch(`http://127.0.0.1:${testPort}/api/health`);
-      const body = await response.json();
-
-      expect(response.status).toBe(503);
-      expect(body.status).toBe('degraded');
-      expect(body.capabilities).toEqual({ memorySearch: true });
-      expect(body.queue.engine).toBe('bullmq');
-      // A prober sees that Redis is why the answer is 503, but not the queue
-      // backend's address, key namespace or error text; the loopback-only
-      // doctor route keeps those (below).
-      expect(body.queue.redis).toEqual({ status: 'error' });
-      expect(body.queue.redis.host).toBeUndefined();
-      expect(body.queue.redis.port).toBeUndefined();
-      expect(body.queue.redis.prefix).toBeUndefined();
-      expect(JSON.stringify(body)).not.toContain('connection refused');
-    });
-
-    it('keeps error text that can quote the queue address off the probe', async () => {
-      server = new Server({
-        ...mockOptions,
-        getQueueHealth: () => ({
-          engine: 'bullmq',
-          redis: { status: 'ok', mode: 'external', host: 'valkey.internal', port: 6379, prefix: 'claude_mem' },
-          lanes: [{
-            kind: 'observation',
-            name: 'observation',
-            waiting: 2,
-            active: 0,
-            completed: 5,
-            failed: 0,
-            delayed: 0,
-            stalled: 0,
-            unavailable: true,
-            unavailableReason: 'connect ECONNREFUSED valkey.internal:6379',
-          }],
-        }),
-      });
-      const testPort = await listenOnEphemeralPort(server);
-
-      const probe = await (await fetch(`http://127.0.0.1:${testPort}/api/health`)).json();
-      expect(probe.queue.lanes[0]).toMatchObject({ kind: 'observation', waiting: 2, unavailable: true });
-      expect(probe.queue.lanes[0].unavailableReason).toBeUndefined();
-      expect(JSON.stringify(probe)).not.toContain('valkey.internal');
-
-      const doctor = await (await fetch(`http://127.0.0.1:${testPort}/api/admin/doctor`)).json();
-      expect(doctor.health.queue.lanes[0].unavailableReason).toBe('connect ECONNREFUSED valkey.internal:6379');
-    });
-
     it('publishes the dependency label, not a recorded message that quotes a path', async () => {
       const dependencyHealth = {
         degraded: true,
@@ -292,10 +192,6 @@ describe('Server', () => {
     it('answers the unauthenticated probe with state, not deployment internals', async () => {
       server = new Server({
         ...mockOptions,
-        getQueueHealth: () => ({
-          engine: 'bullmq',
-          redis: { status: 'ok', mode: 'external', host: 'valkey', port: 6379, prefix: 'claude_mem' },
-        }),
         getDependencyHealth: () => ({
           degraded: false,
           statuses: [{
@@ -316,34 +212,18 @@ describe('Server', () => {
       expect(response.status).toBe(200);
       // What a probe reads stays.
       expect(body.status).toBe('ok');
-      expect(body.queue.engine).toBe('bullmq');
       expect(body.dependencies.degraded).toBe(false);
       expect(body.dependencies.statuses[0].message).toBe('Claude CLI setup required');
-      expect(body.queue.redis).toEqual({ status: 'ok' });
-      // Deployment internals do not: the auth method, the queue's address and
-      // key namespace, the install path, and each resolved executable.
+      // Deployment internals do not: the auth method, the install path,
+      // and each resolved executable.
       expect(body.workerPath).toBeUndefined();
       expect(body.ai.authMethod).toBeUndefined();
-      expect(JSON.stringify(body)).not.toContain('valkey');
       expect(body.dependencies.statuses[0].executablePath).toBeUndefined();
       expect(body.dependencies.statuses[0].executableFingerprint).toBeUndefined();
     });
 
-    it('keeps the worker path and queue address on the loopback-only doctor route', async () => {
-      server = new Server({
-        ...mockOptions,
-        getQueueHealth: () => ({
-          engine: 'bullmq',
-          redis: {
-            status: 'error',
-            mode: 'external',
-            host: '127.0.0.1',
-            port: 6379,
-            prefix: 'test_prefix',
-            error: 'connection refused',
-          },
-        }),
-      });
+    it('keeps the worker path on the loopback-only doctor route', async () => {
+      server = new Server(mockOptions);
       const testPort = await listenOnEphemeralPort(server);
 
       const response = await fetch(`http://127.0.0.1:${testPort}/api/admin/doctor`);
@@ -351,12 +231,6 @@ describe('Server', () => {
 
       expect(response.status).toBe(200);
       expect(body.health.workerPath).toBe('/test/worker-service.cjs');
-      expect(body.health.queue.redis).toMatchObject({
-        status: 'error',
-        host: '127.0.0.1',
-        port: 6379,
-        prefix: 'test_prefix',
-      });
     });
   });
 

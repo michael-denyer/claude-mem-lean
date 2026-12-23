@@ -11,7 +11,7 @@ const originalPlatform = process.platform;
 const originalComSpec = process.env.ComSpec;
 const COMSPEC = 'C:\\Windows\\System32\\cmd.exe';
 const shim = 'C:\\Users\\Jo Doe\\npm\\bun.cmd';
-const flags = ['install', '--frozen-lockfile', '--ignore-scripts', '--filter', 'claude-mem-plugin'];
+const flags = ['install', '--frozen-lockfile', '--ignore-scripts'];
 let root: string;
 let exec: ReturnType<typeof spyOn>;
 let spawn: ReturnType<typeof spyOn>;
@@ -61,11 +61,6 @@ describe('installer Bun invocation', () => {
     expect(command).toBe(COMSPEC);
     expect(args).toEqual(['/d', '/s', '/c', '"'+ [shim, ...flags].map(v => '"'+v+'"').join(' ') + '"']);
     expect(options).toMatchObject({ cwd: root, windowsVerbatimArguments: true, windowsHide: true });
-  });
-
-  it('preserves the optional workspace invocation', async () => {
-    await installPluginDependencies(root, shim, { optional: true });
-    expect(spawn.mock.calls[0][1]).toEqual(['/d', '/s', '/c', '"'+ [shim, ...flags.slice(0, 3)].map(v => '"'+v+'"').join(' ') + '"']);
   });
 
   it('does not wrap native Windows executables', async () => {

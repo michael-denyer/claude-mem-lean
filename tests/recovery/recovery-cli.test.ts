@@ -87,7 +87,7 @@ describe('runWorkStateRecoverCli', () => {
     const hostDb = join(dir, 'opencode.db');
     const localDb = join(dir, 'claude-mem.db');
     const settingsPath = join(dir, 'settings.json');
-    writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_WORKER_URL: '' }));
+    writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_WORKER_URL: '' }));
     createHostDb(hostDb);
 
     let dryOut = '';
@@ -124,7 +124,7 @@ describe('runWorkStateRecoverCli', () => {
     const hostDb = join(dir, 'opencode.db');
     const localDb = join(dir, 'claude-mem.db');
     const settingsPath = join(dir, 'settings.json');
-    writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_WORKER_URL: '' }));
+    writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_WORKER_URL: '' }));
     createHostDb(hostDb);
     const db = new Database(hostDb);
     try {
@@ -148,12 +148,12 @@ describe('runWorkStateRecoverCli', () => {
     expect(out).not.toContain('codemode_execute_unsupported=');
   });
 
-  test('blocks_apply_when_remote_server_runtime_configured', async () => {
+  test('blocks_apply_when_a_remote_worker_is_configured', async () => {
     const dir = createTempDir();
     const hostDb = join(dir, 'opencode.db');
     const localDb = join(dir, 'claude-mem.db');
     const settingsPath = join(dir, 'settings.json');
-    writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_RUNTIME: 'server', CLAUDE_MEM_WORKER_URL: 'https://example.invalid' }));
+    writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_WORKER_URL: 'https://example.invalid' }));
     createHostDb(hostDb);
 
     let err = '';

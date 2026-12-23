@@ -20,8 +20,7 @@ mock.module('../../src/shared/worker-utils.js', () => ({
 // re-register the snapshot in afterAll. bun's mock.module is process-global and
 // mock.restore() does NOT undo it, so without this the partial ModeManager stub
 // below (no class prototype, no loadMode) leaks into later test files and
-// breaks tests/server/server-boot.test.ts and server-runtime-smoke whenever the
-// readdir-dependent file order runs them after this file. Same pattern as
+// breaks any that the readdir-dependent file order runs after this one. Same pattern as
 // tests/context/formatters/agent-formatter.test.ts.
 import * as realModeManagerModule from '../../src/services/domain/ModeManager.js';
 import { sessionDbWithoutMedia } from '../fixtures/worker/session-db-without-media.js';

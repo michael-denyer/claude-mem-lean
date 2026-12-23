@@ -18,7 +18,6 @@ import { extractTranscriptFileActivity, type TranscriptWorkStateWrite } from '..
 import { DELIVERABLE_ERRORS_PER_EVENT, type SpooledDeliverable, type SpooledDeliverablesPayload, type RemoteDeliverablesPayload } from '../shared/hook-spool.js';
 import { usesRemoteHookSpool } from '../shared/hook-spool-remote.js';
 import { getWorkerHost } from '../shared/worker-utils.js';
-import { resolveRuntimeContext } from '../services/hooks/runtime-selector.js';
 import { getProjectContext } from '../utils/project-name.js';
 import { fileKind, isWorkProductField } from '../services/work-view/work-product.mjs';
 import type { NormalizedHookInput } from './types.js';
@@ -282,8 +281,6 @@ export function captureDeliverables(input: NormalizedHookInput, options: Capture
   if (!sessionId || !cwd || !(options.subagentTranscriptPath ?? transcriptPath)) return null;
   const settings = loadFromFileOnce();
   if (!isDeliverablesCaptureEnabled(process.env.CLAUDE_MEM_DELIVERABLES_ENABLED ?? settings.CLAUDE_MEM_DELIVERABLES_ENABLED)) return null;
-  // Server runtime has no local worker to record the copies; the bucket is a worker-runtime feature.
-  if (resolveRuntimeContext().runtime === 'server') return null;
   // `filesystem` says how entries travel, not that a worker on another host can open this machine's copies.
   const transport = settings.CLAUDE_MEM_HOOK_SPOOL_TRANSPORT?.trim().toLowerCase() === 'http' ? 'http' : 'auto';
   const remote = usesRemoteHookSpool(getWorkerHost(), transport, settings.CLAUDE_MEM_WORKER_URL, settings.CLAUDE_MEM_WORKER_INGEST_TOKEN);

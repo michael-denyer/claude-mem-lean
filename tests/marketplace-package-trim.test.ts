@@ -36,7 +36,7 @@ describe('writeTrimmedMarketplacePackageJson', () => {
   it('strips devDependencies and trustedDependencies but keeps runtime deps', () => {
     writeRootPackageJson({
       name: 'claude-mem',
-      dependencies: { 'better-auth': '^1.6.16', '@better-auth/api-key': '^1.6.16' },
+      dependencies: { express: '^5.1.0', '@clack/prompts': '^1.0.0' },
       devDependencies: {
         '@derekstride/tree-sitter-sql': '^0.3.11',
         '@tree-sitter-grammars/tree-sitter-lua': '^0.4.1',
@@ -50,8 +50,8 @@ describe('writeTrimmedMarketplacePackageJson', () => {
     expect(trimmed.devDependencies).toBeUndefined();
     expect(trimmed.trustedDependencies).toBeUndefined();
     expect(trimmed.dependencies).toEqual({
-      'better-auth': '^1.6.16',
-      '@better-auth/api-key': '^1.6.16',
+      express: '^5.1.0',
+      '@clack/prompts': '^1.0.0',
     });
   });
 
@@ -64,8 +64,7 @@ describe('writeTrimmedMarketplacePackageJson', () => {
     const trimmed = readMarketplacePackageJson();
     const allDeps = JSON.stringify({ ...trimmed.dependencies, ...trimmed.devDependencies });
     expect(allDeps).not.toContain('tree-sitter');
-    expect(trimmed.dependencies['better-auth']).toBeDefined();
-    expect(trimmed.dependencies['@better-auth/api-key']).toBeDefined();
+    expect(trimmed.dependencies).toEqual(realRoot.dependencies);
   });
 
   it('does nothing when the source package.json is absent', () => {
@@ -181,7 +180,7 @@ describe('marketplace writes replace the file instead of rewriting it in place',
     const original = '{\n  "name": "stale-marketplace"\n}\n';
     writeFileSync(path.join(packageRoot, 'package.json'), JSON.stringify({
       name: 'claude-mem',
-      dependencies: { 'better-auth': '^1.6.16' },
+      dependencies: { express: '^5.1.0' },
       devDependencies: { esbuild: '^0.28.0' },
     }));
     const destination = path.join(marketplaceDir, 'package.json');

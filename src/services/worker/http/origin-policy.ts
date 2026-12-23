@@ -4,10 +4,6 @@
 
 /**
  * Which browser origins and Host names the worker accepts (plan-23 step 4).
- *
- * Only the worker runtime sets this. The server runtime authenticates every
- * request with an API key and is reached through public DNS names, so neither
- * the Host check nor same-host CORS applies there.
  */
 export interface WorkerOriginPolicy {
   /**

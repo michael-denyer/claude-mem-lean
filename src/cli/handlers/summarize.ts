@@ -13,9 +13,6 @@ import { HOOK_EXIT_CODES, isSummarizeDisabledByEnv } from '../../shared/hook-con
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { shouldTrackProject } from '../../shared/should-track-project.js';
 import { clearInjected } from '../../shared/kimi-context-gate.js';
-import { resolveRuntimeContext, logServerFallback } from '../../services/hooks/runtime-selector.js';
-import type { ServerRuntimeContext } from '../../services/hooks/runtime-selector.js';
-import { isServerClientError } from '../../services/hooks/server-client.js';
 import { extractAdvisorCalls } from '../../shared/advisor-transcript.js';
 import { isPrivatePrompt } from '../../shared/deliverables-transcript.js';
 import { loadFromFileOnce } from '../../shared/hook-settings.js';
@@ -68,9 +65,7 @@ function attachLocalTurn(input: NormalizedHookInput, payload: SpooledSummarizePa
  * (server_tool_use in the transcript), so PostToolUse never fires for it and
  * the Stop hook's scan of the transcript's tail is the only capture point.
  * currentTurnOnly keeps each Stop from re-sending the session's history; the
- * worker's UNIQUE(tool_use_id) absorbs any overlap. Worker runtime only: in
- * server runtime this must not start a local worker (plan-24 step 4), and the
- * server-side store is a follow-up.
+ * worker's UNIQUE(tool_use_id) absorbs any overlap.
  */
 function recordAdvisorCalls(
   sessionId: string,
@@ -80,7 +75,6 @@ function recordAdvisorCalls(
 ): void {
   if (!transcriptPath) return;
   if (loadFromFileOnce().CLAUDE_MEM_CAPTURE_ADVISOR_CALLS !== 'true') return;
-  if (resolveRuntimeContext().runtime === 'server') return;
 
   const calls = extractAdvisorCalls(transcriptPath, { currentTurnOnly: true })
     .filter(call => !isPrivatePrompt(call.lastUserMessage ?? ''));
@@ -103,42 +97,6 @@ function recordAdvisorCalls(
       })),
     });
   }
-}
-
-async function summarizeViaServer(
-  runtime: ServerRuntimeContext,
-  sessionId: string,
-  lastAssistantMessage: string,
-  platformSource: string,
-): Promise<HookResult> {
-  // Resolve the server_session_id idempotently. /v1/sessions/start is
-  // idempotent on (projectId, externalSessionId) and returns the
-  // existing row when present.
-  const startResult = await runtime.client.startSession({
-    projectId: runtime.projectId,
-    externalSessionId: sessionId,
-    contentSessionId: sessionId,
-    platformSource,
-  });
-  const serverSessionId = startResult.session.id;
-  // Record the last assistant message as an event before closing the
-  // session so it lands in the generation pipeline.
-  await runtime.client.recordEvent({
-    projectId: runtime.projectId,
-    serverSessionId,
-    contentSessionId: sessionId,
-    platformSource,
-    sourceType: 'hook',
-    eventType: 'assistant_message',
-    occurredAtEpoch: Date.now(),
-    payload: {
-      last_assistant_message: lastAssistantMessage,
-      platformSource,
-    },
-  });
-  await runtime.client.endSession({ sessionId: serverSessionId });
-  logger.debug('HOOK', 'Summary request queued via server');
-  return { continue: true, suppressOutput: true, exitCode: HOOK_EXIT_CODES.SUCCESS };
 }
 
 export const summarizeHandler: EventHandler = {
@@ -285,29 +243,6 @@ export const summarizeHandler: EventHandler = {
     // is skipped on other platforms.
     const observedBilling = input.platform === 'claude-code' ? detectObservedBilling() : undefined;
 
-    const runtime = resolveRuntimeContext();
-    // Phase 1a (cmem-sdk rename): `runtime.runtime` is the canonical `'server'`
-    // value. Legacy `'server-beta'` is normalized inside `selectRuntime()`.
-    if (runtime.runtime === 'server') {
-      try {
-        return await summarizeViaServer(runtime, sessionId, lastAssistantMessage, platformSource);
-      } catch (error: unknown) {
-        if (isServerClientError(error) && error.isFallbackEligible()) {
-          logServerFallback(error.kind, {
-            status: error.status,
-            message: error.message,
-            route: '/v1/sessions/end',
-          });
-          // fall through to the worker spool
-        } else {
-          logger.error('HOOK', 'Server summarize failed (non-recoverable)', {
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return { continue: true, suppressOutput: true, exitCode: HOOK_EXIT_CODES.SUCCESS };
-        }
-      }
-    }
-
     const summary: SpooledSummarizePayload = {
       contentSessionId: sessionId,
       platformSource,
@@ -318,7 +253,7 @@ export const summarizeHandler: EventHandler = {
       // Branch-scoped memory: the summary belongs to the checkout the session ended on.
       ...gitHeadFields(input.cwd),
     };
-    if (runtime.runtime === 'worker') attachLocalTurn(input, summary);
+    attachLocalTurn(input, summary);
     spoolHookEvent('summarize', summary);
 
     logger.debug('HOOK', 'Summary request spooled, exiting hook');

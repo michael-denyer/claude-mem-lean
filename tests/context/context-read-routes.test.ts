@@ -15,13 +15,10 @@ const routeScript = `
   import { ContextReadWorkerClient } from './src/services/context/ContextReadWorkerClient.ts';
   import { contextCacheKeys, readContextCache } from './src/shared/context-cache.ts';
   import { paths } from './src/shared/paths.ts';
-  import { resolveRuntimeContext } from './src/services/hooks/runtime-selector.ts';
   const directory = paths.dataDir();
   writeFileSync(join(directory, 'settings.json'), JSON.stringify({
-    CLAUDE_MEM_RUNTIME: process.env.CLAUDE_MEM_RUNTIME,
     CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE: 'false', CLAUDE_MEM_WELCOME_HINT_ENABLED: 'true',
     CLAUDE_MEM_WORK_STATE_ENABLED: 'true', CLAUDE_MEM_WORKER_PORT: '1',
-    CLAUDE_MEM_SERVER_URL: 'http://127.0.0.1:1', CLAUDE_MEM_SERVER_API_KEY: 'fixture-key', CLAUDE_MEM_SERVER_PROJECT_ID: 'fixture-project',
   }));
   ModeManager.getInstance().loadMode('code');
   Date.now = () => 1790000000000;
@@ -95,7 +92,7 @@ const routeScript = `
       const response = await fetch(root + '/wired/api/context/inject?' + query);
       const body = await response.text();
       const cached = readContextCache(contextCacheKeys(['app'], undefined, false));
-      console.log(JSON.stringify({ runtime: resolveRuntimeContext().runtime, inlineStatus: before.status, status: response.status, body, sameBody: beforeBody === body, cached: Boolean(cached?.body.includes('KEEP_RUNTIME_WORK_STATE')), hasRecord: body.includes('KEEP_ROUTE_RECORD') }));
+      console.log(JSON.stringify({ inlineStatus: before.status, status: response.status, body, sameBody: beforeBody === body, cached: Boolean(cached?.body.includes('KEEP_RUNTIME_WORK_STATE')), hasRecord: body.includes('KEEP_ROUTE_RECORD') }));
     }
   } finally {
     server.closeAllConnections();
@@ -120,7 +117,7 @@ it.each(['default', 'environment override', 'settings override'])('keeps the sav
     if (source === 'environment override') env.CLAUDE_MEM_DATA_DIR = directory;
     const result = Bun.spawnSync([process.execPath, '-e', routeScript], {
       cwd: process.cwd(),
-      env: { ...env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home, CLAUDE_MEM_RUNTIME: 'worker',
+      env: { ...env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
         CLAUDE_MEM_MODES_DIR: join(process.cwd(), 'plugin/modes'), CLAUDE_MEM_TELEMETRY_ENABLED: 'false',
         CLAUDE_MEM_EXCLUDED_PROJECTS: '', FIXTURE_DELETE_OBSERVATION: 'true' },
     });
@@ -146,32 +143,29 @@ it.each(['default', 'environment override', 'settings override'])('keeps the sav
 
 describe('local context routes with an isolated reader', () => {
   it.each([
-    ['worker runtime', 'worker', false],
-    ['server runtime', 'server', false],
-    ['server runtime with cache lookup failure', 'server', true],
-  ] as const)('%s preserves the response', (_label, runtime, failCacheKeys) => {
+    ['stored observations', true, false],
+    ['no observations', false, false],
+    ['no observations and a cache lookup failure', false, true],
+  ] as const)('preserves the response with %s', (_label, withObservations, failCacheKeys) => {
     const directory = mkdtempSync(join(tmpdir(), 'claude-mem-reader-routes-'));
     try {
       writeFileSync(join(directory, 'settings.json'), JSON.stringify({
-        CLAUDE_MEM_RUNTIME: runtime, CLAUDE_MEM_SERVER_URL: 'http://127.0.0.1:1',
-        CLAUDE_MEM_SERVER_API_KEY: 'fixture-key', CLAUDE_MEM_SERVER_PROJECT_ID: 'fixture-project',
         CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE: 'false', CLAUDE_MEM_WELCOME_HINT_ENABLED: 'true', CLAUDE_MEM_WORK_STATE_ENABLED: 'true',
       }));
       const result = Bun.spawnSync([process.execPath, '-e', routeScript], {
         cwd: process.cwd(),
-        env: { ...process.env, CLAUDE_MEM_DATA_DIR: directory, CLAUDE_CONFIG_DIR: directory, CLAUDE_MEM_RUNTIME: runtime,
+        env: { ...process.env, CLAUDE_MEM_DATA_DIR: directory, CLAUDE_CONFIG_DIR: directory,
           CLAUDE_MEM_MODES_DIR: join(process.cwd(), 'plugin/modes'), CLAUDE_MEM_TELEMETRY_ENABLED: 'false', CLAUDE_MEM_EXCLUDED_PROJECTS: '',
           CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE: 'false', CLAUDE_MEM_WELCOME_HINT_ENABLED: 'true', CLAUDE_MEM_WORK_STATE_ENABLED: 'true',
-          FIXTURE_WITH_OBSERVATIONS: String(runtime === 'worker'), FAIL_CACHE_KEYS: String(failCacheKeys) },
+          FIXTURE_WITH_OBSERVATIONS: String(withObservations), FAIL_CACHE_KEYS: String(failCacheKeys) },
       });
       if (result.exitCode !== 0) throw new Error(new TextDecoder().decode(result.stderr));
       const value = JSON.parse(new TextDecoder().decode(result.stdout).trim().split('\n').at(-1)!);
-      expect(value.runtime).toBe(runtime);
       expect(value.inlineStatus).toBe(200);
       expect(value.status).toBe(200);
       expect(value.body).toContain('KEEP_RUNTIME_WORK_STATE');
-      expect(value.hasRecord).toBe(runtime === 'worker');
-      if (runtime === 'worker') expect(value.body).toContain('KEEP_ROUTE_RECORD');
+      expect(value.hasRecord).toBe(withObservations);
+      if (withObservations) expect(value.body).toContain('KEEP_ROUTE_RECORD');
       else expect(value.body).toContain('No memory yet — this session seeds it');
       expect(value.sameBody).toBe(true);
       expect(value.cached).toBe(!failCacheKeys);

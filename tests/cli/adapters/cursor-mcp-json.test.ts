@@ -91,68 +91,56 @@ describe('Cursor MCP JSON envelopes through local ingestion', () => {
     expect(mcp.toolResponse).toBe(result);
   });
 
-  for (const runtime of ['worker', 'server'] as const) {
-    it(`keeps installed Cursor recall tools out of ${runtime} capture and still observes external search`, async () => {
-      settings.mockReturnValue({
-        ...SettingsDefaultsManager.getAllDefaults(),
-        CLAUDE_MEM_RUNTIME: runtime,
-        CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false',
-        CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
-        CLAUDE_MEM_HOOK_SPOOL_TRANSPORT: 'filesystem',
-        CLAUDE_MEM_SERVER_URL: 'http://127.0.0.1:1',
-        CLAUDE_MEM_SERVER_API_KEY: 'fixture-key',
-        CLAUDE_MEM_SERVER_PROJECT_ID: 'fixture-project',
-      });
-      resetHookSettingsCacheForTesting();
-      const delivered: Array<{ route: string; tool: string }> = [];
-      const transport = spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-        const route = new URL(String(url)).pathname;
-        const body = JSON.parse(String(init?.body));
-        if (route === '/v1/events') {
-          delivered.push({ route, tool: body.payload.tool_name });
-          return Response.json({ event: { id: 'fixture-event', projectId: 'fixture-project', serverSessionId: null } }, { status: 201 });
-        }
-        expect(route).toBe('/api/sessions/observations');
-        delivered.push({ route, tool: body.tool_name });
-        return Response.json(await ingestObservation({
-          contentSessionId: body.contentSessionId, platformSource: body.platformSource, cwd: body.cwd,
-          toolName: body.tool_name, toolInput: body.tool_input, toolResponse: body.tool_response,
-        }));
-      });
-
-      // Same documented afterMCPExecution envelope as capture() above. The
-      // shipped Cursor install and marketplace mcp.json files supply the keys.
-      async function runMcp(server: string, tool: string, args: object) {
-        const input = cursorAdapter.normalizeInput({
-          conversation_id: 'cursor-json-session', workspace_roots: [process.cwd()],
-          hook_event_name: 'afterMCPExecution', mcp_server_name: server, tool_name: tool,
-          tool_input: JSON.stringify(args), result_json: '{"content":[{"type":"text","text":"Search result"}]}',
-        });
-        await observationHandler.execute({ ...input, platform: 'cursor' });
-        await settleHookSpoolNudges();
-      }
-
-      try {
-        await runMcp('claude-mem', 'search', { query: 'existing fix' });
-        await runMcp('claude-mem-local', 'timeline', { anchor: 7 });
-        await runMcp('claude-mem-remote', 'get_observations', { ids: [7] });
-        await runMcp('Claude-Mem', 'search', { query: 'existing fix' });
-        expect(delivered).toHaveLength(0);
-        expect(started).toEqual([]);
-        expect(manager.getMessageBuffer().getPendingCount(sessionId)).toBe(0);
-
-        await runMcp('docs', 'search', { query: 'existing fix' });
-        expect(delivered).toEqual([{ route: runtime === 'server' ? '/v1/events' : '/api/sessions/observations', tool: 'search' }]);
-        if (runtime === 'worker') {
-          expect(started).toEqual([sessionId]);
-          const message = manager.getMessageBuffer().claimNextMatching(sessionId, () => true)!;
-          expect(message.tool_name).toBe('search');
-          expect(JSON.parse(message.tool_input!)).toEqual({ query: 'existing fix' });
-          expect(JSON.parse(message.tool_response!)).toEqual({ content: [{ type: 'text', text: 'Search result' }] });
-        }
-      } finally {
-        transport.mockRestore();
-      }
+  it('keeps installed Cursor recall tools out of capture and still observes external search', async () => {
+    settings.mockReturnValue({
+      ...SettingsDefaultsManager.getAllDefaults(),
+      CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false',
+      CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
+      CLAUDE_MEM_HOOK_SPOOL_TRANSPORT: 'filesystem',
     });
-  }
+    resetHookSettingsCacheForTesting();
+    const delivered: Array<{ route: string; tool: string }> = [];
+    const transport = spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const route = new URL(String(url)).pathname;
+      const body = JSON.parse(String(init?.body));
+      expect(route).toBe('/api/sessions/observations');
+      delivered.push({ route, tool: body.tool_name });
+      return Response.json(await ingestObservation({
+        contentSessionId: body.contentSessionId, platformSource: body.platformSource, cwd: body.cwd,
+        toolName: body.tool_name, toolInput: body.tool_input, toolResponse: body.tool_response,
+      }));
+    });
+
+    // Same documented afterMCPExecution envelope as capture() above. The
+    // shipped Cursor install and marketplace mcp.json files supply the keys.
+    async function runMcp(server: string, tool: string, args: object) {
+      const input = cursorAdapter.normalizeInput({
+        conversation_id: 'cursor-json-session', workspace_roots: [process.cwd()],
+        hook_event_name: 'afterMCPExecution', mcp_server_name: server, tool_name: tool,
+        tool_input: JSON.stringify(args), result_json: '{"content":[{"type":"text","text":"Search result"}]}',
+      });
+      await observationHandler.execute({ ...input, platform: 'cursor' });
+      await settleHookSpoolNudges();
+    }
+
+    try {
+      await runMcp('claude-mem', 'search', { query: 'existing fix' });
+      await runMcp('claude-mem-local', 'timeline', { anchor: 7 });
+      await runMcp('claude-mem-remote', 'get_observations', { ids: [7] });
+      await runMcp('Claude-Mem', 'search', { query: 'existing fix' });
+      expect(delivered).toHaveLength(0);
+      expect(started).toEqual([]);
+      expect(manager.getMessageBuffer().getPendingCount(sessionId)).toBe(0);
+
+      await runMcp('docs', 'search', { query: 'existing fix' });
+      expect(delivered).toEqual([{ route: '/api/sessions/observations', tool: 'search' }]);
+      expect(started).toEqual([sessionId]);
+      const message = manager.getMessageBuffer().claimNextMatching(sessionId, () => true)!;
+      expect(message.tool_name).toBe('search');
+      expect(JSON.parse(message.tool_input!)).toEqual({ query: 'existing fix' });
+      expect(JSON.parse(message.tool_response!)).toEqual({ content: [{ type: 'text', text: 'Search result' }] });
+    } finally {
+      transport.mockRestore();
+    }
+  });
 });

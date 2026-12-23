@@ -33,7 +33,7 @@ const server = app.listen(0,'127.0.0.1');
 await new Promise(resolve => server.once('listening',resolve));
 const port = server.address().port;
 const url = 'http://127.0.0.1:' + port;
-const transport = new StdioClientTransport({ command: process.execPath, args: ['src/servers/mcp-server.ts'], cwd:process.cwd(), stderr:'pipe', env:{...process.env, CLAUDE_MEM_WORKER_PORT:String(port), CLAUDE_MEM_WORKER_HOST:'127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART:'false', CLAUDE_MEM_RUNTIME:'worker'} });
+const transport = new StdioClientTransport({ command: process.execPath, args: ['src/servers/mcp-server.ts'], cwd:process.cwd(), stderr:'pipe', env:{...process.env, CLAUDE_MEM_WORKER_PORT:String(port), CLAUDE_MEM_WORKER_HOST:'127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART:'false'} });
 transport.stderr?.on('data',()=>{});
 const client = new Client({name:'whitespace-recall',version:'1'});
 const text = result => result.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');

@@ -8,9 +8,6 @@
  * violated quota (a spent day quota lists its per-minute window too, so the
  * period window is the one that decides), and a `google.rpc.RetryInfo` carries
  * the retry hint Google sends instead of a Retry-After header.
- *
- * Shared by the worker's GeminiProvider and the server runtime's
- * GeminiObservationProvider, which may not import from each other.
  */
 
 export interface GeminiErrorDetails {
@@ -80,9 +77,7 @@ export function parseGeminiErrorDetails(bodyText: string): GeminiErrorDetails {
  * answers "User location is not supported" (a 400 FAILED_PRECONDITION, or a
  * 403). No retry helps, no other key helps, and the batch is not at fault.
  * The worker pauses on it the way it does on a refused key (buffered work
- * kept, one cooldown) and its key pool never rotates on it (api-key-pool.ts);
- * the server runtime fails the job without retrying. Both use this one
- * detector and these words, so the two never disagree.
+ * kept, one cooldown) and its key pool never rotates on it (api-key-pool.ts).
  */
 export const GEMINI_REGION_REFUSAL_CODE = 'location_unsupported';
 

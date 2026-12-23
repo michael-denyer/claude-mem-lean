@@ -96,7 +96,7 @@ function parse(args: string[]) {
 function readPage(db: Database, input: ReturnType<typeof parse>, settingsPath: string, checkoutPath?: string) {
   if (loadDocument(settingsPath).error) throw new DreamError('Unreadable local settings.');
   const settings = SettingsDefaultsManager.loadFromFile(settingsPath, true, { readOnly: true });
-  if (settings.CLAUDE_MEM_RUNTIME !== 'worker' || settings.CLAUDE_MEM_WORKER_URL.trim() ||
+  if (settings.CLAUDE_MEM_WORKER_URL.trim() ||
       !isTranscriptArchiveEnabled(settings)) {
     throw new DreamError('Dreaming requires local transcript archiving enabled for this project.');
   }

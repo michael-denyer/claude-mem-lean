@@ -338,19 +338,3 @@ export function combineBilledGeminiUsage(
     : sumDefined(first?.totalTokenCount, retry?.totalTokenCount);
   return { promptTokenCount, candidatesTokenCount, thoughtsTokenCount, totalTokenCount };
 }
-
-/**
- * Tokens a server job should meter after a reasoning retry. Unlike the worker,
- * the server has one billed quantity and no context-size counter, so both
- * requests' totals are added (each prompt was sent and billed).
- */
-export function billedTokensAcrossRetry(
-  first: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined,
-  retry: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined,
-): number | undefined {
-  const totalOf = (usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined) => {
-    if (typeof usage?.total_tokens === 'number') return usage.total_tokens;
-    return sumDefined(usage?.prompt_tokens, usage?.completion_tokens);
-  };
-  return sumDefined(totalOf(first), totalOf(retry));
-}

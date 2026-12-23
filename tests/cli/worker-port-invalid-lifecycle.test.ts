@@ -25,7 +25,6 @@ function clientEnvironment(): Record<string, string> {
     CLAUDE_MEM_DATA_DIR: dataDirectory,
     CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
     CLAUDE_MEM_WORKER_PORT: INVALID_PORT,
-    CLAUDE_MEM_RUNTIME: 'worker',
     CLAUDE_MEM_TELEMETRY: '0',
   };
 }

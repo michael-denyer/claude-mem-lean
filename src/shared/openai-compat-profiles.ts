@@ -12,7 +12,7 @@
  * `token` is dropped with a redacted warning naming only the profile id.
  *
  * One parse and one effective-endpoint resolver for every consumer (worker,
- * CLI doctor, server runtime), so validation warnings and dispatch agree.
+ * CLI doctor), so validation warnings and dispatch agree.
  */
 
 import { MAX_POOL_KEYS } from './api-key-pool.js';

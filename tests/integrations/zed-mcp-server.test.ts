@@ -32,12 +32,7 @@ function modelText(result: CallToolResult): string {
 // needs: recall (search/timeline/get_observations, plus smart_search,
 // dumb_search, session_start_context) and explicit save (save_memory). It
 // also proves a seeded known observation is retrievable and that a
-// save_memory call persists. `context` and `recent` are tools of the
-// recall-only server (src/server/mcp/recall-mcp-server.ts), NOT of this
-// bundled full server — verified live 2026-11-13 — so they are not claimed
-// here. Server-beta tools (observation_add et al.) are hidden in the worker
-// runtime, so they must stay absent; the doc tells Zed users to save via
-// save_memory only.
+// save_memory call persists.
 describe('Zed MCP server over stdio (bundled mcp-server.cjs)', () => {
   it('advertises recall + save_memory, retrieves a seeded observation, and persists an explicit save', async () => {
     ModeManager.getInstance().loadMode('code');
@@ -65,7 +60,7 @@ describe('Zed MCP server over stdio (bundled mcp-server.cjs)', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zed-mcp-stdio-'));
     const transport = new StdioClientTransport({
       command: 'node', args: [join(process.cwd(), 'plugin/scripts/mcp-server.cjs')], cwd: process.cwd(), stderr: 'pipe',
-      env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, CLAUDE_MEM_WORKER_PORT: String(address.port), CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false', CLAUDE_MEM_RUNTIME: 'worker' } as Record<string, string>,
+      env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, CLAUDE_MEM_WORKER_PORT: String(address.port), CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false' } as Record<string, string>,
     });
     const client = new Client({ name: 'zed-mcp-verification', version: '1' });
     transport.stderr?.on('data', () => {});
@@ -76,12 +71,8 @@ describe('Zed MCP server over stdio (bundled mcp-server.cjs)', () => {
       for (const tool of ['search', 'timeline', 'get_observations', 'smart_search', 'dumb_search', 'session_start_context', 'save_memory']) {
         expect(names.has(tool)).toBe(true);
       }
-      // `context` and `recent` live on the recall-only server, not this one.
       expect(names.has('context')).toBe(false);
       expect(names.has('recent')).toBe(false);
-      // Worker runtime hides the server-beta write tools; Zed must not be
-      // told to call them.
-      expect(names.has('observation_add')).toBe(false);
 
       // Retrieval of the seeded known observation.
       const found = modelText(await client.callTool({ name: 'search', arguments: {

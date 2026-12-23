@@ -27,9 +27,6 @@ import { clipUtf16 } from '../../shared/relayed-text.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { withoutLoadedRulesPointer } from '../../shared/claude-code-rules-import.js';
 import { providersMappedBySource } from '../../shared/provider-by-source.js';
-import { resolveRuntimeContext, type ServerRuntimeContext } from '../../services/hooks/runtime-selector.js';
-import type { ContextInput } from '../../services/context/types.js';
-import { serverSessionStartBudgetMs } from '../../shared/host-hook-limits.js';
 import {
   contextCacheKeys,
   fillContextPlaceholders,
@@ -160,38 +157,6 @@ export function composeSessionStartContext(
   return [notices, body].filter(Boolean).join('\n\n');
 }
 
-// Plan-24 step 4 (#2991): in server runtime every write goes to the shared
-// server, so SessionStart reads from it too, straight from this hook process.
-// The rows go through the same renderer and 10,000-character budget as the
-// worker's /api/context/inject (#4112). No local worker is started or asked,
-// and a server that cannot answer yields an empty block (logged as
-// [server-fallback]), never stale local rows. One read serves both the model
-// block and the colored terminal copy, and it is bounded by what the host's
-// SessionStart limit leaves (Codex kills the hook at 20 s, the client's own
-// default is 30 s).
-async function renderSessionStartFromServer(
-  runtime: ServerRuntimeContext,
-  contextInput: ContextInput,
-  withColoredTerminalRender: boolean,
-  modeId: string,
-  host: string | undefined,
-  deadlineAt?: number,
-): Promise<{ model: string; terminal: string }> {
-  const [{ generateServerSessionStartContext }, { ModeManager }] = await Promise.all([
-    import('../../services/context/ContextBuilder.js'),
-    import('../../services/domain/ModeManager.js'),
-  ]);
-  // The worker loads the active mode at boot. This hook process has no worker,
-  // so it loads the same mode itself: the renderer reads its observation types,
-  // emojis and legend.
-  ModeManager.getInstance().loadMode(modeId);
-  const { model, terminal } = await generateServerSessionStartContext(runtime, contextInput, {
-    withTerminalRender: withColoredTerminalRender,
-    timeoutMs: deadlineAt === undefined ? serverSessionStartBudgetMs(host) : Math.max(1, deadlineAt - Date.now()),
-  });
-  return { model, terminal: terminal ?? model };
-}
-
 /** SQLite NOCASE folds only ASCII letters when comparing project keys. */
 const foldProject = (key: string) => key.replace(/[A-Z]/g, letter => letter.toLowerCase());
 
@@ -287,20 +252,15 @@ function contextWorkerOptions(deadlineAt?: number) {
  * Without exclusions a catalog failure falls back to this checkout. With
  * exclusions even this checkout might read a merged source, so skip the
  * timeline if the worker cannot supply the catalog, and say why in
- * `timelineSkip`. Server mode always requests only the current checkout's keys.
+ * `timelineSkip`.
  */
 export async function resolveSessionStartProjects(
   settings: { CLAUDE_MEM_CONTEXT_PROJECTS?: string; CLAUDE_MEM_EXCLUDED_PROJECTS?: string },
   checkoutProjects: string[],
-  runtime: 'worker' | 'server',
   deadlineAt?: number,
 ): Promise<SessionStartProjectScope> {
   const scope = (projects: string[]): SessionStartProjectScope => ({ projects, timelineSkip: null, cacheFallbackProjects: null });
   if (settings.CLAUDE_MEM_CONTEXT_PROJECTS !== 'all') return scope(checkoutProjects);
-  if (runtime === 'server') {
-    logger.debug('HOOK', 'CLAUDE_MEM_CONTEXT_PROJECTS=all is not supported in server runtime');
-    return scope(checkoutProjects);
-  }
   const excludedPatterns = settings.CLAUDE_MEM_EXCLUDED_PROJECTS?.trim();
   const fallback = (timelineSkip: SessionStartTimelineSkip, detail: Record<string, unknown>): SessionStartProjectScope => {
     if (!excludedPatterns) {
@@ -393,7 +353,6 @@ export const contextHandler: EventHandler = {
     // How to use claude-mem's tools is in the MCP server's instructions
     // (shared/memory-instructions.ts), not in this block: it is the timeline.
     const settings = loadFromFileOnce();
-    const runtime = resolveRuntimeContext();
 
     const { notices, noticeText } = readSessionStartNotices(settings);
 
@@ -415,11 +374,6 @@ export const contextHandler: EventHandler = {
       settings.CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT === 'true'
       && input.platform !== 'codex';
 
-    // Server runtime reads the shared server (plan-24 step 4). When the server
-    // settings are incomplete, resolveRuntimeContext() falls back to the worker,
-    // exactly as the write hooks do, so reads and writes stay on one corpus.
-    const serverRuntime = runtime.runtime === 'server' ? runtime : null;
-
     const normalizedPlatformSource = input.platform
       ? normalizePlatformSource(input.platform)
       : undefined;
@@ -435,11 +389,10 @@ export const contextHandler: EventHandler = {
 
     // Opt-in: after a compaction the block opens with what this thread was
     // asked. A child thread shares its parent's session id but was not asked
-    // those things, so it gets the ordinary block. The server runtime keeps no
-    // prompts for this, so there the setting changes nothing.
+    // those things, so it gets the ordinary block.
     const wantsCompactionNote = isCompactionNoteEnabled(settings.CLAUDE_MEM_COMPACTION_NOTE_ENABLED)
       && contextWasCompacted
-      && !serverRuntime && Boolean(input.sessionId && input.platform) && !input.agentId;
+      && Boolean(input.sessionId && input.platform) && !input.agentId;
     // Both are about the session that asks, so the model's block is read live
     // and the shared cache only stands in for a worker that cannot answer.
     const needsLiveRender = showLastMessage || wantsCompactionNote;
@@ -457,9 +410,9 @@ export const contextHandler: EventHandler = {
     // Branch-scoped memory (#1246): the worker leaves out what was learned on
     // another branch's unmerged commits. The head is read here, from files
     // only, and sent along, so a worker elsewhere keys the cache the same way.
-    const branchHead = serverRuntime || settings.CLAUDE_MEM_BRANCH_SCOPED_MEMORY === 'false' ? null : readBranchHead(cwd);
+    const branchHead = settings.CLAUDE_MEM_BRANCH_SCOPED_MEMORY === 'false' ? null : readBranchHead(cwd);
     const readCachedVariant = (projects: string[], colors: boolean): string | null => {
-      if (serverRuntime || projects.length === 0) return null;
+      if (projects.length === 0) return null;
       const cached = readContextCache(contextCacheKeys(projects, cacheSource, colors, cwd, branchHead, projectModeId), cacheNowEpochMs);
       if (!cached) return null;
       const filled = fillContextPlaceholders(cached.body, cacheNowEpochMs, cached.placeholderNonce);
@@ -480,11 +433,11 @@ export const contextHandler: EventHandler = {
     // Cache first (#6403): with every project and no exclusions, the variant
     // under the last stored catalog is served without asking the worker. The
     // catalog is asked only on a miss.
-    const storedScope = serverRuntime || needsLiveRender ? null : storedCatalogScope(settings, context.allProjects);
+    const storedScope = needsLiveRender ? null : storedCatalogScope(settings, context.allProjects);
     const storedHit = storedScope ? readCachedVariant(storedScope, false) : null;
     const { projects: scopeProjects, timelineSkip, cacheFallbackProjects } = storedScope && storedHit !== null
       ? { projects: storedScope, timelineSkip: null, cacheFallbackProjects: null }
-      : await resolveSessionStartProjects(settings, context.allProjects, runtime.runtime, input.hookDeadlineAt);
+      : await resolveSessionStartProjects(settings, context.allProjects, input.hookDeadlineAt);
     // An empty projects parameter would make the renderer rediscover the checkout.
     const hasTimelineScope = scopeProjects.length > 0;
     // A skipped timeline is said out loud, to the model and the user, never dropped silently.
@@ -516,23 +469,6 @@ export const contextHandler: EventHandler = {
     const coloredPreview = input.platform === 'claude-code';
     const colorApiPath = coloredPreview ? `${apiPath}&colors=true` : apiPath;
 
-    const serverRender = serverRuntime
-      ? await renderSessionStartFromServer(
-          serverRuntime,
-          {
-            session_id: input.sessionId,
-            cwd,
-            projects: scopeProjects,
-            ...(platformSourceParam ? { platformSource: normalizedPlatformSource } : {}),
-            reserveChars: noticeReserveChars,
-          },
-          showTerminalOutput && coloredPreview,
-          settings.CLAUDE_MEM_MODE,
-          input.platform,
-          input.hookDeadlineAt,
-        )
-      : null;
-
     const cachedModelContext = needsLiveRender ? null : storedHit ?? readCachedRender(false);
 
     // ponytail: Codex's MCP normally starts the worker; this one bounded
@@ -554,7 +490,7 @@ export const contextHandler: EventHandler = {
     let liveRenderFailed = false;
     let contextResult: WorkerCallResult<string>;
     try {
-      contextResult = serverRender?.model ?? cachedModelContext ?? (hasTimelineScope
+      contextResult = cachedModelContext ?? (hasTimelineScope
         ? await executeWithWorkerFallback<string>(modelApiPath, 'GET', undefined, workerOptions())
         : timelineSkipNotice ?? '');
     } catch (error) {
@@ -598,10 +534,8 @@ export const contextHandler: EventHandler = {
     let coloredTimeline = '';
     if (showTerminalOutput && hasTimelineScope) {
       try {
-        const colorResult = serverRender
-          ? serverRender.terminal
-          : (showLastMessage ? null : readCachedRender(coloredPreview))
-            ?? await executeWithWorkerFallback<string>(colorApiPath, 'GET', undefined, workerOptions());
+        const colorResult = (showLastMessage ? null : readCachedRender(coloredPreview))
+          ?? await executeWithWorkerFallback<string>(colorApiPath, 'GET', undefined, workerOptions());
         if (!isWorkerFallback(colorResult) && typeof colorResult === 'string') {
           coloredTimeline = colorResult.trim();
         } else if (showLastMessage && isWorkerFallback(colorResult)) {
@@ -619,8 +553,7 @@ export const contextHandler: EventHandler = {
       // Claimed only now, so a hook whose read failed leaves the conversation to
       // the next one, and before any once-only notice below is used up.
       if (!claimCursorContext(input.sessionId)) return emptyResult;
-      // The local worker refreshes the rule, so in server runtime it can be old.
-      if (!serverRuntime && cursorRuleHoldsTimeline(context.primary, cwd)) additionalContext = '';
+      if (cursorRuleHoldsTimeline(context.primary, cwd)) additionalContext = '';
     }
     if (workerOutageNotice) notices.push(workerOutageNotice);
     const timelineBody = hasTimelineScope ? additionalContext : '';

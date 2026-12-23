@@ -45,7 +45,7 @@ function settings() {
 }
 
 export function titansBackfillEnabled(s: SettingsDefaults) {
-  return s.CLAUDE_MEM_RUNTIME === 'worker' && !s.CLAUDE_MEM_WORKER_URL.trim()
+  return !s.CLAUDE_MEM_WORKER_URL.trim()
     && shouldObserveConversation(s) && isTranscriptArchiveEnabled(s);
 }
 

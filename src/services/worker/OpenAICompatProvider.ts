@@ -887,8 +887,8 @@ export function classifyOpenAICompatError(input: {
     || lower.includes('credit limit')
     || (lower.includes('billing') && status !== 429 && !rateLimitCoded)
     // A 429 naming a daily cap is spent until the day turns over; as a rate
-    // limit it would be re-probed every 90 seconds (shared with the worker's
-    // OpenRouter classifier and the server runtime).
+    // limit it would be re-probed every 90 seconds (shared with the
+    // OpenRouter classifier).
     || (status === 429 && namesPeriodRateLimit(lower))
     || status === 402
   ) {

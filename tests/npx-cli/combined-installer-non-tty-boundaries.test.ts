@@ -63,7 +63,6 @@ const personalSettings = {
   CLAUDE_MEM_OPENROUTER_API_KEY: 'owned-personal-openrouter-key',
   CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://provider.example.invalid/api',
   CLAUDE_MEM_GEMINI_API_KEY: 'owned-personal-gemini-key',
-  CLAUDE_MEM_RUNTIME: 'worker',
   CLAUDE_MEM_SERVER_URL: 'http://127.0.0.1:37878',
   CLAUDE_MEM_SERVER_API_KEY: 'keep-server-key',
   CLAUDE_MEM_SERVER_PROJECT_ID: 'keep-server-project',
@@ -72,12 +71,11 @@ const personalSettings = {
 // Provision valid personal credentials before imports; imports may seed/migrate
 // owned settings or write markers. Command assertions begin after those imports.
 writeFileSync(settingsPath, JSON.stringify({ theme: 'keep-peer', env: personalSettings }) + '\n', { mode: 0o600 });
-let bootstrapCalls = 0;
-let keyPersistenceCalls = 0;
 let taskBoundaryCalls = 0;
 let runtimeTaskCalls = 0;
 let integrationCalls = 0;
 let httpCalls = 0;
+const httpHosts = new Set<string>();
 let allowInstall = false;
 const lines: string[] = [];
 // Keep source-vs-bundle version lookup from masking the provider getter path.
@@ -135,14 +133,6 @@ mock.module('../../src/npx-cli/install/setup-runtime.js', () => ({
   provisionTreeSitterCli: async () => {},
   writeInstallMarker: () => {},
 }));
-mock.module('../../src/services/hooks/server-bootstrap.js', () => ({
-  bootstrapServerApiKey: async () => {
-    bootstrapCalls++;
-    return { rawKey: 'owned-test-key', projectId: 'owned-test-project', apiKeyId: 'owned-test-id' };
-  },
-  revokeServerApiKey: async () => { throw new Error('Unexpected server-key revocation'); },
-  persistServerSettings: () => { keyPersistenceCalls++; return true; },
-}));
 mock.module('../../src/services/integrations/PiInstaller.js', () => ({
   installPiExtension: () => {
     integrationCalls++;
@@ -153,8 +143,9 @@ mock.module('../../src/services/integrations/PiInstaller.js', () => ({
 mock.module('../../src/services/integrations/DeepSeekHarnessInstaller.js', () => ({
   installDeepSeekHarness: async () => { integrationCalls++; throw new Error('Unexpected DSH install'); },
 }));
-const http = spyOn(globalThis, 'fetch').mockImplementation(async () => {
+const http = spyOn(globalThis, 'fetch').mockImplementation(async input => {
   httpCalls++;
+  httpHosts.add(new URL(input instanceof Request ? input.url : String(input)).hostname);
   throw new Error('Unexpected HTTP from non-TTY boundary test');
 });
 const exit = spyOn(process, 'exit').mockImplementation((code?: string | number | null): never => {
@@ -182,8 +173,8 @@ beforeEach(() => {
   // Reset after import effects and fixture setup. Observe only the public call.
   loadSettings.mockClear(); exit.mockClear(); http.mockClear();
   stderr.mockClear(); stdout.mockClear(); lines.length = 0;
-  bootstrapCalls = 0; keyPersistenceCalls = 0; taskBoundaryCalls = 0;
-  runtimeTaskCalls = 0; integrationCalls = 0; httpCalls = 0;
+  taskBoundaryCalls = 0;
+  runtimeTaskCalls = 0; integrationCalls = 0; httpCalls = 0; httpHosts.clear();
   allowInstall = false;
 });
 afterAll(() => {
@@ -204,38 +195,9 @@ afterAll(() => {
   rmSync(fixture, { recursive: true, force: true });
 });
 
-describe('non-TTY public installer refusal before personal provider getters', () => {
-  for (const ide of ['pi', 'pi-mono', 'dsh', 'deepseek-harness']) {
-    for (const requestedRuntime of ['server', 'server-beta'] as const) {
-      for (const provider of ['openrouter', 'gemini'] as const) {
-        it('refuses ' + ide + '/' + requestedRuntime + '/' + provider + ' before provider/settings loading', async () => {
-          expect(process.stdin.isTTY).toBe(false);
-          // An explicit personal provider reaches the real private getSetting ->
-          // public loadFromFile path without the early host/runtime refusal.
-          // A valid persisted provider with no explicit choice returns earlier;
-          // claude/host bypass getters, so neither can prove this regression.
-          await expect(runInstallCommand({
-            ide, runtime: requestedRuntime, provider,
-            serverUrl: 'https://never.example.invalid', noAutoStart: true,
-          })).rejects.toThrow('EXIT_1');
-          expect(exit).toHaveBeenCalledWith(1);
-          expect(lines.join('\n')).toContain('require --runtime worker');
-          expect(loadSettings).not.toHaveBeenCalled();
-          expect(readFileSync(settingsPath)).toEqual(original);
-          expect(statSync(settingsPath).mode & 0o7777).toBe(provisionedMode);
-          expect(bootstrapCalls).toBe(0); expect(keyPersistenceCalls).toBe(0);
-          expect(taskBoundaryCalls).toBe(0); expect(runtimeTaskCalls).toBe(0);
-          expect(integrationCalls).toBe(0); expect(httpCalls).toBe(0);
-          expect(http).not.toHaveBeenCalled();
-        });
-      }
-    }
-  }
-});
-
 it('keeps a persisted OpenRouter account without making an OAuth request', async () => {
   allowInstall = true;
-  await runInstallCommand({ ide: 'pi', runtime: 'worker', noAutoStart: true });
+  await runInstallCommand({ ide: 'pi', noAutoStart: true });
   expect(process.stdin.isTTY).toBe(false);
   expect(runtimeTaskCalls).toBe(1);
   expect(integrationCalls).toBe(1);
@@ -259,9 +221,8 @@ for (const provider of ['claude', 'openrouter']) {
     await runInstallCommand({ update: true });
     expect(lines.join('\n')).toContain('claude-mem updated successfully!');
     expect(lines.join('\n')).not.toContain('Optional: sign in');
-    expect(httpCalls).toBe(0);
-    expect(bootstrapCalls).toBe(0);
-    expect(keyPersistenceCalls).toBe(0);
+    // The update checks the local worker, whatever runtime an old install saved.
+    expect([...httpHosts]).toEqual(['127.0.0.1']);
     expect(JSON.parse(readFileSync(settingsPath, 'utf8')).env).toEqual(document.env);
   });
 }

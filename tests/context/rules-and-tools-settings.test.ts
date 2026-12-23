@@ -18,7 +18,7 @@ import { SettingsRoutes } from './src/services/worker/http/routes/SettingsRoutes
 import { WORK_STATE_RULE } from './src/shared/memory-instructions.ts';
 const settingsPath = join(process.env.CLAUDE_MEM_DATA_DIR, 'settings.json');
 writeFileSync(settingsPath, JSON.stringify({
-  CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'true',
+  CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'true',
   CLAUDE_MEM_WORK_STATE_ENABLED: 'true', CLAUDE_MEM_WELCOME_HINT_ENABLED: 'false',
   CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE: 'false',
 }));
@@ -78,8 +78,8 @@ describe('Rules + Tools settings in the persistent context reader', () => {
   beforeAll(() => {
     const root = mkdtempSync(join(tmpdir(), 'cm-rules-tools-settings-'));
     try {
-      const env = { ...process.env, CLAUDE_MEM_DATA_DIR: root, CLAUDE_CONFIG_DIR: join(root, 'config'),
-        CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_TELEMETRY_ENABLED: 'false' };
+      const env: Record<string, string | undefined> = { ...process.env, CLAUDE_MEM_DATA_DIR: root, CLAUDE_CONFIG_DIR: join(root, 'config'),
+        CLAUDE_MEM_TELEMETRY_ENABLED: 'false' };
       delete env.CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED;
       delete env.CLAUDE_MEM_WORK_STATE_ENABLED;
       const run = Bun.spawnSync([process.execPath, '-e', fixture], {

@@ -6,17 +6,15 @@
  * only one of them ranks at the same place, and an exact keyword match that the
  * embedding ranks badly still competes on its keyword rank.
  *
- * The server's hybrid search (src/storage/postgres/observations.ts) and the
- * worker's relevance search use this one k, so one query ranks the same notes
- * in both runtimes.
+ * The worker's relevance search uses it.
  */
 import { epochMs } from './epoch-ms.js';
 
 export const RRF_K = 60;
 
 /**
- * Fuse ranked lists of one row kind. An equal score goes to the newer row, as
- * in the server's `ORDER BY score DESC, updated_at DESC`, then the higher id.
+ * Fuse ranked lists of one row kind. An equal score goes to the newer row, then the
+ * higher id.
  */
 export function fuseByReciprocalRank<T extends { id: number; created_at_epoch: number }>(
   lists: readonly (readonly T[])[],

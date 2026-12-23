@@ -20,11 +20,10 @@ const EXCLUDED_PATTERNS = [
   /services\/memory\/cli\.ts$/,  // CLI `memory ingest` prints its dry-run and import report to the user's terminal
   /services\/history-import\/cli\.ts$/,  // CLI `import chats` prints its preview and replay report to the user's terminal
   /services\/transcripts\/transcript-watcher-entry\.ts$/,  // CLI process entry point: console.error on fatal startup error goes to a visible stderr (own process, not a background service)
-  /npx-cli\/commands\//,  // npx CLI subcommands (install/uninstall/runtime/server/etc) emit user-visible terminal output
+  /npx-cli\/commands\//,  // npx CLI subcommands (install/uninstall/runtime/etc) emit user-visible terminal output
   /npx-cli\/install\//,  // npx CLI install-time modules (error-reporter/setup-runtime/etc) emit user-visible terminal output during `npx claude-mem install`
   /npx-cli\/codex-capture\.ts$/, // Native capture CLI reports fatal startup errors on stderr.
   /npx-cli\/banner\.ts$/,  // npx CLI banner animation runs only on an interactive TTY; console.warn on frame-decode failure is user-visible terminal output
-  /server\/runtime\/ServerService\.ts$/,  // server CLI entry point (status/usage output, process.exit)
   /integrations\/McpIntegrations\.ts$/,  // CLI installer for MCP integrations (interactive install output)
   /media\/smoke\.ts$/,  // `worker-service media-smoke` prints its one JSON result line to the terminal for the binary smoke check
 ];

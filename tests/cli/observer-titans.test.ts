@@ -93,7 +93,7 @@ test('rejects remote worker settings, unsafe overrides, unreadable settings and 
     expect((await run(['--apply'], url)).code).toBe(1);
   }
   for (const settings of [
-    { CLAUDE_MEM_RUNTIME: 'server' }, { CLAUDE_MEM_WORKER_URL: server.url.href },
+    { CLAUDE_MEM_WORKER_URL: server.url.href },
     { CLAUDE_MEM_TRANSCRIPT_ARCHIVE_ENABLED: 'false' }, { CLAUDE_MEM_TRANSCRIPT_SEGMENTS_ENABLED: 'false' },
     { CLAUDE_MEM_CONVERSATION_OBSERVER_ENABLED: 'false' }, { CLAUDE_MEM_OBSERVER_ENABLED: 'false' },
   ]) {

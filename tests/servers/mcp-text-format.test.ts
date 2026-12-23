@@ -100,42 +100,21 @@ describe('purpose-specific model responses', () => {
     expect(index).toContain('#9 — Local row (p) [via codex]');
     expect(index).toContain('#10 — Before provenance (p)');
     expect(index).not.toContain('#10 — Before provenance (p) [via');
-    const details = formatMcpPayload('observations', [{ id: 'uuid', projectId: 'p', title: 'Server note', content: 'Body', platformSource: 'cowork' }]).content[0].text;
+    const details = formatMcpPayload('observations', [{ id: 'uuid', projectId: 'p', title: 'Team note', content: 'Body', platformSource: 'cowork' }]).content[0].text;
     expect(details).toContain('[via cowork]');
   });
-  it('renders requested indexes beyond twenty and provides compact dated server context', () => {
+  it('renders requested indexes beyond twenty', () => {
     const rows = Array.from({ length: 35 }, (_, i) => ({ id: i + 1, title: `Memory ${i + 1}`, narrative: 'PRIVATE_INDEX_BODY' }));
     const index = formatMcpPayload('search', { observations: rows }).content[0].text;
     expect(index).toContain('(35 of 35 results)');
     expect(index).toContain('#35 — Memory 35');
     expect(index).not.toContain('PRIVATE_INDEX_BODY');
-    const timeline = formatMcpPayload('server-timeline', { observations: [{
-      id: 'server-id', metadata: { title: 'A contextual decision' }, content: 'A short relevant context. '.repeat(100), createdAtEpoch: Date.UTC(2026, 9, 20),
-    }] }).content[0].text;
-    expect(timeline).toContain('2026-10-20 00:00 UTC');
-    expect(timeline).toContain('A short relevant context.');
-    expect(timeline).toContain('Next: get_observations');
-    expect(timeline.length).toBeLessThan(500);
   });
-  it('supports server content and returns a single context rendering', () => {
-    expect(formatMcpPayload('observations', [{ id: 'uuid', projectId: 'p', content: 'A useful server lesson', metadata: { secret: 'PRIVATE_METADATA' } }]).content[0].text).toContain('A useful server lesson');
+  it('supports plain content and returns a single context rendering', () => {
+    expect(formatMcpPayload('observations', [{ id: 'uuid', projectId: 'p', content: 'A useful lesson', metadata: { secret: 'PRIVATE_METADATA' } }]).content[0].text).toContain('A useful lesson');
     const context = formatMcpPayload('context', { context: 'CURATED_CONTEXT', observations: [{ content: 'DUPLICATED_BODY' }] });
     expect(context.content[0].text).toContain('CURATED_CONTEXT');
     expect(JSON.stringify(context)).not.toContain('DUPLICATED_BODY');
-  });
-  it('labels untitled server notes with bounded evidence and summaries with their request', () => {
-    const result = formatMcpPayload('server-search', { observations: [
-      { id: 'plain', content: 'Use staging for deployment rehearsals. '.repeat(20), metadata: { secret: 'PRIVATE_METADATA' } },
-      { id: 'summary', content: 'PRIVATE_SUMMARY_BODY', metadata: { request: 'How did we stop login redirects?', secret: 'PRIVATE_METADATA' } },
-    ] });
-    const text = result.content[0].text;
-    expect(text).toContain('#plain — Excerpt: Use staging for deployment rehearsals.');
-    expect(text).toContain('#summary — How did we stop login redirects?');
-    expect(text).toContain('Next: timeline(anchor=ID) for server context');
-    expect(text).not.toContain('mem_search');
-    expect(text).not.toContain('PRIVATE_');
-    expect(text.length).toBeLessThan(600);
-    expect(result).not.toHaveProperty('structuredContent');
   });
   it('discloses selected tool I/O as a bounded readable tree without database columns', () => {
     const result = formatMcpPayload('tool-uses', [{ id: 1, tool_name: 'Read', tool_input: '{"file_path":"src/app.ts"}', tool_response: '{"content":"selected file"}', memory_session_id: 'PRIVATE_SESSION' }]);
@@ -194,9 +173,6 @@ describe('purpose-specific model responses', () => {
     const index = formatMcpPayload('search', { prompts: [{ id: 3, prompt_text: `${'x'.repeat(179)}😀 and the rest of the prompt` }] }).content[0].text;
     expect(index).toContain(`#P3 — ${'x'.repeat(179)}\n`);
     expect(index).not.toMatch(loneSurrogate);
-    const timeline = formatMcpPayload('server-timeline', { observations: [{ id: 'e', content: `${'x'.repeat(159)}😀 and more context` }] }).content[0].text;
-    expect(timeline).toContain(`#e — Excerpt: ${'x'.repeat(159)}…`);
-    expect(timeline).not.toMatch(loneSurrogate);
   });
   it('shortens quoted archive text without splitting an emoji', () => {
     // These lines are JSON-quoted, so half an emoji would print as an escape such as \ud83d.
@@ -211,9 +187,7 @@ describe('purpose-specific model responses', () => {
     const whole = formatMcpPayload('search', { transcriptEvents: [{ ...event, excerpt: `${'x'.repeat(358)}😀` }] }).content[0].text;
     expect(whole).toEndWith(`\n  "${'x'.repeat(358)}😀"`);
   });
-  it('preserves operation receipts, actionable error advice, and valid bounded UTF-8', () => {
-    expect(formatMcpPayload('event', { event: { id: 'e' }, generationJob: { id: 'j', status: 'queued', payload: 'PRIVATE_PAYLOAD' } }).content[0].text).toBe('Recorded event #e. Generation job j: queued.');
-    expect(formatMcpPayload('job', { generationJob: { id: 'j', status: 'failed', payload: 'PRIVATE_PAYLOAD' } }).content[0].text).toBe('Generation job j: failed.');
+  it('preserves actionable error advice and valid bounded UTF-8', () => {
     const error = workerFailureText('Worker API error (409): {"error":"Rebuild would shrink corpus","fix":"Previous corpus kept","filter":{"secret":"PRIVATE_FILTER"}}');
     expect(error).toContain('Previous corpus kept');
     expect(error).not.toContain('PRIVATE_FILTER');

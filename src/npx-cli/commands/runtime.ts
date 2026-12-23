@@ -3,9 +3,8 @@ import { sanitizeEnv } from '../../supervisor/env-sanitizer.js';
 import { existsSync } from 'fs';
 import { isAbsolute, join, resolve } from 'path';
 import { styleText } from 'node:util';
-import { ensureServerEmbedder, getBunPath, hasServerEmbedder } from '../install/setup-runtime.js';
+import { getBunPath } from '../install/setup-runtime.js';
 import { npmPackageRootDirectory } from '../utils/paths.js';
-import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { resolvePluginRoot, buildWorkerUrl, withWorkerAuth } from '../../shared/worker-utils.js';
 import { isConnectionRefusedError } from '../../shared/connection-errors.js';
 import { BUN_NO_AUTO_INSTALL_FLAG } from '../../shared/bun-auto-install.js';
@@ -41,18 +40,6 @@ function workerServiceScriptPath(pluginRoot: string): string {
   return join(pluginRoot, 'scripts', 'worker-service.cjs');
 }
 
-function serverServiceScriptPath(pluginRoot: string): string {
-  // Plan §1c line 149: prefer the renamed `server-service.cjs`, but fall
-  // back to the legacy `server-beta-service.cjs` for installed plugin
-  // caches that pre-date the rename (forced reinstall not required).
-  const scriptsDir = join(pluginRoot, 'scripts');
-  const renamed = join(scriptsDir, 'server-service.cjs');
-  if (existsSync(renamed)) {
-    return renamed;
-  }
-  return join(scriptsDir, 'server-beta-service.cjs');
-}
-
 function packagePluginScriptPath(scriptName: string): string {
   return join(npmPackageRootDirectory(), 'plugin', 'scripts', scriptName);
 }
@@ -62,7 +49,7 @@ function packagePluginScriptPath(scriptName: string): string {
  * process with the child's exit code. `args[0]` is the script path. Sanitizes
  * host CLI bleed-through and Anthropic credentials before launch; credentials
  * are re-read from ~/.claude-mem/.env at SDK spawn time (#2357 / #2375).
- * Bun's auto-install is off: the worker, server and transcript watcher can
+ * Bun's auto-install is off: the worker and transcript watcher can
  * load sharp, which auto-install resolves to a wasm build that freezes on its
  * first decode (#5601).
  */
@@ -114,77 +101,6 @@ function spawnBunWorkerCommand(command: string, extraArgs: string[] = []): void 
   spawnPlugin(bunPath, [workerScript, command, ...extraArgs], pluginRoot);
 }
 
-function spawnBunServerCommand(command: string, extraArgs: string[] = []): void {
-  const pluginRoot = pluginRootOrExit();
-  const bunPath = resolveBunOrExit();
-  const serverScript = serverServiceScriptPath(pluginRoot);
-
-  if (!existsSync(serverScript)) {
-    console.error(styleText('red', `Server script not found at: ${serverScript}`));
-    console.error('The installation may be corrupted. Try: npx claude-mem install');
-    process.exit(1);
-  }
-
-  spawnPlugin(bunPath, [serverScript, command, ...extraArgs], pluginRoot);
-}
-
-/**
- * Whether the server may search by meaning: CLAUDE_MEM_SERVER_VECTOR_SEARCH is
- * anything but 'false', read as the server reads it (vectorSearchMode).
- */
-export function serverVectorSearchAllowed(): boolean {
-  return SettingsDefaultsManager.get('CLAUDE_MEM_SERVER_VECTOR_SEARCH').toLowerCase() !== 'false';
-}
-
-/**
- * Start a server process, first installing the embedder the plugin install
- * leaves out (installPluginDependencies). Without it the server still runs,
- * searching by keyword only.
- */
-async function spawnBunServerWithEmbedder(command: string, extraArgs: string[] = []): Promise<void> {
-  const pluginRoot = pluginRootOrExit();
-  const bunPath = resolveBunOrExit();
-  // With search by meaning off, the server never loads the embedder, so the
-  // install is skipped; the spawned server reads the same environment.
-  if (!serverVectorSearchAllowed()) {
-    spawnBunServerCommand(command, extraArgs);
-    return;
-  }
-  try {
-    if (!hasServerEmbedder(pluginRoot)) {
-      console.error('Installing the embedder for search by meaning (about 300 MB, once)...');
-    }
-    await ensureServerEmbedder(pluginRoot, bunPath);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(styleText('yellow', `Could not install the embedder; the server will search by keyword only.\n${message}`));
-  }
-  spawnBunServerCommand(command, extraArgs);
-}
-
-export function runServerStartCommand(): void {
-  void spawnBunServerWithEmbedder('start');
-}
-
-export function runServerStopCommand(): void {
-  spawnBunServerCommand('stop');
-}
-
-export function runServerRestartCommand(): void {
-  void spawnBunServerWithEmbedder('restart');
-}
-
-export function runServerStatusCommand(): void {
-  spawnBunServerCommand('status');
-}
-
-// Phase 10 — start the BullMQ generation worker (no HTTP). Use this in
-// Compose to scale generation horizontally while a single (or multiple)
-// HTTP-only server replicas serve writes/reads.
-export function runServerWorkerStartCommand(): void {
-  void spawnBunServerWithEmbedder('worker', ['start']);
-}
-
 export function runStartCommand(): void {
   spawnBunWorkerCommand('start');
 }
@@ -199,10 +115,6 @@ export function runRestartCommand(): void {
 
 export function runStatusCommand(): void {
   spawnBunWorkerCommand('status');
-}
-
-export function runServerApiKeyCommand(extraArgs: string[] = []): void {
-  spawnBunWorkerCommand('server', ['api-key', ...extraArgs]);
 }
 
 export function runAdoptCommand(extraArgs: string[] = []): void {

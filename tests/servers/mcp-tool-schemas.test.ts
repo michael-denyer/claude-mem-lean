@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, it, expect } from 'bun:test';
 import express from 'express';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +19,7 @@ type ListedTool = { name: string; description?: string; inputSchema: { propertie
 
 /** tools/list and a work_state round trip from the real stdio server, against a stub worker. */
 async function withServer(
-  runtime: 'worker' | 'server',
   run: (client: Client, workerRequests: Array<{ path: string; body: any; query: any }>, cwd: string) => Promise<void>,
-  autostart = false,
   extraEnv: Record<string, string> = {},
 ): Promise<void> {
   const workerRequests: Array<{ path: string; body: any; query: any }> = [];
@@ -59,10 +57,6 @@ async function withServer(
   app.post('/api/tool-uses/batch', (_req, res) => res.json([]));
   app.post('/api/observations/batch', (_req, res) => res.json([]));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
-  // Server-runtime recall routes, so an advertised call must succeed end to end.
-  for (const route of ['/v1/search', '/v1/timeline', '/v1/observations/batch']) {
-    app.post(route, (_req, res) => res.json({ observations: [] }));
-  }
   app.post('/api/work-state/entries', (req, res) => {
     if (req.body?.fields?.task === 'drop') { res.destroy(); return; }
     if (req.body?.fields?.task === 'plain-refusal') {
@@ -88,13 +82,10 @@ async function withServer(
       CLAUDE_MEM_DATA_DIR: dataDir,
       CLAUDE_MEM_WORKER_PORT: String(port),
       CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
-      CLAUDE_MEM_WORKER_AUTOSTART: String(autostart),
+      CLAUDE_MEM_WORKER_AUTOSTART: 'false',
       DO_NOT_TRACK: '1',
       CLAUDE_MEM_LOG_LEVEL: 'INFO',
       CLAUDE_MEM_WORK_STATE_ENABLED: 'true',
-      CLAUDE_MEM_RUNTIME: runtime,
-      CLAUDE_MEM_SERVER_URL: `http://127.0.0.1:${port}`,
-      CLAUDE_MEM_SERVER_API_KEY: 'schema-fixture-key',
       ...extraEnv,
     } as Record<string, string>,
   });
@@ -115,7 +106,7 @@ describe('MCP tool inputSchema declarations', () => {
   let tools: Map<string, ListedTool>;
 
   beforeAll(async () => {
-    await withServer('server', async client => {
+    await withServer(async client => {
       tools = new Map((await client.listTools()).tools.map(tool => [tool.name, tool as ListedTool]));
     });
   }, 30_000);
@@ -128,15 +119,10 @@ describe('MCP tool inputSchema declarations', () => {
   const required = (name: string) => tools.get(name)?.inputSchema.required ?? [];
 
   it.each([
-    ['search', ['query', 'limit', 'projectId', 'platformSource']],
-    ['timeline', ['anchor', 'depth_before', 'depth_after', 'projectId']],
-    ['get_observations', ['ids', 'projectId']],
+    ['search', ['query', 'limit', 'project', 'platformSource']],
+    ['timeline', ['anchor', 'depth_before', 'depth_after', 'project']],
+    ['get_observations', ['ids', 'project']],
     ['session_start_context', ['project', 'projects', 'platformSource', 'full', 'colors']],
-    ['observation_add', ['content']],
-    ['observation_record_event', ['eventType', 'platformSource']],
-    ['observation_search', ['query', 'platformSource', 'limit']],
-    ['observation_context', ['query', 'platformSource']],
-    ['observation_generation_status', ['jobId']],
   ])('%s declares its parameters', (name, expected) => {
     expect(properties(name)).toEqual(expect.arrayContaining(expected));
   });
@@ -144,65 +130,12 @@ describe('MCP tool inputSchema declarations', () => {
   it.each([
     ['get_observations', ['ids']],
     ['work_state_write', ['list', 'fields']],
-    ['observation_add', ['content']],
-    ['observation_record_event', ['eventType']],
-    ['observation_search', ['query']],
-    ['observation_generation_status', ['jobId']],
   ])('%s requires %p', (name, expected) => {
     expect(required(name)).toEqual(expected);
   });
 
-  it('observation_context requires nothing, so an omitted query asks for recent context (#2991)', () => {
-    expect(tools.has('observation_context')).toBe(true);
-    expect(required('observation_context')).toEqual([]);
-  });
-
-  // The server handlers refuse the local-only arguments, so tools/list must not offer them.
-  const rejectedInServerRuntime: Record<string, Record<string, unknown>> = {
-    search: { deep: true, includeTranscripts: true, project: 'local', type: 'sessions', obs_type: 'bugfix', dateStart: '2026-01-01', dateEnd: '2026-02-01', offset: 1, orderBy: 'date_asc' },
-    timeline: { query: 'restore', project: 'local' },
-    get_observations: { orderBy: 'date_asc', limit: 5, project: 'local' },
-  };
-
-  it.each(Object.entries(rejectedInServerRuntime))('%s does not advertise its local-only arguments in server runtime', (name, rejected) => {
-    for (const key of Object.keys(rejected)) {
-      expect(properties(name)).not.toContain(key);
-      expect(tools.get(name)?.description).not.toMatch(new RegExp(`\\b${key}\\b`));
-    }
-  });
-
-  it('server runtime accepts every advertised recall argument and refuses every omitted one', async () => {
-    const refusal = /local filters|local-only|unsupported/i;
-    const textOf = (result: unknown) => (result as { content: Array<{ text: string }> }).content.map(block => block.text).join('\n');
-    const sample: Record<string, unknown> = {
-      query: 'restore', limit: 5, projectId: 'p', platformSource: 'claude',
-      anchor: 'a1', depth_before: 1, depth_after: 1, ids: ['a1'],
-    };
-    const serverField: Record<string, string> = { anchor: 'anchorId', depth_before: 'depthBefore', depth_after: 'depthAfter' };
-    const serverRoute: Record<string, string> = { search: '/v1/search', timeline: '/v1/timeline', get_observations: '/v1/observations/batch' };
-    await withServer('server', async (client, requests) => {
-      for (const [name, rejected] of Object.entries(rejectedInServerRuntime)) {
-        const advertised = properties(name);
-        const before = requests.length;
-        const accepted = await client.callTool({ name, arguments: Object.fromEntries(advertised.map(key => [key, sample[key]])) });
-        expect(accepted.isError).toBeFalsy();
-        expect(textOf(accepted)).not.toMatch(refusal);
-        const sent = requests.slice(before).filter(request => request.path === serverRoute[name]);
-        expect(sent).toHaveLength(1);
-        // The server API names a few fields differently from the MCP arguments.
-        for (const key of advertised) expect(sent[0].body).toHaveProperty(serverField[key] ?? key, key === 'ids' ? ['a1'] : sample[key]);
-        const base = Object.fromEntries(required(name).concat(name === 'timeline' ? ['anchor'] : name === 'search' ? ['query'] : []).map(key => [key, sample[key]]));
-        for (const [key, value] of Object.entries(rejected)) {
-          const refused = await client.callTool({ name, arguments: { ...base, [key]: value } });
-          expect(refused.isError).toBe(true);
-          expect(textOf(refused)).toMatch(refusal);
-        }
-      }
-    }, false, { CLAUDE_MEM_SERVER_PROJECT_ID: 'fixture-project' });
-  }, 60_000);
-
-  it('worker runtime keeps the full local schema', async () => {
-    await withServer('worker', async client => {
+  it('recall and transcript tools keep their full schema', async () => {
+    await withServer(async client => {
       const listed = new Map((await client.listTools()).tools.map(tool => [tool.name, tool as ListedTool]));
       const keys = (name: string) => Object.keys(listed.get(name)?.inputSchema.properties ?? {});
       expect(keys('get_transcript_segment')).toEqual(expect.arrayContaining(['observation_id', 'project', 'question', 'sessionDbId', 'promptNumber', 'cursor']));
@@ -239,7 +172,7 @@ describe('worker recall project scope', () => {
     ['search', { query: 'restore', project: '  ', projectId: 'other-project' }],
     ['get_observations', { ids: [1], project: '', projectId: 'other-project' }],
   ])('%s refuses projectId instead of reading every project', async (name, args) => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError).toBe(true);
       expect(textOf(result)).toContain('project');
@@ -248,7 +181,7 @@ describe('worker recall project scope', () => {
   }, 30_000);
 
   it('get_observations advertises the worker filters to local clients', async () => {
-    await withServer('worker', async client => {
+    await withServer(async client => {
       const tool = (await client.listTools()).tools.find(candidate => candidate.name === 'get_observations');
       expect(tool?.inputSchema.properties).toMatchObject({
         project: { type: 'string' },
@@ -259,7 +192,7 @@ describe('worker recall project scope', () => {
   }, 30_000);
 
   it('get_observations sends the declared project to the worker', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({ name: 'get_observations', arguments: { ids: [1], project: 'memory-practice' } });
       expect(result.isError).toBeFalsy();
       const batch = requests.find(request => request.path === '/api/observations/batch');
@@ -268,10 +201,10 @@ describe('worker recall project scope', () => {
   }, 30_000);
 
   it('get_observations keeps scoping by project when projectId comes with it', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({
         name: 'get_observations',
-        arguments: { ids: [1], project: 'memory-practice', projectId: 'server-project' },
+        arguments: { ids: [1], project: 'memory-practice', projectId: 'other-project' },
       });
       expect(result.isError).toBeFalsy();
       const batch = requests.find(request => request.path === '/api/observations/batch');
@@ -282,7 +215,7 @@ describe('worker recall project scope', () => {
 
 describe('work_state tools', () => {
   it('send the session cwd to the work-state routes', async () => {
-    await withServer('worker', async (client, workerRequests, cwd) => {
+    await withServer(async (client, workerRequests, cwd) => {
       await client.callTool({ name: 'work_state_write', arguments: { list: 'schema-fixture', fields: { task: 'Check cwd' } } });
       await client.callTool({ name: 'work_state_read', arguments: { list: 'schema-fixture' } });
       const write = workerRequests.find(request => request.path === '/api/work-state/entries');
@@ -300,7 +233,7 @@ describe('work_state_write grouped writes (opt-in)', () => {
   const writes = (requests: Array<{ path: string }>) => requests.filter(request => request.path === '/api/work-state/entries');
 
   it('advertises items and requires only list when the flag is on', async () => {
-    await withServer('server', async client => {
+    await withServer(async client => {
       const tool = (await client.listTools()).tools.find(candidate => candidate.name === 'work_state_write') as ListedTool;
       expect(tool.inputSchema.required).toEqual(['list']);
       const properties = tool.inputSchema.properties as Record<string, any>;
@@ -317,11 +250,11 @@ describe('work_state_write grouped writes (opt-in)', () => {
       // The single-entry wording must not reach the form that accepts a batch.
       expect(tool.description).not.toContain('not a batch of tasks');
       expect(tool.description).not.toContain('fields (required)');
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('writes both entries through the real stdio handler', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({
         name: 'work_state_write',
         arguments: { list: 'schema-fixture', items: [{ task: 'a', status: 'todo' }, { task: 'b', status: 'todo' }] },
@@ -331,20 +264,20 @@ describe('work_state_write grouped writes (opt-in)', () => {
       expect(posted).toHaveLength(2);
       expect(posted.map(request => request.body.fields.task)).toEqual(['a', 'b']);
       expect(posted.every(request => request.body.list === 'schema-fixture')).toBe(true);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('returns the handler error in the same turn for {list} alone, with no POST', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({ name: 'work_state_write', arguments: { list: 'schema-fixture' } });
       expect(result.isError).toBe(true);
       expect(textOf(result).trim()).toBe(WORK_STATE_WRITE_ARGS_ERROR);
       expect(writes(requests)).toEqual([]);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('refuses an unsafe integer before any POST', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const unsafe = await client.callTool({
         name: 'work_state_write',
         arguments: { list: 'schema-fixture', items: [{ task: 'ok' }, { status: 9007199254740993 }] },
@@ -352,11 +285,11 @@ describe('work_state_write grouped writes (opt-in)', () => {
       expect(unsafe.isError).toBe(true);
       expect(textOf(unsafe).trim()).toBe(WORK_STATE_WRITE_ARGS_ERROR);
       expect(writes(requests)).toEqual([]);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('names the failing index and relays the raw worker error without rollback', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({
         name: 'work_state_write',
         arguments: { list: 'schema-fixture', items: [{ task: 'a' }, { task: 'fail' }, { task: 'never' }] },
@@ -369,11 +302,11 @@ describe('work_state_write grouped writes (opt-in)', () => {
       expect(textOf(result)).toContain('Worker refused item: fail');
       const posted = writes(requests);
       expect(posted.map(request => request.body.fields.task)).toEqual(['a', 'fail']);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('never claims a save outcome it cannot know when the first reply fails', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({
         name: 'work_state_write',
         arguments: { list: 'schema-fixture', items: [{ task: 'fail' }, { task: 'never' }] },
@@ -385,11 +318,11 @@ describe('work_state_write grouped writes (opt-in)', () => {
       expect(text).toContain('The outcome of this item is unknown');
       expect(text).toContain('read the list before retrying');
       expect(writes(requests).map(request => request.body.fields.task)).toEqual(['fail']);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('reports a confirmed save when a later reply is lost', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({
         name: 'work_state_write',
         arguments: { list: 'schema-fixture', items: [{ task: 'a' }, { task: 'drop' }, { task: 'never' }] },
@@ -401,11 +334,11 @@ describe('work_state_write grouped writes (opt-in)', () => {
       expect(text).toContain('The outcome of this item is unknown');
       expect(text).toContain('read the list before retrying');
       expect(writes(requests).map(request => request.body.fields.task)).toEqual(['a', 'drop']);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
 
   it('relays a plain-text worker refusal through the real stdio handler', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({
         name: 'work_state_write',
         arguments: { list: 'schema-fixture', items: [{ task: 'plain-refusal' }] },
@@ -414,30 +347,13 @@ describe('work_state_write grouped writes (opt-in)', () => {
       expect(textOf(result)).toContain('failed at item 1/1');
       expect(textOf(result)).toContain('Not saved: Read its current state and retry.');
       expect(writes(requests).map(request => request.body.fields.task)).toEqual(['plain-refusal']);
-    }, false, enabled);
+    }, enabled);
   }, 30_000);
-});
-
-describe('mcp-server auto-start', () => {
-  it('server runtime does not probe the worker with auto-start enabled', async () => {
-    await withServer('server', async (client, requests, dataDir) => {
-      await client.listTools();
-      const deadline = Date.now() + 5_000;
-      while (true) {
-        const logs = readdirSync(join(dataDir, 'logs'))
-          .map(file => readFileSync(join(dataDir, 'logs', file), 'utf8')).join('\n');
-        if (/skipping worker auto-start|Worker available|Worker not available/.test(logs)) break;
-        if (Date.now() >= deadline) throw new Error('MCP auto-start did not settle');
-        await Bun.sleep(10);
-      }
-      expect(requests.filter(request => request.path === '/api/health')).toEqual([]);
-    }, true);
-  }, 15_000);
 });
 
 describe('raw-tool deep search MCP contract', () => {
   it('passes deep to the worker and formats raw IDs in a JSON-shaped worker reply', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({ name: 'search', arguments: { query: 'DB_CONN_1042', deep: true, format: 'json' } });
       const request = requests.find(r => r.path === '/api/search');
       expect(request?.query.deep).toBe('true');
@@ -447,7 +363,7 @@ describe('raw-tool deep search MCP contract', () => {
   }, 30_000);
 
   it('preserves raw hits over stdio when the default text reply has oversized summaries', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const result = await client.callTool({name:'search', arguments:{query:'DB_CONN_1042', deep:true}});
       const request = requests.find(r => r.path === '/api/search');
       expect(request?.query.format).toBeUndefined();
@@ -457,15 +373,6 @@ describe('raw-tool deep search MCP contract', () => {
       expect(text).toContain('DB_CONN_1042');
       expect(text).toContain('get_tool_uses');
       expect(Buffer.byteLength(text)).toBeLessThanOrEqual(32 * 1024);
-    });
-  }, 30_000);
-
-  it('rejects server deep search before any local or server search request', async () => {
-    await withServer('server', async (client, requests) => {
-      const result = await client.callTool({ name: 'search', arguments: { query: 'DB_CONN_1042', deep: true } });
-      expect(result.isError).toBe(true);
-      expect(JSON.stringify(result)).toContain('local-only');
-      expect(requests.filter(r => /search|tool-uses/.test(r.path))).toEqual([]);
     });
   }, 30_000);
 });
@@ -481,7 +388,7 @@ describe('smart_search file paths', () => {
   // first search compiles the TypeScript grammar into the fresh data dir.
   it('reports paths that smart_outline opens in every list, when path narrows the search and when it does not', async () => {
     const symbolsExtracted = treeSitterCliUnavailableMessage() === null;
-    await withServer('worker', async (client, _requests, cwd) => {
+    await withServer(async (client, _requests, cwd) => {
       mkdirSync(join(cwd, 'pkg', 'inner'), { recursive: true });
       writeFileSync(join(cwd, 'pkg', 'inner', 'widget-store.ts'), 'export function widgetStore() { return 1; }\n');
       writeFileSync(join(cwd, 'pkg', 'inner', 'widget-notes.ts'), 'export const notes = 1;\n');
@@ -519,7 +426,7 @@ describe('smart_search file paths', () => {
 
 describe('archived transcript MCP contract', () => {
   it('refuses archive reads and saves before sending anything to a remote worker', async () => {
-    await withServer('worker', async client => {
+    await withServer(async client => {
       for (const [name, args] of [
         ['get_transcript_segment', { project: 'orchard', sessionDbId: 12, promptNumber: 4, question: 'Why?' }],
         ['save_meta_observation', { project: 'orchard', text: 'Local only', sourceEventIds: [75] }],
@@ -529,11 +436,11 @@ describe('archived transcript MCP contract', () => {
         expect(reply.isError).toBe(true);
         expect(JSON.stringify(reply)).toContain('No request was sent.');
       }
-    }, false, { CLAUDE_MEM_WORKER_URL: 'https://worker.invalid' });
+    }, { CLAUDE_MEM_WORKER_URL: 'https://worker.invalid' });
   }, 30_000);
 
   it('previews without inference and returns cited temporary findings only for an explicit applied page', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const scope = { project: 'orchard', question: 'Which reviewers requested changes?' };
       const call = (extra: Record<string, unknown>) =>
         client.callTool({ name: 'reobserve_transcript', arguments: { ...scope, ...extra } });
@@ -556,7 +463,7 @@ describe('archived transcript MCP contract', () => {
   }, 30_000);
 
   it('passes the actual checkout head to the local worker and refuses a caller-selected one', async () => {
-    await withServer('worker', async (client, requests, cwd) => {
+    await withServer(async (client, requests, cwd) => {
       const sha = 'a'.repeat(40);
       mkdirSync(join(cwd, '.git/refs/heads'), { recursive: true });
       writeFileSync(join(cwd, '.git/HEAD'), 'ref: refs/heads/topic\n');
@@ -572,7 +479,7 @@ describe('archived transcript MCP contract', () => {
   }, 30_000);
 
   it('preserves evidence alongside long memory hits, reads one page, and saves only on a separate call', async () => {
-    await withServer('worker', async (client, requests) => {
+    await withServer(async (client, requests) => {
       const scope = { project: 'orchard', platformSource: 'claude' };
       const legacy = await client.callTool({ name: 'get_transcript_segment', arguments: { observation_id: 19 } });
       expect(JSON.stringify(legacy)).toContain('observation #19');

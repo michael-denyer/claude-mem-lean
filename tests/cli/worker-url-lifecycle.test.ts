@@ -37,7 +37,6 @@ function clientEnvironment(workerUrl: string, autostart?: string): Record<string
     CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
     CLAUDE_MEM_WORKER_PORT: String(closedLocalPort),
     CLAUDE_MEM_WORKER_URL: workerUrl,
-    CLAUDE_MEM_RUNTIME: 'worker',
     CLAUDE_MEM_TELEMETRY: '0',
     ...(autostart === undefined ? {} : { CLAUDE_MEM_WORKER_AUTOSTART: autostart }),
   };

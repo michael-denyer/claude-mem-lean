@@ -176,7 +176,7 @@ function finishStrippedTags(
 
   // The single choke point for opt-in secret redaction (CLAUDE_MEM_REDACT_*):
   // every capture path (tool I/O and tool_uses, prompts incl. prompt storage,
-  // assistant messages, server-beta events) strips tags through here, so no
+  // assistant messages) strips tags through here, so no
   // site can be missed. A no-op while redaction is disabled.
   const redacted = redactSensitive(stripped.trim(), getRedactionConfig()).redacted;
   return { stripped: redacted, counts };
@@ -196,32 +196,6 @@ export function stripMemoryTags(content: string): string {
  */
 export function logSafeToolSummary(toolName: string, toolInput: unknown): string {
   return stripMemoryTags(redactForLog(logger.formatTool(toolName, toolInput)));
-}
-
-/**
- * The value with memory tags (<private> and the rest) removed from every
- * string in it (object values and array items, at any depth); the caller's
- * value is not mutated. For structured payloads that leave the hook or are
- * stored as-is, such as server runtime events and session metadata, where the
- * worker path's stripMemoryTags(JSON.stringify(...)) does not apply. Strings
- * without a tag are returned unchanged, so untagged content keeps its exact
- * whitespace.
- */
-export function stripMemoryTagsFromJsonStrings<T>(value: T): T {
-  const walk = (node: unknown): unknown => {
-    if (typeof node === 'string') {
-      // Gate on the linear scanner, not a regex probe (quadratic on unclosed
-      // tags, and blind to `</private >`); its result is reused, not rescanned.
-      const scan = stripBalancedMemoryTags(node);
-      return scan.total > 0 ? finishStrippedTags(node, scan).stripped : node;
-    }
-    if (Array.isArray(node)) return node.map(walk);
-    if (node !== null && typeof node === 'object') {
-      return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, walk(child)]));
-    }
-    return node;
-  };
-  return walk(value) as T;
 }
 
 const PROTOCOL_ONLY_TAGS = ['task-notification'] as const;

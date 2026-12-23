@@ -316,20 +316,19 @@ function sequentialFakeStop(results: Array<ShutdownResult | Error>) {
 
 describe('installer worker autostart — an update never ends with no worker', () => {
   it('starts the new worker after a non-interactive update, which already stopped the old one', () => {
-    expect(shouldSkipWorkerAutostart({ interactive: false, runtime: 'worker', alreadyInstalled: true })).toBe(false);
+    expect(shouldSkipWorkerAutostart({ interactive: false, alreadyInstalled: true })).toBe(false);
   });
 
   it('still leaves a fresh non-interactive install for the user to start', () => {
-    expect(shouldSkipWorkerAutostart({ interactive: false, runtime: 'worker', alreadyInstalled: false })).toBe(true);
+    expect(shouldSkipWorkerAutostart({ interactive: false, alreadyInstalled: false })).toBe(true);
   });
 
   it('starts the worker for an interactive install', () => {
-    expect(shouldSkipWorkerAutostart({ interactive: true, runtime: 'worker', alreadyInstalled: false })).toBe(false);
+    expect(shouldSkipWorkerAutostart({ interactive: true, alreadyInstalled: false })).toBe(false);
   });
 
-  it('skips when asked with --no-auto-start or for the server runtime', () => {
-    expect(shouldSkipWorkerAutostart({ interactive: true, noAutoStart: true, runtime: 'worker', alreadyInstalled: true })).toBe(true);
-    expect(shouldSkipWorkerAutostart({ interactive: true, runtime: 'server', alreadyInstalled: true })).toBe(true);
+  it('skips when asked with --no-auto-start', () => {
+    expect(shouldSkipWorkerAutostart({ interactive: true, noAutoStart: true, alreadyInstalled: true })).toBe(true);
   });
 });
 

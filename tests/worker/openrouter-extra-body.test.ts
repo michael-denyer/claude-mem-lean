@@ -10,7 +10,6 @@ import {
   buildOpenRouterRequestBody,
   resolveOpenRouterConfig,
 } from '../../src/services/worker/OpenRouterProvider.js';
-import { OpenRouterObservationProvider } from '../../src/server/generation/providers/OpenRouterObservationProvider.js';
 import {
   PROTECTED_EXTRA_BODY_KEYS,
   parseOpenRouterExtraBody,
@@ -211,41 +210,5 @@ describe('resolveOpenRouterConfig reads CLAUDE_MEM_OPENROUTER_EXTRA_BODY from se
     } finally {
       warn.mockRestore();
     }
-  });
-});
-
-describe('server runtime OpenRouter provider', () => {
-  const capture = () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)));
-      return new Response(JSON.stringify({ choices: [{ message: { content: '<skip_summary />' } }] }), { status: 200 });
-    }) as typeof fetch;
-    return { bodies, fetchImpl };
-  };
-
-  const context = {
-    job: {
-      id: 'job-1', projectId: 'proj-1', teamId: 'team-1', agentEventId: 'evt-1', sourceType: 'agent_event',
-      sourceId: 'evt-1', serverSessionId: null, jobType: 'observation_generate_for_event', status: 'processing',
-      idempotencyKey: 'k', bullmqJobId: null, attempts: 1, maxAttempts: 3, nextAttemptAtEpoch: null,
-      lockedAtEpoch: null, lockedBy: null, completedAtEpoch: null, failedAtEpoch: null, cancelledAtEpoch: null,
-      lastError: null, payload: {}, createdAtEpoch: 0, updatedAtEpoch: 0,
-    },
-    events: [{
-      id: 'evt-1', projectId: 'proj-1', teamId: 'team-1', serverSessionId: null, sourceAdapter: 'api',
-      sourceEventId: null, idempotencyKey: 'k', eventType: 'tool_use', payload: { tool: 'bash', input: 'ls' },
-      metadata: {}, occurredAtEpoch: 0, receivedAtEpoch: 0, createdAtEpoch: 0,
-    }],
-    project: { projectId: 'proj-1', teamId: 'team-1', serverSessionId: null, projectName: 'demo' },
-  };
-
-  it('applies the same extra body to its requests', async () => {
-    const { bodies, fetchImpl } = capture();
-    const provider = new OpenRouterObservationProvider({
-      apiKey: 'sk-or-v1-personal', fetchImpl, extraBody: { reasoning: { enabled: false } },
-    });
-    await provider.generate(context as never).catch(() => {});
-    expect(bodies[0]?.reasoning).toEqual({ enabled: false });
   });
 });

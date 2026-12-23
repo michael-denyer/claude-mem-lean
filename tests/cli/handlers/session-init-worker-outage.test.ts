@@ -12,7 +12,6 @@ function useUnreachableWorker(pendingNotice: string | null): Array<string | unde
   const noticeRequests: Array<string | undefined> = [];
   setSessionInitDependenciesForTesting({
     loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }) as unknown as SettingsDefaults,
-    resolveRuntimeContext: () => ({ runtime: 'worker' }),
     shouldTrackProject: () => true,
     executeWithWorkerFallback: async () => ({ continue: true, reason: 'worker_unreachable' }) as never,
     isWorkerFallback: () => true,

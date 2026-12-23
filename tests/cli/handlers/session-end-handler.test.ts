@@ -1,14 +1,11 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
-import * as realRuntimeSelector from '../../../src/services/hooks/runtime-selector.js';
 import * as realWorkerUtils from '../../../src/shared/worker-utils.js';
 
-const realRuntimeSelectorSnapshot = { ...realRuntimeSelector };
 const realWorkerUtilsSnapshot = { ...realWorkerUtils };
 
 const workerCallLog: Array<{ path: string; method: string; body: unknown; options: unknown }> = [];
 const nudgeLog: string[] = [];
-let useServerRuntime = false;
 
 // SessionEnd spools and exits: any awaited worker call is a regression.
 mock.module('../../../src/shared/worker-utils.js', () => ({
@@ -27,13 +24,6 @@ mock.module('../../../src/shared/worker-utils.js', () => ({
   },
 }));
 
-mock.module('../../../src/services/hooks/runtime-selector.js', () => ({
-  ...realRuntimeSelectorSnapshot,
-  resolveRuntimeContext: () => useServerRuntime
-    ? { runtime: 'server', projectId: 'server-project', serverBaseUrl: 'http://server.test', client: {} }
-    : { runtime: 'worker' },
-}));
-
 import { claudeCodeAdapter } from '../../../src/cli/adapters/claude-code.js';
 import { logger } from '../../../src/utils/logger.js';
 import { OBSERVER_SESSIONS_DIR } from '../../../src/shared/paths.js';
@@ -46,7 +36,6 @@ beforeEach(() => {
   tempSpool = useTempHookSpoolDataDir();
   workerCallLog.length = 0;
   nudgeLog.length = 0;
-  useServerRuntime = false;
   loggerSpies = [
     spyOn(logger, 'debug').mockImplementation(() => {}),
     spyOn(logger, 'warn').mockImplementation(() => {}),
@@ -62,7 +51,6 @@ afterEach(() => {
 
 afterAll(() => {
   mock.module('../../../src/shared/worker-utils.js', () => realWorkerUtilsSnapshot);
-  mock.module('../../../src/services/hooks/runtime-selector.js', () => realRuntimeSelectorSnapshot);
 });
 
 describe('sessionEndHandler', () => {
@@ -97,23 +85,6 @@ describe('sessionEndHandler', () => {
 
     expect(workerCallLog).toHaveLength(0);
     expect(await spooledEntries('session_end')).toHaveLength(1);
-  });
-
-  it('does not call the worker in server runtime', async () => {
-    const { sessionEndHandler } = await import('../../../src/cli/handlers/session-end.js');
-    useServerRuntime = true;
-
-    const result = await sessionEndHandler.execute({
-      sessionId: 'server-session-end',
-      cwd: '/tmp/session-end-project',
-      platform: 'claude-code',
-      reason: 'other',
-    });
-
-    expect(result.continue).toBe(true);
-    expect(result.suppressOutput).toBe(true);
-    expect(workerCallLog).toHaveLength(0);
-    expect(await spooledEntries()).toHaveLength(0);
   });
 
   it('does not spool a SessionEnd from an untracked session that was never registered', async () => {

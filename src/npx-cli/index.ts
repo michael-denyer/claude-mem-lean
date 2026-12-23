@@ -37,8 +37,6 @@ ${styleText('bold', 'Install Commands')} (no Bun required):
   ${styleText('cyan', 'npx claude-mem install --model <id>')}   Set Claude or Codex model (when provider=claude|codex)
   ${styleText('cyan', 'npx claude-mem install --no-auto-start')}   Skip worker auto-start at the end
   ${styleText('cyan', 'npx claude-mem install --disable-auto-memory')}   Explicitly disable Claude Code native auto-memory
-  ${styleText('cyan', 'npx claude-mem install --runtime worker|server')}   Select runtime non-interactively (server prints the docker compose command for pg+redis without running it, and provisions a hook API key only when CLAUDE_MEM_SERVER_DATABASE_URL is set; otherwise set CLAUDE_MEM_SERVER_DATABASE_URL before running npx claude-mem server keys rotate once Postgres is up)
-  ${styleText('cyan', 'npx claude-mem install --runtime server --server-url <url>')}   Point the server runtime at a specific base URL
   ${styleText('cyan', 'npx claude-mem repair')}                Repair runtime (re-runs Bun setup and bun install in plugin cache)
   ${styleText('cyan', 'npx claude-mem prune [--dry-run] [--keep <n>] [--npx]')}   Remove superseded plugin cache versions (default) or claude-mem npx cache entries with --npx (keeps newest 1 version + entries younger than 24 h)
   ${styleText('cyan', 'npx claude-mem update')}               Update while keeping your setup; asks only for missing configuration
@@ -54,11 +52,6 @@ ${styleText('bold', 'Runtime Commands')} (requires Bun, delegates to installed p
   ${styleText('cyan', 'npx claude-mem codex')}                Launch Codex with the Claude-Mem banner
   ${styleText('cyan', 'npx claude-mem codex desktop [path]')} Launch the Codex Desktop workspace
   ${styleText('cyan', 'npx claude-mem connection <platform>')}  Check recent local capture receipts in the current project
-  ${styleText('cyan', 'npx claude-mem server start')}         Start server service
-  ${styleText('cyan', 'npx claude-mem server stop')}          Stop server service
-  ${styleText('cyan', 'npx claude-mem server restart')}       Restart server service
-  ${styleText('cyan', 'npx claude-mem server status')}        Show server status
-  ${styleText('cyan', 'npx claude-mem server api-key create|list|revoke')}   Manage API keys
   ${styleText('cyan', 'npx claude-mem worker start|stop|restart|status')}    Worker compatibility aliases
   ${styleText('cyan', 'npx claude-mem search <query>')}       Search observations
   ${styleText('cyan', 'npx claude-mem mcp')}                    Start the stdio MCP server
@@ -117,7 +110,6 @@ function parseInstallOptions(argv: string[]): InstallOptions {
       provider: { type: 'string' },
       model: { type: 'string' },
       runtime: { type: 'string' },
-      'server-url': { type: 'string' },
       'dsh-profile': { type: 'string' },
       'no-auto-start': { type: 'boolean' },
       'disable-auto-memory': { type: 'boolean' },
@@ -133,8 +125,8 @@ function parseInstallOptions(argv: string[]): InstallOptions {
     process.exit(1);
   }
   const runtime = flag('runtime');
-  if (runtime !== undefined && runtime !== 'worker' && runtime !== 'server' && runtime !== 'server-beta') {
-    console.error(`Unknown --runtime: ${runtime}. Allowed: worker, server`);
+  if (runtime !== undefined && runtime !== 'worker') {
+    console.error(`Unknown --runtime: ${runtime}. claude-mem runs only the local worker; leave --runtime out.`);
     process.exit(1);
   }
   const ide = flag('ide');
@@ -147,8 +139,6 @@ function parseInstallOptions(argv: string[]): InstallOptions {
     model: flag('model'),
     noAutoStart: values['no-auto-start'] === true,
     disableAutoMemory: values['disable-auto-memory'] === true,
-    runtime: runtime as InstallOptions['runtime'],
-    serverUrl: flag('server-url'),
     dshProfile: flag('dsh-profile'),
   };
 }
@@ -160,7 +150,7 @@ const HELP_AWARE_COMMANDS = new Set([
   '', 'install', 'update', 'upgrade', 'uninstall', 'remove', 'repair', 'prune',
   'start', 'stop', 'restart', 'status', 'doctor', 'connection', 'mcp', 'hook',
   'adopt', 'cleanup', 'work-state',
-  'memory', 'import', 'project', 'backup', 'restore', 'server', 'worker', 'transcript',
+  'memory', 'import', 'project', 'backup', 'restore', 'worker', 'transcript',
   'gemini', 'kimi', 'hermes', 'imessage', 'gbrain', 'aider', 'devin', 'cursor', 'zcode', 'kiro', 'mcode', 'muse-code', 'atomcode', 'antigravity-cli', 'pi', 't3code', 't3-code', 't3', 'grok',
 ]);
 
@@ -289,12 +279,6 @@ async function main(): Promise<void> {
       break;
     }
 
-    case 'server': {
-      const { runServerCommand } = await import('./commands/server.js');
-      await runServerCommand(args.slice(1));
-      break;
-    }
-
     case 'antigravity-cli': {
       const { handleAntigravityCliCommand } = await import('../services/integrations/AntigravityCliHooksInstaller.js');
       const exitCode = await handleAntigravityCliCommand(args[1]?.toLowerCase(), args.slice(2));
@@ -399,7 +383,7 @@ async function main(): Promise<void> {
     }
 
     case 'worker': {
-      const { runWorkerAliasCommand } = await import('./commands/server.js');
+      const { runWorkerAliasCommand } = await import('./commands/worker.js');
       runWorkerAliasCommand(args.slice(1));
       break;
     }

@@ -14,7 +14,6 @@ import { expandMemoryPath, isWithinMemoryRoot, parseMemoryWatchRoots } from '../
 import { stripMemoryTags } from '../../utils/tag-stripping.js';
 import { logger } from '../../utils/logger.js';
 import { formatMcpPayload } from '../../servers/mcp-text-format.js';
-import { selectRuntime } from '../../services/hooks/runtime-selector.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
 import { claudeMemToolName } from '../../shared/memory-retrieval-tools.js';
 
@@ -105,9 +104,6 @@ export function memorySearchQuery(input: NormalizedHookInput, roots: string[] = 
 
 export const memorySearchHandler: EventHandler = {
   async execute(input) {
-    // Native index supplementation is worker-only. Honor the selected runtime even when its
-    // server configuration is incomplete; never supplement from another corpus.
-    if (selectRuntime() === 'server') return {};
     if (!shouldTrackProject(input.cwd)) return {};
     const settings = loadFromFileOnce();
     if (settings.CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED === 'false') return {};

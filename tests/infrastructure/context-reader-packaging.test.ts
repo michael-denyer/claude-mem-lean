@@ -23,7 +23,7 @@ describe('context reader packaging', () => {
         outfile: entry,
         bundle: true, platform: 'node', target: 'node18', format: 'cjs', minify: true,
         alias: { 'zod/v4': 'zod' },
-        external: ['bun:sqlite', 'bun:ffi', 'better-auth', 'better-auth/node', 'better-auth/plugins', '@better-auth/api-key', '@opentelemetry/*'],
+        external: ['bun:sqlite', 'bun:ffi', '@opentelemetry/*'],
         define: { __dirname: '__CM_DIRNAME__', __filename: '__CM_FILENAME__', 'import.meta.url': '__IMPORT_META_URL__' },
         banner: { js: banner },
         logLevel: 'silent',
@@ -43,8 +43,7 @@ describe('context reader packaging', () => {
       const result = Bun.spawnSync([
         process.execPath, 'build', '--compile', '--entry-naming', '[name].js',
         './tests/fixtures/context-read-http-server.ts', './src/services/context/context-read-worker.ts',
-        '--external', 'better-auth', '--external', 'better-auth/node', '--external', 'better-auth/plugins',
-        '--external', '@better-auth/api-key', '--external', '@opentelemetry/*',
+        '--external', '@opentelemetry/*',
         '--outfile', entry,
       ], { cwd: process.cwd(), env: process.env });
       if (result.exitCode !== 0) throw new Error(new TextDecoder().decode(result.stderr));

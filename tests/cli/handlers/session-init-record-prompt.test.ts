@@ -21,7 +21,6 @@ const turn = {
 function useWorkerReply(reply: unknown, fallback: boolean): void {
   setSessionInitDependenciesForTesting({
     loadFromFileOnce: () => ({ CLAUDE_MEM_SEMANTIC_INJECT: 'false' }) as unknown as SettingsDefaults,
-    resolveRuntimeContext: () => ({ runtime: 'worker' }),
     shouldTrackProject: () => true,
     getSessionInitRequestTimeoutMs: () => 10_000,
     executeWithWorkerFallback: async () => reply as never,

@@ -71,8 +71,7 @@ export function unwrapLeadingFieldLabel(
 /**
  * The injected context for observations near a prompt: a header, then each
  * observation's title, date and narrative. The worker's /api/context/semantic
- * and the server's /v1/context/semantic both render through this, so the
- * session-init hook sees the same text from either runtime. '' for no items.
+ * renders through this. '' for no items.
  */
 export function renderSemanticContext(items: SemanticContextItem[]): string {
   if (items.length === 0) return '';

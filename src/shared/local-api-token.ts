@@ -16,7 +16,7 @@
 // remembered.
 import { createHash, timingSafeEqual } from 'crypto';
 import type { IncomingHttpHeaders } from 'http';
-import { parseBearerToken } from '../server/middleware/request-auth-helpers.js';
+import { parseBearerToken } from '../services/server/request-auth-helpers.js';
 import { isLoopbackHostname } from './worker-url.js';
 import { logger } from '../utils/logger.js';
 

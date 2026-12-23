@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { LocalEmbedder } from '../../../src/services/vector/LocalEmbedder.js';
 import { DEFAULT_EMBEDDING_MODEL } from '../../../src/services/vector/models.js';
-import { embedObservationRows, embedSearchQuery } from '../../../src/server/services/ObservationEmbeddingService.js';
-import type { PostgresQueryable } from '../../../src/storage/postgres/utils.js';
 
 function controlledEmbedder(values: number[], mask: bigint[] = [1n], pooling: 'mean' | 'cls' = 'mean') {
   const embedder = new LocalEmbedder({ ...DEFAULT_EMBEDDING_MODEL, dims: 2, pooling });
@@ -36,12 +34,5 @@ describe('embedding normalization rejects unusable model output', () => {
   test('masked padding does not invalidate a usable mean-pooled vector', async () => {
     const [vector] = await controlledEmbedder([3, 4, NaN, Infinity], [1n, 0n]).embed(['note']);
     expect([...vector!]).toEqual([Math.fround(0.6), Math.fround(0.8)]);
-  });
-
-  test('failed normalization uses the existing keyword and write-without-vectors fallbacks', async () => {
-    const client = { query: async () => ({ rows: [{ present: true }] }) } as unknown as PostgresQueryable;
-    const embedder = controlledEmbedder([0, 0]);
-    expect(await embedSearchQuery(client, 'query', embedder)).toBeNull();
-    expect(await embedObservationRows(client, [{ kind: 'observation', metadata: {}, content: 'note' }], embedder)).toBeNull();
   });
 });

@@ -342,8 +342,8 @@ export const BUILTIN_REDACTION_PATTERNS: RedactionPattern[] = [
   // it matches in any letter case, as DNS does; the path stays case-sensitive.
   { name: 'slack_webhook',   regex: new RegExp(String.raw`(?<=${webhookHost(String.raw`hooks\.slack\.com`)}\/(?:services|workflows|triggers)\/T[A-Z0-9]+\/[A-Z0-9]+\/(?:[0-9]+\/)?)[A-Za-z0-9]{20,}(?!\w)`, 'g') },
   { name: 'discord_webhook', regex: new RegExp(String.raw`(?<=${webhookHost(String.raw`(?:(?:ptb|canary)\.)?discord(?:app)?\.com`)}\/api\/(?:v\d+\/)?webhooks\/[0-9]{17,20}\/)[A-Za-z0-9_-]{60,}(?![\w-])`, 'g') },
-  // claude-mem's own credentials: server API keys (`cmem_` + 43 base64url
-  // chars, server-bootstrap.ts createRawApiKey) and upstream's hosted-service keys.
+  // Upstream claude-mem credentials: server API keys (`cmem_` + 43 base64url
+  // chars) and hosted-service keys.
   { name: 'claude_mem_key',  regex: /\bcmem_[A-Za-z0-9_-]{32,}|\bcm_pro_[A-Za-z0-9_-]{8,}/g },
 ].map(matchAfterEscapedWhitespace);
 
@@ -733,8 +733,6 @@ export function getRedactionConfig(settingsPath: string = USER_SETTINGS_PATH): R
   }
   // The same settings source as every other reader (data dir resolved by
   // paths.ts, env overrides applied by SettingsDefaultsManager).
-  // TODO(server-beta config scope): source tenant-scoped settings once
-  // multi-tenant deployments have them.
   const settings = SettingsDefaultsManager.loadFromFile(settingsPath);
   const loaded = loadRedactionConfig(settings as unknown as Partial<RedactionSettings>);
   const text = readSettingsText(settingsPath);
@@ -845,8 +843,7 @@ function cookieMarkerForKeyedValue(key: string, value: string, config: Redaction
 /**
  * The value with every string in it (object values and array items, at any
  * depth) redacted, while redaction is on; the caller's value is not mutated.
- * For raw structured payloads that are stored as-is, such as server runtime
- * agent events.
+ * For raw structured payloads that are stored as-is.
  */
 export function redactJsonStrings<T>(value: T, config: RedactionConfig = getRedactionConfig()): T {
   if (!config.enabled) return value;

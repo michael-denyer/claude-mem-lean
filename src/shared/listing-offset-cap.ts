@@ -1,13 +1,11 @@
 import { MAX_LISTING_OFFSET } from '../ui/listing-offset-limit.js';
 
 /**
- * The deepest `offset` a listing route serves, on both planes: the worker's
- * SQLite feeds (DataRoutes), the server's viewer feeds (ServerViewerRoutes)
- * and the /v1 jobs listings (ServerV1PostgresRoutes). OFFSET is parameterized,
+ * The deepest `offset` a listing route serves. OFFSET is parameterized,
  * so a large value is not injection; it is one read-scoped request making the
  * database scan and discard that many rows on a shared connection. Rows past
- * it are reachable only through a filter that narrows the listing, or, on the
- * worker feeds, through the `?cursor=` keyset paging that does not scan.
+ * it are reachable only through a filter that narrows the listing, or
+ * through the `?cursor=` keyset paging that does not scan.
  */
 export { MAX_LISTING_OFFSET };
 

@@ -33,8 +33,7 @@ import {
 import { emitContextInvalidation } from '../../src/shared/context-invalidation.js';
 import { formatHeaderDateTime } from '../../src/shared/timeline-formatting.js';
 import { describeDuration, recordObserverFailure, recordObserverSuccess } from '../../src/shared/observer-health.js';
-import { memoryInstructionsForRuntime } from '../../src/shared/memory-instructions.js';
-const MEMORY_PLUGIN_INSTRUCTIONS = memoryInstructionsForRuntime('worker');
+import { MEMORY_PLUGIN_INSTRUCTIONS } from '../../src/shared/memory-instructions.js';
 import { ContextCacheService, type ContextVariantRender } from '../../src/services/worker/ContextCacheService.js';
 import { SessionStore } from '../../src/services/sqlite/SessionStore.js';
 import { DataRoutes } from '../../src/services/worker/http/routes/DataRoutes.js';

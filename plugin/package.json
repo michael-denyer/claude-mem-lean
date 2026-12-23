@@ -7,8 +7,6 @@
   "dependencies": {
     "sharp": "0.35.5",
     "zod": "^4.6.6",
-    "better-auth": "^1.6.16",
-    "@better-auth/api-key": "^1.6.16",
     "tree-sitter-cli": "0.26.9",
     "tree-sitter-c": "^0.24.1",
     "tree-sitter-cpp": "^0.23.4",
@@ -36,14 +34,8 @@
     "tree-sitter-delphi": "0.1.0",
     "shell-quote": "1.11.0"
   },
-  "workspaces": [
-    "server-runtime"
-  ],
   "overrides": {
-    "tree-sitter": "^0.25.0",
-    "onnxruntime-node": "1.23.2",
-    "onnxruntime-web": "npm:onnxruntime-common@1.23.2",
-    "adm-zip": "^0.6.1"
+    "tree-sitter": "^0.25.0"
   },
   "trustedDependencies": [
     "tree-sitter-cli"

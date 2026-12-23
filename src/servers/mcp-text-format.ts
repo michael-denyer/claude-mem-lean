@@ -7,7 +7,7 @@ import { retainTextHeadTail } from '../shared/text-truncation.js';
 import { isMemorySaveRefusalReason, type MemorySaveRefusalReason } from '../shared/memory-save-refusal.js';
 import { isMeaningSearchState, KEYWORD_FALLBACK_NOTICE, meaningSearchResultNotice } from '../ui/meaning-search-state.js';
 
-export type McpTextPurpose = 'save' | 'observation-add' | 'event' | 'search' | 'server-search' | 'server-timeline' | 'context' | 'job'
+export type McpTextPurpose = 'save' | 'search' | 'context'
   | 'observations' | 'tool-uses' | 'transcript' | 'archive-turn' | 'archive-reobserve' | 'meta-save'
   | 'corpus-list' | 'corpus-build' | 'corpus-prime' | 'corpus-query';
 export type McpTextResult = {
@@ -142,8 +142,8 @@ function rows(payload: unknown, key: string): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 function identity(row: Record<string, unknown>): string {
-  // Provenance: which agent made this record. Server rows are camelCase, local
-  // rows snake_case; rows from before provenance carry neither and get no tag.
+  // Provenance: which agent made this record. Rows from before
+  // provenance carry none and get no tag.
   const platform = row.platformSource ?? row.platform_source;
   const via = typeof platform === 'string' && platform.trim() ? ` [via ${line(platform.trim(), '', 100)}]` : '';
   // Branch-scoped memory: the branch the work was learned on, when it was stamped.
@@ -153,7 +153,7 @@ function identity(row: Record<string, unknown>): string {
     + via + branch;
 }
 function recordedAt(row: Record<string, unknown>): string {
-  // Older SQLite rows use seconds. Server createdAtEpoch is already in milliseconds.
+  // Older rows use seconds in created_at_epoch; createdAtEpoch is always milliseconds.
   const stored = row.created_at_epoch;
   const epoch = typeof stored === 'number' ? (stored < 1e12 ? stored * 1000 : stored)
     : typeof row.createdAtEpoch === 'number' ? row.createdAtEpoch : null;
@@ -244,53 +244,25 @@ export function formatMcpPayload(purpose: McpTextPurpose, payload: unknown): Mcp
       if (data.project) text += ` Project: ${line(data.project)}.`;
       if (typeof data.message === 'string' && data.message.includes('counted as a repeat')) text += ' Matched an existing note; counted as a repeat.';
       break;
-    case 'observation-add': {
-      const memory = record(data.memory);
-      text = `Saved observation #${line(memory.id, '?')}. Project: ${line(memory.projectId, 'configured project')}.`;
-      break;
-    }
-    case 'event': {
-      const event = record(data.event), job = record(data.generationJob);
-      text = `Recorded event #${line(event.id, '?')}.`;
-      text += job.id ? ` Generation job ${line(job.id)}: ${line(job.status, 'queued')}.` : ' No generation job was queued.';
-      break;
-    }
-    case 'job': {
-      const job = record(data.generationJob);
-      text = `Generation job ${line(job.id, '?')}: ${line(job.status, 'unknown')}.`;
-      break;
-    }
-    case 'search':
-    case 'server-search':
-    case 'server-timeline': {
-      const server = purpose === 'server-search' || purpose === 'server-timeline';
-      const deepText = server ? '' : searchEvidence(data);
+    case 'search': {
+      const deepText = searchEvidence(data);
       const results = [
         ...rows(payload, 'observations').map(value => ({ value, prefix: '' })),
-        ...rows(payload, 'sessions').map(value => ({ value, prefix: server ? '' : 'S' })),
-        ...rows(payload, 'prompts').map(value => ({ value, prefix: server ? '' : 'P' })),
+        ...rows(payload, 'sessions').map(value => ({ value, prefix: 'S' })),
+        ...rows(payload, 'prompts').map(value => ({ value, prefix: 'P' })),
       ];
       const hasTypedIds = results.some(result => result.prefix);
-      const next = server
-        ? (purpose === 'server-timeline' ? 'Next: get_observations(ids=[...]) for only the relevant server records you choose.' : 'Next: timeline(anchor=ID) for server context, then get_observations(ids=[...]) for only the records you choose.')
-        : hasTypedIds
-          ? 'Next: timeline(anchor=ID) for a numeric observation ID or an S-prefixed session ID. For P-prefixed prompts, use timeline(query=...) to find a relevant observation. Then get_observations(ids=[...]) for selected numeric observation IDs only; never pass S/P IDs.'
-          : 'Next: timeline(anchor=ID) for context around relevant results, then get_observations(ids=[...]) for full details of the IDs you choose.';
+      const next = hasTypedIds
+        ? 'Next: timeline(anchor=ID) for a numeric observation ID or an S-prefixed session ID. For P-prefixed prompts, use timeline(query=...) to find a relevant observation. Then get_observations(ids=[...]) for selected numeric observation IDs only; never pass S/P IDs.'
+        : 'Next: timeline(anchor=ID) for context around relevant results, then get_observations(ids=[...]) for full details of the IDs you choose.';
       const entries = results.map(({ value, prefix }) => {
         const row = record(value);
         const metadata = record(row.metadata);
         const rawId = line(row.id, '?', 100);
         const id = prefix && !rawId.startsWith(prefix) ? `${prefix}${rawId}` : row.id;
-        let title = [row.title, row.request, row.prompt_text, metadata.title, ...(server ? [metadata.request] : [])]
+        const title = [row.title, row.request, row.prompt_text, metadata.title]
           .find(value => typeof value === 'string' && value.trim());
-        const prose = server ? projectMemoryContent(row.content ?? row).text : '';
-        if (!title && server) {
-          const excerpt = line(prose, '', 160).trim();
-          if (excerpt) title = `Excerpt: ${excerpt}${prose.length > 160 ? '…' : ''}`;
-        }
-        const context = purpose === 'server-timeline'
-          ? [recordedAt(row), line(prose, '', 160).trim()].filter(Boolean).join(' · ') : '';
-        return `- ${identity({ ...row, id, title: title ?? 'Untitled memory' })}${context ? `\n  ${context}` : ''}`;
+        return `- ${identity({ ...row, id, title: title ?? 'Untitled memory' })}`;
       });
       const included: string[] = [];
       let bytes = Buffer.byteLength(next + deepText, 'utf8') + 302;
@@ -299,17 +271,15 @@ export function formatMcpPayload(purpose: McpTextPurpose, payload: unknown): Mcp
         if (bytes + size > MAX_TEXT_BYTES) break;
         included.push(entry); bytes += size;
       }
-      text = results.length ? `Memory ${purpose === 'server-timeline' ? 'timeline' : 'index'} (${included.length} of ${results.length} results).\n`
+      text = results.length ? `Memory index (${included.length} of ${results.length} results).\n`
         + included.join('\n')
         + (included.length < results.length ? `\n${results.length - included.length} results omitted to fit the response budget; narrow the query or page the search.` : '')
         + `\n${next}` : 'No matching memories found.';
       if (deepText) text += '\n\n' + deepText;
-      if (!server) {
-        const { state, indexed, total } = record(data.meaningSearch);
-        if (isMeaningSearchState(state) && typeof indexed === 'number' && typeof total === 'number') {
-          const notice = meaningSearchResultNotice({ state, indexed, total }, data.keywordFallback === true);
-          if (notice) text = `${notice}\n${text}`;
-        }
+      const { state, indexed, total } = record(data.meaningSearch);
+      if (isMeaningSearchState(state) && typeof indexed === 'number' && typeof total === 'number') {
+        const notice = meaningSearchResultNotice({ state, indexed, total }, data.keywordFallback === true);
+        if (notice) text = `${notice}\n${text}`;
       }
       break;
     }
@@ -416,13 +386,4 @@ export function workerFailureText(message: string): string {
   const details = [payload.error, payload.fix].filter((value): value is string => typeof value === 'string')
     .map(value => line(value, '', 400)).filter(Boolean);
   return `Worker request failed (HTTP ${match[1]}).${details.length ? `\n${details.join('\n')}` : '\nCheck the arguments and retry.'}`;
-}
-
-export function serverFailureText(kind: string, status: number | null): string {
-  if (kind === 'missing_api_key') return 'The server connection is incomplete. Configure its URL, API key and project before retrying.';
-  if (kind === 'timeout') return 'The server request timed out. Retry the request.';
-  if (kind === 'invalid_response') return 'The server returned an unreadable response. Retry or check the server connection.';
-  if (kind === 'http_error') return `Server request failed${status ? ` (HTTP ${status})` : ''}. `
-    + (status === 401 || status === 403 ? 'Check the connection and project permissions.' : 'Check the arguments and retry.');
-  return 'The server could not be reached. Check the server connection and retry.';
 }

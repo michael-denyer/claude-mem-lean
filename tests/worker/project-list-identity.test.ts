@@ -102,7 +102,7 @@ describe('literal project lists across context and recall', () => {
       const run = Bun.spawnSync([process.execPath, '-e', fixture], {
         cwd: join(import.meta.dir, '../..'), timeout: 60_000, stdout: 'pipe', stderr: 'pipe',
         env: { ...process.env, FIXTURE_ROOT: root, CLAUDE_MEM_DATA_DIR: join(root, 'data'), CLAUDE_CONFIG_DIR: join(root, 'config'),
-          CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false',
+          CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false',
           CLAUDE_MEM_WELCOME_HINT_ENABLED: 'false', CLAUDE_MEM_WORK_STATE_ENABLED: 'false', CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE: 'false',
           CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT: 'false', CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES: 'false',
           CLAUDE_MEM_EXCLUDED_PROJECTS: '', CLAUDE_MEM_PROJECT_NAME_SOURCE: 'path', CLAUDE_MEM_PROJECT_ENVIRONMENTS: '',

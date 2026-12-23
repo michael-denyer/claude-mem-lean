@@ -4,8 +4,7 @@ import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 
 // The Stop hook records the turn's advisor calls only when
-// CLAUDE_MEM_CAPTURE_ADVISOR_CALLS is on, and only in worker runtime: in server
-// runtime it must not reach for a local worker (plan-24 step 4).
+// CLAUDE_MEM_CAPTURE_ADVISOR_CALLS is on.
 
 // Capture real exports before mock.module mutates the live namespace, then
 // re-register the snapshots in afterAll so these mocks do not leak into later
@@ -14,15 +13,12 @@ import * as realSettingsDefaultsManager from '../../../src/shared/SettingsDefaul
 import * as realHookSettings from '../../../src/shared/hook-settings.js';
 import * as realObservedBilling from '../../../src/shared/observed-billing.js';
 import * as realWorkerUtils from '../../../src/shared/worker-utils.js';
-import * as realRuntimeSelector from '../../../src/services/hooks/runtime-selector.js';
 const realSettingsSnapshot = { ...realSettingsDefaultsManager };
 const realHookSettingsSnapshot = { ...realHookSettings };
 const realObservedBillingSnapshot = { ...realObservedBilling };
 const realWorkerUtilsSnapshot = { ...realWorkerUtils };
-const realRuntimeSelectorSnapshot = { ...realRuntimeSelector };
 
 let captureSetting = 'false';
-let runtimeMode: 'worker' | 'server' = 'worker';
 
 mock.module('../../../src/shared/SettingsDefaultsManager.js', () => ({
   SettingsDefaultsManager: {
@@ -61,23 +57,6 @@ mock.module('../../../src/shared/worker-utils.js', () => ({
   },
 }));
 
-const serverEvents: unknown[] = [];
-mock.module('../../../src/services/hooks/runtime-selector.js', () => ({
-  ...realRuntimeSelectorSnapshot,
-  resolveRuntimeContext: () => runtimeMode === 'server'
-    ? {
-        runtime: 'server',
-        projectId: 'server-project',
-        serverBaseUrl: 'http://server.test',
-        client: {
-          startSession: async () => ({ session: { id: 'server-session' } }),
-          recordEvent: async (event: unknown) => { serverEvents.push(event); return {}; },
-          endSession: async () => ({}),
-        },
-      }
-    : { runtime: 'worker' },
-}));
-
 import { logger } from '../../../src/utils/logger.js';
 import { spooledEntries, useTempHookSpoolDataDir } from '../../helpers/temp-hook-spool.js';
 
@@ -91,9 +70,7 @@ let tempSpool: ReturnType<typeof useTempHookSpoolDataDir>;
 beforeEach(() => {
   tempSpool = useTempHookSpoolDataDir();
   workerCalls.length = 0;
-  serverEvents.length = 0;
   captureSetting = 'false';
-  runtimeMode = 'worker';
   loggerSpies = (['info', 'debug', 'warn', 'error', 'failure', 'dataIn'] as const)
     .map(level => spyOn(logger, level).mockImplementation(() => {}));
 
@@ -136,7 +113,6 @@ afterAll(() => {
   mock.module('../../../src/shared/worker-utils.js', () => realWorkerUtilsSnapshot);
   // It cached settings read through the partial stub above.
   realWorkerUtilsSnapshot.clearPortCache();
-  mock.module('../../../src/services/hooks/runtime-selector.js', () => realRuntimeSelectorSnapshot);
 });
 
 function stopInput() {
@@ -212,16 +188,5 @@ describe('Stop hook advisor-call capture', () => {
     } finally {
       store.close();
     }
-  });
-
-  it('never reaches for a local worker in server runtime', async () => {
-    captureSetting = 'true';
-    runtimeMode = 'server';
-
-    await summarizeHandler.execute(stopInput());
-
-    expect(workerCalls).toHaveLength(0);
-    expect(await spooledEntries()).toHaveLength(0);
-    expect(serverEvents).toHaveLength(1);
   });
 });

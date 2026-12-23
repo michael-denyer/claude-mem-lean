@@ -153,7 +153,6 @@ function mcpEntry(mcpServerPath: string, projectCwd?: string) {
   // chosen through the environment is passed on explicitly.
   const env: Record<string, string> = {};
   if (process.env.CLAUDE_MEM_DATA_DIR) env.CLAUDE_MEM_DATA_DIR = process.env.CLAUDE_MEM_DATA_DIR;
-  if (projectCwd) env.CLAUDE_MEM_RUNTIME = 'worker';
   return {
     command: getNodeAbsolutePath(), args: [mcpServerPath],
     ...(projectCwd ? { cwd: projectCwd } : {}),

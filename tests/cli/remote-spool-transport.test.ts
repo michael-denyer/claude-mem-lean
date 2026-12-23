@@ -130,7 +130,7 @@ async function child(action: 'portable-and-existing' | 'metadata' | 'nudged_meta
       CLAUDE_PLUGIN_ROOT: join(root, 'plugin'),
       CLAUDE_MEM_WORKER_URL: workerUrl,
       CLAUDE_MEM_WORKER_AUTOSTART: 'false', CLAUDE_MEM_HOOK_SPOOL_TRANSPORT: transport,
-      CLAUDE_MEM_WORKER_INGEST_TOKEN: token, CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_TELEMETRY: '0' },
+      CLAUDE_MEM_WORKER_INGEST_TOKEN: token, CLAUDE_MEM_TELEMETRY: '0' },
     stdout: 'pipe', stderr: 'pipe',
   });
   const [stdout, stderr, exit] = await Promise.all([

@@ -1,10 +1,7 @@
 import { expect, it } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { SessionStore } from '../../src/services/sqlite/SessionStore.js';
 import { SessionSearch } from '../../src/services/sqlite/SessionSearch.js';
 import { configureToolUseIndex, searchToolUses } from '../../src/services/sqlite/tool-use-search.js';
-import { MemoryItemsRepository } from '../../src/storage/sqlite/memory-items.js';
-import { ProjectsRepository } from '../../src/storage/sqlite/projects.js';
 
 const cases = [
   ['Han', '修改了项目配置', '项目'],
@@ -31,36 +28,32 @@ const cases = [
 ] as const;
 
 function fixture(text: string) {
-  const store = new SessionStore(':memory:'); const server = new Database(':memory:');
+  const store = new SessionStore(':memory:');
   const observations = new SessionSearch(store.db);
-  const memories = new MemoryItemsRepository(server); const projects = new ProjectsRepository(server);
-  const project = projects.create({ name: 'app' }); const other = projects.create({ name: 'other' });
   for (const scope of ['app', 'other']) {
     const session = store.createSDKSession(scope, scope, 'fixture');
     store.ensureMemorySessionIdRegistered(session, scope);
     store.storeObservation(scope, scope, { type: 'discovery', title: 'record', subtitle: null, narrative: text,
       facts: [], concepts: [], files_read: [], files_modified: [] }, 1);
     store.upsertToolUse({ toolUseId: scope, contentSessionId: scope, project: scope, toolName: 'Read', toolResponse: text });
-    memories.create({ projectId: scope === 'app' ? project.id : other.id, kind: 'manual', type: 'note', text });
   }
   configureToolUseIndex(store.db, true);
   const observation = (query: string) => observations.searchObservations(query, { project: 'app' }).length;
   const raw = (query: string) => searchToolUses(store.db, query, { project: 'app' });
-  const serverMemory = (query: string) => memories.search(project.id, query).length;
   return {
-    observation, raw, serverMemory,
-    close() { store.close(); server.close(); },
+    observation, raw,
+    close() { store.close(); },
     find(query: string) {
-      return { observation: observation(query), raw: raw(query).toolUses.length, serverMemory: serverMemory(query) };
+      return { observation: observation(query), raw: raw(query).toolUses.length };
     },
   };
 }
 
 for (const [name, text, query] of cases) {
-  it(`matches worker observation/raw and server SQLite memory for ${name}`, () => {
+  it(`matches observation and raw tool search for ${name}`, () => {
     const f = fixture(text);
     try {
-      expect(f.find(query)).toEqual({ observation: 1, raw: 1, serverMemory: 1 });
+      expect(f.find(query)).toEqual({ observation: 1, raw: 1 });
     } finally { f.close(); }
   });
 }
@@ -68,7 +61,7 @@ for (const [name, text, query] of cases) {
 it.each(['정', '\uAA61\uAA62', '\u{1B101}', '\u{1B165}'])('keeps extended-script searches conjunctive for %s', term => {
   const f = fixture(`worker ${term}`);
   try {
-    expect(f.find(`missing ${term}`)).toEqual({ observation: 0, raw: 0, serverMemory: 0 });
+    expect(f.find(`missing ${term}`)).toEqual({ observation: 0, raw: 0 });
   } finally { f.close(); }
 });
 
@@ -89,7 +82,7 @@ it.each([
 ])('requires every keyword and keeps wildcards literal in %s / %s', (text, query) => {
   const f = fixture(text);
   try {
-    expect(f.find(query)).toEqual({ observation: 0, raw: 0, serverMemory: 0 });
+    expect(f.find(query)).toEqual({ observation: 0, raw: 0 });
   } finally { f.close(); }
 });
 
@@ -98,8 +91,7 @@ it('counts distinct plus-separated keywords against each SQLite query budget', (
   const f = fixture(terms.join(' '));
   try {
     const query = (count: number) => terms.slice(0, count).join('+');
-    expect(f.find(query(64) + '+' + query(64))).toEqual({ observation: 1, raw: 1, serverMemory: 1 });
-    expect(() => f.serverMemory(query(65))).toThrow('64 distinct terms');
+    expect(f.find(query(64) + '+' + query(64))).toEqual({ observation: 1, raw: 1 });
     expect(f.observation(query(500))).toBe(1);
     expect(f.raw(query(500)).toolUses).toHaveLength(1);
     expect(f.raw(query(500) + '+池').deep.status).toBe('invalid_query');

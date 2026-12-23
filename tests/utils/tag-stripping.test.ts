@@ -1,6 +1,6 @@
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import { stripMemoryTags, stripMemoryTagsFromJsonStrings, isInternalProtocolPayload, isCodexInternalPrompt, isGrokBotInternalPrompt } from '../../src/utils/tag-stripping.js';
+import { stripMemoryTags, isInternalProtocolPayload, isCodexInternalPrompt, isGrokBotInternalPrompt } from '../../src/utils/tag-stripping.js';
 import { logger } from '../../src/utils/logger.js';
 
 let loggerSpies: ReturnType<typeof spyOn>[] = [];
@@ -418,30 +418,6 @@ describe('Tag Stripping Utilities', () => {
 
     it('returns true for the research query decomposition briefing', () => {
       expect(isGrokBotInternalPrompt('Break the JSON-encoded research query into focused research tasks.')).toBe(true);
-    });
-  });
-
-  describe('stripMemoryTagsFromJsonStrings', () => {
-    it('removes tagged sections from strings at any depth without mutating the input', () => {
-      const input = {
-        a: 'keep <private>drop-1</private>',
-        list: ['<private>drop-2</private>', 'plain'],
-        nested: { deep: { value: 'x<claude-mem-context>drop-3</claude-mem-context>' }, n: 3, ok: true, nil: null },
-      };
-      const output = stripMemoryTagsFromJsonStrings(input);
-      expect(JSON.stringify(output)).not.toMatch(/drop-\d/);
-      expect(output).toEqual({ a: 'keep', list: ['', 'plain'], nested: { deep: { value: 'x' }, n: 3, ok: true, nil: null } });
-      expect(input.a).toBe('keep <private>drop-1</private>');
-    });
-
-    it('strips every tag form the string stripper accepts, including whitespace before the closing >', () => {
-      const input = { prompt: 'a <private>secret</private > b', meta: ['<private>x</private\t>'] };
-      expect(stripMemoryTagsFromJsonStrings(input)).toEqual({ prompt: stripMemoryTags(input.prompt), meta: [''] });
-      expect(JSON.stringify(stripMemoryTagsFromJsonStrings(input))).not.toContain('secret');
-    });
-
-    it('leaves untagged strings byte-identical', () => {
-      expect(stripMemoryTagsFromJsonStrings({ s: '\n  indented\n' })).toEqual({ s: '\n  indented\n' });
     });
   });
 });

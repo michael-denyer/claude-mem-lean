@@ -11,9 +11,7 @@
 
 import path from 'path';
 import { existsSync } from 'fs';
-import { spawn } from 'child_process';
 import { pathToFileURL } from 'url';
-import type { Database } from 'bun:sqlite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildWorkerUrl, getWorkerPort, getWorkerHost, fetchWithTimeout, isWorkerScriptOutsideRoot, workerHttpRequest, resolvePluginRoot, resolveWorkerScriptPath } from '../shared/worker-utils.js';
@@ -22,7 +20,7 @@ import { InvalidWorkerPortError } from '../shared/install-port.js';
 import { getCurrentWorkerPid, verifyRestartedWorker } from './restart-verify.js';
 import { runShutdownSequence, WORKER_GRACEFUL_SHUTDOWN_DEADLINE_BASE_MS, type WorkerShutdownReason } from './worker-shutdown.js';
 import { liveObserverDrainTimeoutMs } from './worker/live-observer-drain.js';
-import { DATA_DIR, DB_PATH, USER_SETTINGS_PATH, ensurePrivateDir, paths } from '../shared/paths.js';
+import { DATA_DIR, DB_PATH, USER_SETTINGS_PATH, paths } from '../shared/paths.js';
 import { HookSpool, migrateLegacySessionEndReplay } from '../shared/hook-spool.js';
 import { HookSpoolDrainer, hookSpoolConsumedMarkers } from './worker/hook-spool-drain.js';
 import { pruneOldLogs } from './worker/log-retention.js';
@@ -44,7 +42,6 @@ import { readLegacyTvToken, resolveWorkerBindHost, warnOnPlainHttpRemoteTokenHos
 import { describeObserverAuthMethod } from './worker/observer-auth-method.js';
 import { logger } from '../utils/logger.js';
 import { isHookStdoutClosed } from '../shared/hook-io.js';
-import { openConfiguredSqliteDatabase } from './sqlite/connection.js';
 import { pruneExpiredObserverCallUsage } from './sqlite/observer-usage-store.js';
 import { configureSupervisorSignalHandlers, getSupervisor, startSupervisor } from '../supervisor/index.js';
 import { sanitizeEnv } from '../supervisor/env-sanitizer.js';
@@ -61,9 +58,7 @@ import { runThenExitWorkerProcess } from './server/exitWorkerProcess.js';
 export { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
 import { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
 import { claudePluginToggleApplies } from '../shared/claude-plugin-toggle-scope.js';
-import { resolveRuntimeContext } from './hooks/runtime-selector.js';
 import { MediaError } from '../shared/media-contract.js';
-import { BUN_NO_AUTO_INSTALL_FLAG } from '../shared/bun-auto-install.js';
 
 declare const __DEFAULT_PACKAGE_VERSION__: string;
 declare const __CMEM_MEDIA_STANDALONE__: boolean;
@@ -110,15 +105,6 @@ import { runProjectMergeCommand } from './infrastructure/ProjectMerge.js';
 import { Server } from './server/Server.js';
 import { INIT_PHASE_STATUS_DETAIL, INIT_PHASE_STATUS_HEADLINE, InitPhaseTracker, readInitPhaseFromHealth } from './server/init-phase.js';
 import { buildWorkerOriginPolicy, uiStaticPaths } from './worker/http/middleware.js';
-import { BetterAuthRoutes } from '../server/auth/BetterAuthRoutes.js';
-import {
-  createServerApiKey,
-  listServerApiKeys,
-  revokeServerApiKey,
-  migrateServerApiKeyScopes,
-  DEFAULT_LOCAL_API_KEY_SCOPES,
-} from '../server/auth/sqlite-api-key-service.js';
-import { ServerV1Routes } from '../server/routes/v1/ServerV1Routes.js';
 
 import {
   handleCursorCommand
@@ -408,9 +394,6 @@ export class WorkerService implements WorkerRef {
             : null,
         };
       },
-      preBodyParserRoutes: [
-        new BetterAuthRoutes(() => this.dbManager.getConnection()),
-      ],
       ...(localApiToken ? { localApiToken: { getToken: () => localApiToken, openStaticPaths: uiStaticPaths() } } : {}),
       // Browser access: same-host and CLAUDE_MEM_ALLOWED_ORIGINS for CORS, plus
       // the DNS-rebinding Host check. Read once at boot; restart to change it.
@@ -704,7 +687,7 @@ export class WorkerService implements WorkerRef {
       next(); 
     });
 
-    this.server.app.use(['/api', '/v1'], async (req, res, next) => {
+    this.server.app.use('/api', async (req, res, next) => {
       if (
         req.path === '/health' ||
         req.path === '/readiness' ||
@@ -765,9 +748,6 @@ export class WorkerService implements WorkerRef {
     this.server.registerRoutes(new MemoryRoutes(this.dbManager, 'claude-mem'));
     this.server.registerRoutes(new MemoryIngestRoutes(this.dbManager));
     this.server.registerRoutes(new DedupRoutes(this.dbManager));
-    this.server.registerRoutes(new ServerV1Routes({
-      getDatabase: () => this.dbManager.getConnection(),
-    }));
   }
 
   async start(): Promise<void> {
@@ -1400,18 +1380,6 @@ export type ParsedWorkerCommand = {
 export function parseWorkerServiceCommand(argv: string[]): ParsedWorkerCommand {
   const [rawCommand, maybeSubCommand, ...rest] = argv;
 
-  if (rawCommand === 'server') {
-    const lifecycleCommands = new Set(['start', 'stop', 'restart', 'status']);
-    if (maybeSubCommand && lifecycleCommands.has(maybeSubCommand)) {
-      return { command: `server-${maybeSubCommand}`, args: rest };
-    }
-    const serverCommands = new Set(['api-key', 'keys', 'jobs']);
-    return {
-      command: maybeSubCommand && serverCommands.has(maybeSubCommand) ? `server-${maybeSubCommand}` : 'server-help',
-      args: rest,
-    };
-  }
-
   if (rawCommand === 'worker') {
     const workerAliases = new Set(['start', 'stop', 'restart', 'status']);
     return {
@@ -1424,12 +1392,6 @@ export function parseWorkerServiceCommand(argv: string[]): ParsedWorkerCommand {
     command: rawCommand,
     args: maybeSubCommand === undefined ? [] : [maybeSubCommand, ...rest],
   };
-}
-
-function printServerCommandHelp(): never {
-  console.error('Usage: worker-service server <command>');
-  console.error('Commands: start, stop, restart, status, api-key create|list|revoke');
-  process.exit(1);
 }
 
 function printWorkerAliasHelp(): never {
@@ -1454,182 +1416,9 @@ function rejectUnknownCliFlags(args: string[], usage: string, booleanFlags: stri
 
 function printWorkerServiceUsage(): void {
   console.error('Usage: worker-service <command>');
-  console.error('Commands: start, stop, restart, status, hook <platform> <event>, worker <command>, server <command>,');
+  console.error('Commands: start, stop, restart, status, hook <platform> <event>, worker <command>,');
   console.error('  adopt, project, transcript, generate, clean, cleanup, cursor, grok, memory, kimi, aider, devin, zcode, kiro, mcode, muse-code, atomcode, antigravity-cli,');
   console.error('  --daemon, --version, --help');
-}
-
-function runServerServiceCli(command: string, extraArgs: string[] = []): void {
-  // Plan §1c line 149: try the post-rename script first, then fall back
-  // to the legacy `server-beta-service.cjs` so users running against an
-  // already-installed plugin cache (built before the rename) continue to
-  // dispatch without a forced reinstall.
-  let serverScript = path.join(__dirname, 'server-service.cjs');
-  if (!existsSync(serverScript)) {
-    const legacyScript = path.join(__dirname, 'server-beta-service.cjs');
-    if (existsSync(legacyScript)) {
-      serverScript = legacyScript;
-    } else {
-      console.error(`Server script not found at: ${serverScript}`);
-      console.error('Rebuild or reinstall claude-mem so server-service.cjs is available.');
-      process.exit(1);
-    }
-  }
-
-  // `server start` runs the server in this child; its embedder loads sharp (#5601).
-  const child = spawn(process.execPath, [BUN_NO_AUTO_INSTALL_FLAG, serverScript, command, ...extraArgs], {
-    stdio: 'inherit',
-    windowsHide: true,
-    // Strip host CLI bleed-through (CLAUDE_CODE_*, including EFFORT_LEVEL) and
-    // Anthropic credentials before handing env to the spawned daemon. The
-    // daemon re-reads its own credentials from ~/.claude-mem/.env. See
-    // env-isolation discipline (#2357 / #2375).
-    env: sanitizeEnv(process.env),
-  });
-  child.on('error', (error) => {
-    console.error(`Failed to start server command: ${error.message}`);
-    process.exit(1);
-  });
-  child.on('close', (exitCode) => {
-    process.exit(exitCode ?? 0);
-  });
-}
-
-// A flag given without a value (`--scope`, `--scope=`, `--scope --name x`)
-// maps to null so callers can reject it instead of reading a placeholder.
-function parseServerApiKeyOptions(args: string[]): Record<string, string | null> {
-  const options: Record<string, string | null> = {};
-  for (let i = 0; i < args.length; i++) {
-    const item = args[i];
-    if (!item.startsWith('--')) {
-      continue;
-    }
-    const equals = item.indexOf('=');
-    if (equals !== -1) {
-      options[item.slice(2, equals)] = item.slice(equals + 1) || null;
-      continue;
-    }
-    const key = item.slice(2);
-    const next = args[i + 1];
-    if (!next || next.startsWith('--')) {
-      options[key] = null;
-      continue;
-    }
-    options[key] = next;
-    i++;
-  }
-  return options;
-}
-
-// Every api-key option takes a value; reject a valueless one before any write
-// so it is never read as a default (an unrestricted --project, default scopes).
-function requireServerApiKeyOptionValues(options: Record<string, string | null>, usage: string): Record<string, string> {
-  for (const [key, value] of Object.entries(options)) {
-    if (value === null) {
-      console.error(`--${key} requires a value`);
-      console.error(usage);
-      process.exit(1);
-    }
-  }
-  return options as Record<string, string>;
-}
-
-function parseServerApiKeyScopes(options: Record<string, string>): string[] {
-  const scopeFlag = options.scope ?? options.scopes;
-  return scopeFlag
-    ? scopeFlag.split(',').map(scope => scope.trim()).filter(Boolean)
-    : [...DEFAULT_LOCAL_API_KEY_SCOPES];
-}
-
-function openServerCommandDatabase(): Database {
-  ensurePrivateDir(DATA_DIR);
-  return openConfiguredSqliteDatabase(DB_PATH, { create: true, readwrite: true });
-}
-
-function runServerApiKeyCli(args: string[]): never {
-  const subCommand = args[0];
-  const options = parseServerApiKeyOptions(args.slice(1));
-  const db = openServerCommandDatabase();
-
-  try {
-    if (subCommand === 'create') {
-      // #2428 — when no --scope is passed, default to the scopes the local v1
-      // routes actually require (read + write) so a default key works instead
-      // of being authorized for nothing.
-      const values = requireServerApiKeyOptionValues(options, 'Usage: worker-service server api-key create [--name <name>] [--team <id>] [--project <id>] [--scope <a,b>]');
-      const scopes = parseServerApiKeyScopes(values);
-      const created = createServerApiKey(db, {
-        name: values.name ?? 'server-api-key',
-        teamId: values.team ?? null,
-        projectId: values.project ?? null,
-        scopes,
-      });
-      console.log(JSON.stringify({
-        id: created.record.id,
-        key: created.rawKey,
-        name: created.record.name,
-        teamId: created.record.teamId,
-        projectId: created.record.projectId,
-        scopes: created.record.scopes,
-      }, null, 2));
-      process.exit(0);
-    }
-
-    if (subCommand === 'list') {
-      console.log(JSON.stringify(listServerApiKeys(db).map(key => ({
-        id: key.id,
-        name: key.name,
-        prefix: key.prefix,
-        teamId: key.teamId,
-        projectId: key.projectId,
-        scopes: key.scopes,
-        status: key.status,
-        lastUsedAtEpoch: key.lastUsedAtEpoch,
-        expiresAtEpoch: key.expiresAtEpoch,
-        createdAtEpoch: key.createdAtEpoch,
-      })), null, 2));
-      process.exit(0);
-    }
-
-    if (subCommand === 'revoke') {
-      const id = args[1];
-      if (!id) {
-        console.error('Usage: worker-service server api-key revoke <id>');
-        process.exit(1);
-      }
-      const revoked = revokeServerApiKey(db, id);
-      if (!revoked) {
-        console.error(`API key not found: ${id}`);
-        process.exit(1);
-      }
-      console.log(JSON.stringify({ id: revoked.id, status: revoked.status }, null, 2));
-      process.exit(0);
-    }
-
-    if (subCommand === 'migrate-scopes') {
-      // #2560 — bring a key's scope set up to the default (or an explicit
-      // --scope list) so legacy/empty-scope keys work against the v1 routes.
-      const id = args[1] && !args[1].startsWith('--') ? args[1] : undefined;
-      if (!id) {
-        console.error('Usage: worker-service server api-key migrate-scopes <id> [--scope a,b]');
-        process.exit(1);
-      }
-      const scopes = parseServerApiKeyScopes(requireServerApiKeyOptionValues(options, 'Usage: worker-service server api-key migrate-scopes <id> [--scope a,b]'));
-      const updated = migrateServerApiKeyScopes(db, id, scopes);
-      if (!updated) {
-        console.error(`API key not found: ${id}`);
-        process.exit(1);
-      }
-      console.log(JSON.stringify({ id: updated.id, scopes: updated.scopes, status: 'scopes-migrated' }, null, 2));
-      process.exit(0);
-    }
-
-    console.error(`Unknown server api-key subcommand: ${subCommand ?? '(none)'}`);
-    console.error('Usage: worker-service server api-key create|list|revoke|migrate-scopes');
-    process.exit(1);
-  } finally {
-    db.close();
-  }
 }
 
 export async function main() {
@@ -1730,16 +1519,6 @@ export async function main() {
       break;
     }
     case 'start': {
-      // hooks.json runs `start` at every SessionStart, whatever the runtime. In
-      // server runtime the hooks talk to the shared server and nothing uses a
-      // local worker, so there is nothing to start (plan-24 step 4). Probing the
-      // worker port there waits on health checks that never answer when another
-      // process holds the port, stalling session start until the hook timeout.
-      // Incomplete server settings resolve to the worker runtime, as every other
-      // hook does, and start it as usual.
-      if (resolveRuntimeContext().runtime === 'server') {
-        exitWithStatus('ready');
-      }
       const port = workerPortOr(message => exitWithStatus('error', message));
       const result = await ensureWorkerStarted(port);
       if (result === 'dead') {
@@ -1934,7 +1713,6 @@ export async function main() {
         if (dependencyHint) {
           console.log(dependencyHint);
         }
-        printQueueStatusIfBullMq(details);
         process.exit(0);
       }
       if (explicitWorkerUrl) {
@@ -1951,47 +1729,6 @@ export async function main() {
       }
       console.log('Worker is not running');
       process.exit(0);
-      break;
-    }
-
-    case 'server-start':
-    case 'server-stop':
-    case 'server-restart':
-    case 'server-status': {
-      runServerServiceCli(command.slice('server-'.length));
-      break;
-    }
-
-    case 'server-api-key': {
-      const apiKeyCommand = commandArgs[0];
-      if (apiKeyCommand === 'create' || apiKeyCommand === 'list' || apiKeyCommand === 'revoke') {
-        runServerApiKeyCli(commandArgs);
-      }
-      if (apiKeyCommand === 'migrate-scopes') {
-        // #2560 — scope migration runs against the SQLite local backend here.
-        runServerApiKeyCli(commandArgs);
-      }
-      console.error(`Unknown server api-key subcommand: ${apiKeyCommand ?? '(none)'}`);
-      console.error('Usage: worker-service server api-key create|list|revoke|migrate-scopes');
-      process.exit(1);
-      break;
-    }
-
-    // #2572 — `keys`/`jobs` are server (Postgres) operability commands.
-    // Delegate to the server script so they read the Postgres backend the
-    // server runtime actually uses, instead of the SQLite worker store.
-    case 'server-keys': {
-      runServerServiceCli('server', ['keys', ...commandArgs]);
-      break;
-    }
-
-    case 'server-jobs': {
-      runServerServiceCli('server', ['jobs', ...commandArgs]);
-      break;
-    }
-
-    case 'server-help': {
-      printServerCommandHelp();
       break;
     }
 
@@ -2364,32 +2101,16 @@ export interface WorkerHealthSnapshot {
   /** The worker's InitPhaseState (init-phase.ts); absent on workers that predate it. */
   initPhase?: unknown;
   dependencies?: DependencyHealthSnapshot;
-  /** The probe answer: the queue engine, Redis's status and the per-lane counts, never its address. */
-  queue?: {
-    engine?: string;
-    redis?: { status?: string };
-    lanes?: unknown[];
-  };
 }
 
 /**
  * The loopback-only `/api/admin/doctor` detail that `/api/health` keeps off its
- * unauthenticated answer: the worker's install path and the queue backend's
- * address. `status` reads it here, on the machine that runs the worker.
+ * unauthenticated answer: the worker's install path. `status` reads it here,
+ * on the machine that runs the worker.
  */
 export interface WorkerDoctorSnapshot {
   health?: {
     workerPath?: unknown;
-    queue?: {
-      redis?: {
-        status?: string;
-        host?: string;
-        port?: number;
-        mode?: string;
-        prefix?: string;
-        error?: string;
-      };
-    };
   };
 }
 
@@ -2439,25 +2160,6 @@ async function fetchWorkerDoctor(timeoutMs: number): Promise<WorkerDoctorSnapsho
     // [ANTI-PATTERN IGNORED]: an optional detail fetch — any failure means the two detail lines are omitted, and every `status` run already logs what it has.
     return null;
   }
-}
-
-/**
- * Print BullMQ queue detail from the loopback-only doctor snapshot. The queue
- * address is part of the deployment, not probe state, so `/api/health` no
- * longer carries it; `/api/admin/doctor` is reachable from the machine that
- * runs `status`, and a remote `--worker-url` simply omits the line.
- */
-function printQueueStatusIfBullMq(doctor: WorkerDoctorSnapshot | null): void {
-  if (SettingsDefaultsManager.get('CLAUDE_MEM_QUEUE_ENGINE').trim().toLowerCase() !== 'bullmq') {
-    return;
-  }
-  const redis = doctor?.health?.queue?.redis;
-  if (!redis) {
-    return;
-  }
-  const target = `${redis.host ?? 'unknown'}:${redis.port ?? 'unknown'}`;
-  const suffix = redis.status === 'ok' ? '' : ` (${redis.error ?? 'unhealthy'})`;
-  console.log(`  Queue: BullMQ Redis ${redis.status ?? 'unknown'} at ${target} [${redis.mode ?? 'external'}, prefix=${redis.prefix ?? 'claude_mem'}]${suffix}`);
 }
 
 const isMainModule = typeof require !== 'undefined' && typeof module !== 'undefined'

@@ -10,8 +10,9 @@ import { sanitizeEnv } from '../../supervisor/env-sanitizer.js';
 import { getSupervisor } from '../../supervisor/index.js';
 import { VECTOR_RUNTIME_LOCKFILE } from './runtime-lockfile.js';
 
-// These are the resolved versions in the root lockfile. Keep the same ONNX
-// overrides as the server runtime so the transformer cannot pull in 1.30.
+// These are the resolved versions in the root lockfile. The ONNX
+// overrides below keep the transformer from pulling in 1.30, which ships no
+// macOS x86_64 binary (from 1.24 on), so Intel Macs would lose search by meaning.
 const DEPENDENCIES = {
   '@huggingface/transformers': '4.3.2',
   'onnxruntime-node': '1.23.2',

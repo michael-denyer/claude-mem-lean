@@ -191,14 +191,6 @@ describe('npx CLI subcommand --help', () => {
       if (sub === 'prune') {
         expect(r.stdout).toContain('prune [--dry-run] [--keep <n>] [--npx]');
       }
-      if (sub === 'install') {
-        expect(r.stdout).toContain('prints the docker compose command');
-        expect(r.stdout).toContain('only when CLAUDE_MEM_SERVER_DATABASE_URL is set');
-        expect(r.stdout).toContain('set CLAUDE_MEM_SERVER_DATABASE_URL before running npx claude-mem server keys rotate');
-        expect(r.stdout).not.toContain('brings up Docker');
-        expect(r.stdout).not.toContain('generates an API key');
-        expect(r.stdout).not.toContain('injects the IDE MCP config');
-      }
     });
   }
 
@@ -220,7 +212,6 @@ describe('npx CLI subcommand --help', () => {
     ['project', 'merge', 'a', 'b'],
     ['backup', 'run'],
     ['restore', 'snap.db'],
-    ['server', 'start'],
     ['worker', 'start'],
     ['transcript', 'watch'],
     ['status'],
@@ -238,6 +229,22 @@ describe('npx CLI subcommand --help', () => {
       expect(r.homeEntries).toEqual([]);
     });
   }
+
+  for (const args of [['--runtime', 'server'], ['--runtime=server-beta']]) {
+    it(`install ${args.join(' ')} is refused before it writes anything`, () => {
+      const r = runCli(['install', ...args]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('claude-mem runs only the local worker');
+      expect(r.homeEntries).toEqual([]);
+    });
+  }
+
+  it('no longer has a server command', () => {
+    const r = runCli(['server', 'start']);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('Unknown command: server');
+    expect(r.homeEntries).toEqual([]);
+  });
 
   it('mcp --help prints help without launching the packaged stdio server', () => {
     const r = runCli(['mcp', '--help']);

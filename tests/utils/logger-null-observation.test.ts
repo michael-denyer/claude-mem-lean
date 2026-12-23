@@ -24,7 +24,7 @@ describe('JSON null observation capture', () => {
         return new Response('{}', { headers: { 'content-type': 'application/json' } });
       } });
       writeFileSync(join(data, 'settings.json'), JSON.stringify({
-        CLAUDE_MEM_RUNTIME: 'worker', CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
+        CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
         CLAUDE_MEM_WORKER_PORT: String(server.port), CLAUDE_MEM_LOG_LEVEL: 'ERROR',
       }));
       try {

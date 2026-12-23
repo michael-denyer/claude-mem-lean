@@ -3,7 +3,7 @@
 /**
  * Code-point ranges of the scripts word tokenizers cannot segment: Thai and Lao,
  * Myanmar, Khmer, Hiragana/Katakana, Bopomofo and Hangul jamo, the CJK
- * ideograph blocks, and Hangul syllables. Shared by worker SQLite and both server backends.
+ * ideograph blocks, and Hangul syllables.
  */
 const UNSEGMENTED_SCRIPT_RANGES =
   // Script properties include supplementary Kana, decomposed/extended jamo and
@@ -12,15 +12,14 @@ const UNSEGMENTED_SCRIPT_RANGES =
 
 export const UNSEGMENTED_SCRIPT = new RegExp(`[${UNSEGMENTED_SCRIPT_RANGES}]`, 'u');
 const UNSEGMENTED_RUN = new RegExp(`[${UNSEGMENTED_SCRIPT_RANGES}]+|[^\\s${UNSEGMENTED_SCRIPT_RANGES}]+`, 'gu');
-const SERVER_TOKEN = /[\p{L}\p{N}\p{S}_][\p{L}\p{N}\p{M}\p{S}_]*/gu;
 const SCRIPT_PLUS = new RegExp(`(?<=[${UNSEGMENTED_SCRIPT_RANGES}])\\+(?=[${UNSEGMENTED_SCRIPT_RANGES}])`, 'gu');
 
 // Neither FTS parser guarantees that a word match retains these characters.
-export const LIKE_METACHARACTER = /[%_\\]/u;
+const LIKE_METACHARACTER = /[%_\\]/u;
 
-function* keywordRuns(query: string, pattern: RegExp): Generator<string> {
+function* keywordRuns(query: string): Generator<string> {
   if (!UNSEGMENTED_SCRIPT.test(query)) {
-    for (const [term] of query.matchAll(pattern)) yield term;
+    for (const [term] of query.matchAll(UNSEGMENTED_RUN)) yield term;
     return;
   }
 
@@ -31,29 +30,17 @@ function* keywordRuns(query: string, pattern: RegExp): Generator<string> {
     if (LIKE_METACHARACTER.test(part)) {
       yield part;
     } else {
-      for (const [term] of part.matchAll(pattern)) yield term;
+      for (const [term] of part.matchAll(UNSEGMENTED_RUN)) yield term;
     }
   }
 }
 
-function distinctTerms(query: string, pattern: RegExp, limit: number): string[] {
+export const MAX_SUBSTRING_TERMS = 500;
+export function substringTerms(query: string, limit = MAX_SUBSTRING_TERMS): string[] {
   const terms = new Set<string>();
-  for (const term of keywordRuns(query, pattern)) {
+  for (const term of keywordRuns(query)) {
     terms.add(term);
     if (limit >= 0 && terms.size >= limit) break;
   }
   return [...terms].slice(0, limit);
-}
-
-export function serverSearchTokens(query: string, limit = Infinity) {
-  const scriptQuery = UNSEGMENTED_SCRIPT.test(query);
-  return distinctTerms(query, SERVER_TOKEN, limit).map(literal => ({
-    literal,
-    substring: UNSEGMENTED_SCRIPT.test(literal) || (scriptQuery && LIKE_METACHARACTER.test(literal)),
-  }));
-}
-
-export const MAX_SUBSTRING_TERMS = 500;
-export function substringTerms(query: string, limit = MAX_SUBSTRING_TERMS): string[] {
-  return distinctTerms(query, UNSEGMENTED_RUN, limit);
 }

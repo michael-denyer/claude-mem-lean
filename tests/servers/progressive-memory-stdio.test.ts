@@ -73,7 +73,7 @@ describe('built local MCP Dumb search stdio integration', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'progressive-memory-stdio-'));
     const transport = new StdioClientTransport({
       command: 'node', args: [join(process.cwd(), 'plugin/scripts/mcp-server.cjs')], cwd: process.cwd(), stderr: 'pipe',
-      env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, CLAUDE_MEM_WORKER_PORT: String(address.port), CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false', CLAUDE_MEM_RUNTIME: 'worker' } as Record<string, string>,
+      env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, CLAUDE_MEM_WORKER_PORT: String(address.port), CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false' } as Record<string, string>,
     });
     const client = new Client({ name: 'progressive-stdio-fixture', version: '1' });
     transport.stderr?.on('data', () => {});
@@ -131,112 +131,6 @@ describe('built local MCP Dumb search stdio integration', () => {
       await transport.close();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       db.close();
-      rmSync(dataDir, { recursive: true, force: true });
-    }
-  }, 15_000);
-
-  it('formats every server-runtime observation handler as readable selected information', async () => {
-    const app = express(); app.use(express.json());
-    let localWrites = 0;
-    let localReads = 0;
-    const serverReads: Array<{ path: string; body: Record<string, unknown> }> = [];
-    app.all('/api/search', (_req, res) => { localReads++; res.json({ observations: [] }); });
-    app.all('/api/timeline', (_req, res) => { localReads++; res.json({ observations: [] }); });
-    app.post('/api/observations/batch', (_req, res) => { localReads++; res.json([]); });
-    app.post('/api/memory/save', (_req, res) => { localWrites++; res.json({ success: true, id: 99, title: 'WRONG_DATABASE_WRITE' }); });
-    const observation = { id: 'memory-fixture', projectId: 'project-fixture', content: 'PRIVATE_SERVER_NARRATIVE ' + 'x'.repeat(1_000), metadata: { title: 'A server decision', secret: 'PRIVATE_SERVER_METADATA' }, teamId: 'PRIVATE_TEAM', tokenUsage: 12345 };
-    app.post('/v1/memories', (_req, res) => res.json({ memory: observation }));
-    app.post('/v1/events', (_req, res) => res.json({ event: { id: 'event-fixture', payload: 'PRIVATE_EVENT_PAYLOAD' }, generationJob: { id: 'job-fixture', status: 'queued' } }));
-    app.post('/v1/search', (_req, res) => res.json({ observations: [observation,
-      { id: 'plain-fixture', projectId: 'project-fixture', content: 'Use staging for deployment rehearsals.', metadata: { secret: 'PRIVATE_NOTE_METADATA' } },
-      { id: 'summary-fixture', projectId: 'project-fixture', content: 'PRIVATE_SUMMARY_BODY', metadata: { request: 'How did we fix login redirects?', secret: 'PRIVATE_SUMMARY_METADATA' } },
-    ] }));
-    app.post('/v1/timeline', (req, res) => { serverReads.push({ path: req.path, body: req.body }); res.json({ observations: [observation] }); });
-    app.post('/v1/observations/batch', (req, res) => { serverReads.push({ path: req.path, body: req.body }); res.json({ observations: [observation] }); });
-    app.post('/v1/context', (_req, res) => res.json({ observations: [observation], context: 'Selected server context.' }));
-    app.get('/v1/jobs/:id', (req, res) => req.params.id === 'bad-fixture'
-      ? res.status(502).json({ error: 'PRIVATE_BACKEND_ERROR_BODY' })
-      : res.json({ generationJob: { id: 'job-fixture', status: 'completed', payload: 'PRIVATE_JOB_PAYLOAD' } }));
-    const server = app.listen(0, '127.0.0.1');
-    await new Promise<void>(resolve => server.once('listening', resolve));
-    const address = server.address() as { port: number };
-    const dataDir = mkdtempSync(join(tmpdir(), 'progressive-memory-stdio-'));
-    const transport = new StdioClientTransport({
-      command: 'node', args: [join(process.cwd(), 'plugin/scripts/mcp-server.cjs')], cwd: process.cwd(), stderr: 'pipe',
-      env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir, CLAUDE_MEM_RUNTIME: 'server', CLAUDE_MEM_SERVER_URL: `http://127.0.0.1:${address.port}`, CLAUDE_MEM_SERVER_API_KEY: 'owned-fixture-key', CLAUDE_MEM_SERVER_PROJECT_ID: 'project-fixture', CLAUDE_MEM_WORKER_PORT: String(address.port), CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_AUTOSTART: 'false' } as Record<string, string>,
-    });
-    const client = new Client({ name: 'server-model-text-fixture', version: '1' });
-    transport.stderr?.on('data', () => {});
-    try {
-      await client.connect(transport);
-      const cases: Array<{ name: string; arguments: Record<string, unknown>; expected: string }> = [
-        { name: 'observation_add', arguments: { content: 'A durable server note.' }, expected: 'Saved observation #memory-fixture.' },
-        { name: 'observation_record_event', arguments: { eventType: 'UserPromptSubmit' }, expected: 'Recorded event #event-fixture.' },
-        { name: 'observation_search', arguments: { query: 'decision' }, expected: '#memory-fixture — A server decision' },
-        { name: 'observation_context', arguments: {}, expected: 'Selected server context.' },
-        { name: 'observation_generation_status', arguments: { jobId: 'job-fixture' }, expected: 'Generation job job-fixture: completed.' },
-        { name: 'search', arguments: { query: 'decision' }, expected: '#memory-fixture — A server decision' },
-      ];
-      for (const entry of cases) {
-        const result = await client.callTool({ name: entry.name, arguments: entry.arguments }) as CallToolResult;
-        expect(result.isError).not.toBe(true);
-        const text = modelText(result);
-        expect(text).toContain(entry.expected);
-        expect(text).not.toContain('PRIVATE_');
-        expect(text).not.toContain('12345');
-        if (entry.name === 'search' || entry.name === 'observation_search') {
-          expect(text).toContain('#plain-fixture — Excerpt: Use staging for deployment rehearsals.');
-          expect(text).toContain('#summary-fixture — How did we fix login redirects?');
-          expect(text).toContain('Next: timeline(anchor=ID) for server context');
-          expect(text).toContain('get_observations(ids=');
-          const supported = await client.callTool({ name: 'observation_context', arguments: { query: 'staging', limit: 1 } }) as CallToolResult;
-          expect(supported.isError).not.toBe(true);
-          expect(modelText(supported)).toContain('Selected server context.');
-        }
-      }
-      const workflow = modelText(await client.callTool({ name: 'important_workflow', arguments: {} }) as CallToolResult);
-      expect(workflow).toContain('1. search({query})');
-      expect(workflow).toContain('2. timeline({anchor: ID})');
-      expect(workflow).toContain('3. get_observations({ids})');
-      const timeline = modelText(await client.callTool({ name: 'timeline', arguments: { anchor: 'memory-fixture', depth_before: 2, depth_after: 1 } }) as CallToolResult);
-      expect(timeline).toContain('#memory-fixture — A server decision');
-      expect(timeline).toContain('PRIVATE_SERVER_NARRATIVE');
-      expect(timeline).not.toContain('x'.repeat(200));
-      const selected = modelText(await client.callTool({ name: 'get_observations', arguments: { ids: ['memory-fixture'] } }) as CallToolResult);
-      expect(selected).toContain('PRIVATE_SERVER_NARRATIVE');
-      expect(serverReads).toEqual([
-        { path: '/v1/timeline', body: { projectId: 'project-fixture', anchorId: 'memory-fixture', depthBefore: 2, depthAfter: 1 } },
-        { path: '/v1/observations/batch', body: { projectId: 'project-fixture', ids: ['memory-fixture'] } },
-      ]);
-      for (const unsupported of [
-        { name: 'search', arguments: { query: 'decision', project: 'local-project' } },
-        { name: 'timeline', arguments: { query: 'decision' } },
-        { name: 'get_observations', arguments: { ids: ['memory-fixture'], project: 'local-project' } },
-        { name: 'get_tool_uses', arguments: { ids: ['memory-fixture'] } },
-      ]) {
-        const denied = await client.callTool(unsupported) as CallToolResult;
-        expect(denied.isError).toBe(true);
-      }
-      expect(localReads).toBe(0);
-      // The server runtime no longer advertises dumb_search (covered by
-      // tests/servers/mcp-runtime-tool-visibility.test.ts against the source).
-      // This suite drives the committed plugin/scripts/mcp-server.cjs, which is
-      // rebuilt at release, so the listing is not asserted here. A direct call
-      // still explains why the tool is unavailable.
-      const unavailable = await client.callTool({ name: 'dumb_search', arguments: { query: 'decision' } }) as CallToolResult;
-      expect(unavailable.isError).toBe(true);
-      expect(modelText(unavailable)).toContain('hosted claude-mem MCP');
-      const note = await client.callTool({ name: 'save_memory', arguments: { text: 'A server-scoped note.' } }) as CallToolResult;
-      expect(note.isError).toBe(true);
-      expect(modelText(note)).toContain('observation_add');
-      expect(localWrites).toBe(0);
-      const failure = await client.callTool({ name: 'observation_generation_status', arguments: { jobId: 'bad-fixture' } }) as CallToolResult;
-      expect(failure.isError).toBe(true);
-      expect(modelText(failure)).toContain('HTTP 502');
-      expect(modelText(failure)).not.toContain('PRIVATE_BACKEND_ERROR_BODY');
-    } finally {
-      await client.close(); await transport.close();
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       rmSync(dataDir, { recursive: true, force: true });
     }
   }, 15_000);

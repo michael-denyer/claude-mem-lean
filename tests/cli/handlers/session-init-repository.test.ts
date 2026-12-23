@@ -22,10 +22,9 @@ echo '[[".","example.ts",1,"findRecord"]]'
       let paused = false;
       setSessionInitDependenciesForTesting({
         loadFromFileOnce: () => ({
-          CLAUDE_MEM_REPO_RECALL_PAUSED: String(paused), CLAUDE_MEM_RUNTIME: 'worker',
+          CLAUDE_MEM_REPO_RECALL_PAUSED: String(paused),
           CLAUDE_MEM_SEMANTIC_INJECT: 'true', CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: '5',
         }),
-        resolveRuntimeContext: () => ({runtime: 'worker'}),
         shouldTrackProject: () => true,
         getSessionInitRequestTimeoutMs: () => 12000,
         executeWithWorkerFallback: async path => path === '/api/context/semantic'

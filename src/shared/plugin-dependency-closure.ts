@@ -52,7 +52,7 @@ export function findMissingPluginDependencies(pluginRoot: string): string[] {
   // on both sides for Bun's linked store. Bin-only and grammar packages
   // do not necessarily expose a JS entry point.
   const requireFromPlugin = createRequire(path.join(nodeModulesPath, 'noop.js'));
-  for (const specifier of [...ZOD_REQUIRED_SUBPATHS, 'sharp', 'better-auth', '@better-auth/api-key', 'shell-quote']) {
+  for (const specifier of [...ZOD_REQUIRED_SUBPATHS, 'sharp', 'shell-quote']) {
     const name = specifier.startsWith('zod/') ? 'zod' : specifier;
     if (!declared.includes(name) || missing.includes(name)) continue;
     const packageDir = realpathOrSelf(path.join(nodeModulesPath, ...name.split('/')));

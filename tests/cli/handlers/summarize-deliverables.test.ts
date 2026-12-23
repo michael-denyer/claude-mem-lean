@@ -4,10 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSy
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 
-import * as realRuntimeSelector from '../../../src/services/hooks/runtime-selector.js';
 import * as realWorkerUtils from '../../../src/shared/worker-utils.js';
 
-const realRuntimeSelectorSnapshot = { ...realRuntimeSelector };
 const realWorkerUtilsSnapshot = { ...realWorkerUtils };
 
 // The Stop hook spools and exits: no awaited worker call, only the nudge. The worker host is the
@@ -18,11 +16,6 @@ mock.module('../../../src/shared/worker-utils.js', () => ({
   workerHttpRequest: () => Promise.resolve(new Response('{"status":"draining"}', { status: 202 })),
   getWorkerHost: () => workerHostForTest ?? realWorkerUtilsSnapshot.getWorkerHost(),
 }));
-mock.module('../../../src/services/hooks/runtime-selector.js', () => ({
-  ...realRuntimeSelectorSnapshot,
-  resolveRuntimeContext: () => ({ runtime: 'worker' }),
-}));
-
 import { codexAdapter } from '../../../src/cli/adapters/codex.js';
 import { claudeCodeAdapter } from '../../../src/cli/adapters/claude-code.js';
 import { logger } from '../../../src/utils/logger.js';
@@ -139,7 +132,6 @@ afterEach(() => {
 
 afterAll(() => {
   mock.module('../../../src/shared/worker-utils.js', () => realWorkerUtilsSnapshot);
-  mock.module('../../../src/services/hooks/runtime-selector.js', () => realRuntimeSelectorSnapshot);
 });
 
 describe('Stop hook deliverables capture', () => {
