@@ -229,7 +229,7 @@ describe('skills claude-mem reads at runtime', () => {
     const docs = readFileSync(join(repoRoot, 'docs', 'public', 'configuration.mdx'), 'utf-8');
     for (const name of RUNTIME_REQUIRED_SKILLS) {
       expect(existsSync(join(repoRoot, 'plugin', 'skills', name, 'SKILL.md'))).toBe(true);
-      expect(docs).toContain(`| \`${name}\``);
+      expect(docs).toContain(`\`${name}\` always stays enabled`);
     }
   });
   for (const name of RUNTIME_REQUIRED_SKILLS) {

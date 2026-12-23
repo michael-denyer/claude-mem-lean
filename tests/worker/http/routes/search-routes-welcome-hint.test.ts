@@ -163,7 +163,7 @@ describe('SearchRoutes Welcome Hint', () => {
     expect(res.send).toHaveBeenCalledTimes(1);
     const body = (res.send as any).mock.calls[0][0] as string;
     expect(body).toContain('# claude-mem status');
-    expect(body).toContain('/learn-codebase');
+    expect(body).not.toMatch(/\/(?:learn-codebase|how-it-works)/);
     expect(body).toContain('http://localhost:');
     expect(body).toContain('Memory injection starts on your second session in this project.');
     expect(body).not.toContain('Welcome');

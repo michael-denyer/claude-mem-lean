@@ -18,10 +18,6 @@ const ALLOWED = new Map([
   ['src/launcher/install-launcher.ts', 'install-time launcher build output'],
 ]);
 
-// Generated from src/ at release (scripts/build-hooks.js), so it is fixed by
-// fixing its source, which this scan covers.
-const GENERATED = new Set(['plugin/skills/request-progress/scripts/request-groups.mjs']);
-
 function walk(directory: string, extensions: string[]): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -35,14 +31,11 @@ function walk(directory: string, extensions: string[]): string[] {
 
 describe('no predictable temp names', () => {
   it('no writer names its temp file after the process id', () => {
-    const files = [
-      ...walk(join(REPO_ROOT, 'src'), ['.ts', '.mjs']),
-      ...walk(join(REPO_ROOT, 'plugin', 'skills'), ['.mjs']),
-    ];
+    const files = walk(join(REPO_ROOT, 'src'), ['.ts', '.mjs']);
     const hits: string[] = [];
     for (const file of files) {
       const path = relative(REPO_ROOT, file).split(sep).join('/');
-      if (ALLOWED.has(path) || GENERATED.has(path)) continue;
+      if (ALLOWED.has(path)) continue;
       readFileSync(file, 'utf-8').split('\n').forEach((line, index) => {
         if (PREDICTABLE_TEMP_NAME.test(line)) hits.push(`${path}:${index + 1}`);
       });

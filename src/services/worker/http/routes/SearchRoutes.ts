@@ -89,7 +89,6 @@ import { buildCompactionNote } from '../../../../shared/compaction-note.js';
 import { isWorkStateEnabled } from '../../../../shared/work-state-setting.js';
 import { isWelcomeHintEnabled } from '../../../../shared/welcome-hint-setting.js';
 import { SettingsDefaultsManager } from '../../../../shared/SettingsDefaultsManager.js';
-import { RUNTIME_SKILLS } from '../../../../shared/runtime-skills.js';
 import { getViewerBaseUrl } from '../../../../shared/worker-utils.js';
 import { USER_SETTINGS_PATH } from '../../../../shared/paths.js';
 import { currentUserSettingsSaveCount } from '../../../../shared/context-invalidation.js';
@@ -109,35 +108,6 @@ import { isValidModeId } from '../../../domain/mode-validation.js';
 import { branchHeadBody, parseBranchHead, type BranchHead } from '../../../../utils/git-head.js';
 import { CONVERSATION_OBSERVATION_TYPE_IDS } from '../../../../shared/conversation-observation-types.js';
 
-const ONBOARDING_EXPLAINER_PATH: string = path.resolve(__dirname, '../skills', RUNTIME_SKILLS.howItWorks, 'onboarding-explainer.md');
-
-// Read on first request, not at import. Hook processes share this module but
-// never serve the onboarding explainer, so caching at import made every hook
-// spawn read the file and log a boot line for nothing (#3665).
-let onboardingExplainerCache: { text: string | null } | undefined;
-
-function getOnboardingExplainer(): string | null {
-  if (onboardingExplainerCache) {
-    return onboardingExplainerCache.text;
-  }
-  let text: string | null;
-  try {
-    text = fs.readFileSync(ONBOARDING_EXPLAINER_PATH, 'utf-8');
-    logger.debug('SYSTEM', 'Cached onboarding explainer on first request', {
-      path: ONBOARDING_EXPLAINER_PATH,
-      bytes: Buffer.byteLength(text, 'utf-8'),
-    });
-  } catch (error: unknown) {
-    logger.debug('SYSTEM', 'Onboarding explainer not present, /api/onboarding/explainer will 404', {
-      path: ONBOARDING_EXPLAINER_PATH,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    text = null;
-  }
-  onboardingExplainerCache = { text };
-  return text;
-}
-
 // TTL-cached settings reader. handleContextInject runs on every hook callback
 // (PostToolUse fires after every Read/Edit), so re-parsing settings.json from
 // disk on every request would mean a sync read per tool call. 5s is short
@@ -148,8 +118,6 @@ const SETTINGS_CACHE_TTL_MS = 5000;
 const WELCOME_HINT_TEMPLATE = `# claude-mem status
 
 No memory yet — this session seeds it. Memory injection starts on your second session in this project.
-
-\`/learn-codebase\` front-loads the whole repo in one pass. \`/how-it-works\` explains the rest.
 
 Live activity: {viewer_url}
 `;
@@ -370,7 +338,6 @@ export class SearchRoutes extends BaseRouteHandler {
     app.get('/api/context/preview', this.handleContextPreview.bind(this));
     app.get('/api/context/inject', this.handleContextInject.bind(this));
     app.post('/api/context/semantic', validateBody(semanticContextSchema), this.handleSemanticContext.bind(this));
-    app.get('/api/onboarding/explainer', this.handleOnboardingExplainer.bind(this));
 
     app.get('/api/timeline/by-query', this.handleGetTimelineByQuery.bind(this));
   }
@@ -1226,16 +1193,6 @@ export class SearchRoutes extends BaseRouteHandler {
     }
     return scopedProjects({ projects: parseProjectList(value) });
   }
-
-  private handleOnboardingExplainer = this.wrapHandler((_req: Request, res: Response): void => {
-    const cachedOnboardingExplainer = getOnboardingExplainer();
-    if (cachedOnboardingExplainer === null) {
-      res.status(404).json({ error: 'Onboarding explainer not available' });
-      return;
-    }
-    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-    res.send(cachedOnboardingExplainer);
-  });
 
   private handleGetTimelineByQuery = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
     const result = await this.searchManager.getTimelineByQuery(this.searchArgsFromRequest(req));

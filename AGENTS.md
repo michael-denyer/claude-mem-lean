@@ -37,6 +37,13 @@ changing a status, phase, stage or mode that a person or an agent can see.
 Run relevant behavioral tests, the root TypeScript check, and the bundle build.
 Never call a source-only change shipped: installed clients execute the bundles.
 
+## Skills (owner request, December 23, 2026)
+
+Ship only the skills that find or read back stored memories. The list is
+`SHIPPED_SKILLS` in `src/shared/runtime-skills.ts`, and a test fails when
+`plugin/skills` holds anything else. An upstream merge adds its new and changed
+skills without a conflict: delete them, along with the text that points to them.
+
 ## Local only (owner request, December 23, 2026)
 
 This fork runs claude-mem on one machine. It has no account, hosted service,

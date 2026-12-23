@@ -1337,16 +1337,6 @@ async function buildHooks() {
     await build({ ...DSH_PLUGIN_BUILD_OPTIONS, outfile: 'dsh/lib/index.js' });
     console.log('✓ DeepSeek Harness memory plugin built');
 
-    console.log('\n📋 Copying onboarding explainer to plugin tree...');
-    const onboardingExplainerSrc = 'src/services/worker/onboarding-explainer.md';
-    const onboardingExplainerDst = 'plugin/skills/how-it-works/onboarding-explainer.md';
-    if (!fs.existsSync(onboardingExplainerSrc)) {
-      throw new Error(`Missing onboarding explainer source: ${onboardingExplainerSrc}`);
-    }
-    fs.mkdirSync(path.dirname(onboardingExplainerDst), { recursive: true });
-    fs.copyFileSync(onboardingExplainerSrc, onboardingExplainerDst);
-    console.log(`✓ Copied ${onboardingExplainerSrc} → ${onboardingExplainerDst}`);
-
     console.log('\n📋 Verifying distribution files...');
     const validCodexHookEvents = new Set([
       'SessionStart',
@@ -1363,11 +1353,7 @@ async function buildHooks() {
     const requiredDistributionFiles = [
       'plugin/skills/mem-search/SKILL.md',
       'plugin/ui/claude-mem-logo-stylized.png',
-      'plugin/skills/mode-creator/SKILL.md',
-      'plugin/skills/mode-creator/scripts/install-mode.mjs',
-      'plugin/skills/smart-explore/SKILL.md',
-      'plugin/skills/how-it-works/SKILL.md',
-      'plugin/skills/how-it-works/onboarding-explainer.md',
+      'plugin/skills/knowledge-agent/SKILL.md',
       'plugin/hooks/hooks.json',
       HOOKS_MODULE.outfile,
       'plugin/hooks/codex-hooks.json',

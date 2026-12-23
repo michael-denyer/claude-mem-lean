@@ -1,3 +1,4 @@
+import { SHIPPED_SKILLS } from '../../src/shared/runtime-skills.js';
 import { describe, it, expect } from 'bun:test';
 import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, chmodSync, realpathSync } from 'fs';
 import { tmpdir } from 'os';
@@ -431,17 +432,9 @@ describe('Plugin Distribution - package.json Files Field', () => {
     const artifact = Array.isArray(packed) ? packed[0] : packed[readJson('package.json').name];
     const filePaths = new Set(artifact.files.map((file: { path: string }) => file.path));
 
-    for (const file of [
-      'SKILL.md', 'scripts/open.cjs', 'scripts/review.mjs', 'scripts/records.sql',
-      'scripts/summarize.mjs', 'scripts/story.mjs', 'scripts/cloud.mjs',
-      'assets/film.js', 'assets/artwork.js', 'assets/cloud.js', 'assets/review.js',
-      'assets/theme.css', 'assets/cloud.css', 'assets/review.html',
-      'assets/cmem-logo.svg', 'assets/wordmark.svg',
-      'assets/geist.woff2', 'assets/geist-mono.woff2',
-      'assets/geist-OFL.txt', 'assets/geist-mono-OFL.txt',
-    ]) {
-      expect(filePaths).toContain(`plugin/skills/2026/${file}`);
-    }
+    const packedSkills = [...filePaths as Set<string>]
+      .filter(file => file.startsWith('plugin/skills/') && file.endsWith('/SKILL.md'));
+    expect(packedSkills.sort()).toEqual(SHIPPED_SKILLS.map(name => `plugin/skills/${name}/SKILL.md`).sort());
     expect(filePaths.has('dist/bug-report/index.js')).toBe(true);
     expect(filePaths.has('plugin/sqlite/SessionStore.js')).toBe(true);
     expect(filePaths.has('plugin/sqlite/observations/files.js')).toBe(true);

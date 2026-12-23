@@ -61,8 +61,8 @@ const MAX_FILE_CONTEXT_PATHS = 10;
 // (liveness check + by-file query); a slow or absent worker fails open.
 export const FILE_CONTEXT_WORKER_BUDGET_MS = 3_000;
 
-// smart_outline cannot outline these (unknown) or smart-explore itself says to
-// Read them (markdown, config), so a full-file Read of them is never denied.
+// smart_outline cannot outline these (unknown), or a plain Read serves them
+// better (markdown, config), so a full-file Read of them is never denied.
 const UNGATED_LANGUAGES = new Set(['unknown', 'markdown', 'yaml', 'toml']);
 
 /**

@@ -54,36 +54,30 @@ full-body save.
 
 ### Choose bundled skills
 
-All bundled skills are enabled by default. To hide unwanted skills from Claude
-Code's listing and slash commands, add their folder names to `settings.json`:
+The plugin ships two skills. `mem-search` finds and reads stored memories, and
+`knowledge-agent` answers questions from a corpus built out of them. Both are
+enabled by default. To hide `knowledge-agent` from Claude Code's listing and slash
+commands, add it to `settings.json`:
 
 ```json
 {
-  "CLAUDE_MEM_SKILLS_DISABLED": "learn-codebase,weekly-digests,smart-explore"
+  "CLAUDE_MEM_SKILLS_DISABLED": "knowledge-agent"
 }
 ```
 
-A JSON array of names also works. Use bare names such as `learn-codebase`, not
-`claude-mem:learn-codebase`. Names are case-sensitive; paths and wildcards are rejected.
+A JSON array of names also works. Use the bare name, not
+`claude-mem:knowledge-agent`. Names are case-sensitive; paths and wildcards are rejected.
 The environment variable `CLAUDE_MEM_SKILLS_DISABLED` overrides the file, including
 an empty value. Save the preference in `settings.json` if it must survive updates
 started by a process that does not inherit your shell's environment.
 
 The installer applies the list to the installed version cache and marketplace
 copy on install, update, and repair. The published package and source checkout
-keep every skill. New skills introduced by an update remain enabled unless named
-in the list. This controls plugin skill discovery, not memory capture or MCP tools.
+keep every skill. This controls plugin skill discovery, not memory capture or MCP tools.
 
-Four skills always stay enabled, because claude-mem reads their files while it runs.
-If you list one of them, it is left in place and the installer and SessionStart
-hook print a warning naming it:
-
-| Skill              | Read by                                                        |
-|--------------------|----------------------------------------------------------------|
-| `mem-search`       | The `/api/instructions` endpoint and `install --ide codex`     |
-| `how-it-works`     | The viewer's "How it works" explainer                          |
-| `request-progress` | The My Work refresh                                            |
-| `owner-goals`      | The My Work refresh                                            |
+`mem-search` always stays enabled, because the `/api/instructions` endpoint and
+`install --ide codex` read its file. If you list it, it is left in place and the
+installer and SessionStart hook print a warning.
 
 Claude Code's SessionStart hook also reapplies the list after marketplace updates
 and settings changes. When it reports that selection changed, restart Claude Code
@@ -902,13 +896,13 @@ The worker also serves its UI files without the token, for `GET` and `HEAD` only
 
 **The viewer.** Open it as `http://localhost:37777/?token=<token>`. Plain `http://localhost:37777` loads the page, but every request it makes is refused with `401`. The page reads the token from its URL, keeps it for the tab, removes it from the address bar, and sends it as the header on its own requests and as `?token=` on its event stream and media images, which cannot send a header. No cookie is set: browsers share cookies across every port on `localhost`, so one would reach any other local server you visit. A write must send the header. A repeated `token` parameter is refused, and neither the token nor the query string is logged. The viewer links the installer and the session-start text print do not carry the token; add `?token=<token>` to them by hand. The same goes for the worker restart link: open it as `/restart?token=<token>`, or from a tab that already has the token.
 
-**What sends the token for you.** The hooks, the CLI (`start`, `stop`, `restart`, `doctor`, `backup`, `search`, the installer's shutdown and readiness wait), the SessionStart `start` hook, the stdio MCP server, auto-update, the OpenCode plugin, the Pi and DSH integrations, and the `screenpipe` skill script read it from `settings.json` and send it to this machine's worker at `CLAUDE_MEM_WORKER_HOST:CLAUDE_MEM_WORKER_PORT`, and only when that host is a loopback address (`127.0.0.1`, `localhost`, `::1`). The environment cannot change what they send. They never send it to a `CLAUDE_MEM_WORKER_URL` that names any other address, loopback included (an SSH forward to another machine looks like loopback), or to a worker on another host, unless you opt in to one remote host as described under [Remote worker capture](#remote-worker-capture).
+**What sends the token for you.** The hooks, the CLI (`start`, `stop`, `restart`, `doctor`, `backup`, `search`, the installer's shutdown and readiness wait), the SessionStart `start` hook, the stdio MCP server, the OpenCode plugin, and the Pi and DSH integrations read it from `settings.json` and send it to this machine's worker at `CLAUDE_MEM_WORKER_HOST:CLAUDE_MEM_WORKER_PORT`, and only when that host is a loopback address (`127.0.0.1`, `localhost`, `::1`). The environment cannot change what they send. They never send it to a `CLAUDE_MEM_WORKER_URL` that names any other address, loopback included (an SSH forward to another machine looks like loopback), or to a worker on another host, unless you opt in to one remote host as described under [Remote worker capture](#remote-worker-capture).
 
 **Other browser pages.** A page on an origin the worker allows (`http://localhost:*` or `CLAUDE_MEM_ALLOWED_ORIGINS`) can call the API with `Authorization: Bearer <token>`; its CORS preflight needs no token.
 
 **MCP HTTP clients.** Add the header beside `X-Claude-Mem-Cwd`. The working-directory header is only read from requests that carry the token.
 
-**What does not send it yet.** The separately released `omp` and `hermes` integrations, and the example `curl` commands in the `timeline-report`, `weekly-digests`, `ccs-align` and `mode-creator` skills. Leave the token unset, or add `-H "X-Claude-Mem-Token: <token>"` to them.
+**What does not send it yet.** The separately released `omp` and `hermes` integrations. Leave the token unset, or add `-H "X-Claude-Mem-Token: <token>"` to them.
 
 The token keeps other OS users out. A process that runs as you can still read `settings.json`.
 

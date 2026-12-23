@@ -75,7 +75,6 @@ jobs:
             plugin/scripts/codex-capture.cjs
             plugin/sqlite/{SessionStore,observations/files}.js{,.map} plugin/hooks/hooks-module.js
             plugin/ui/{viewer-bundle.js,viewer.html} 'plugin/ui/work-view/**' 'plugin/ui/assets/fonts/*' 'plugin/ui/icon-thick-*.svg'
-            plugin/skills/how-it-works/onboarding-explainer.md plugin/skills/request-progress/scripts/request-groups.mjs
           )
           exclusions=()
           for path in "${outputs[@]}"; do exclusions+=(":(exclude,glob)$path"); done
