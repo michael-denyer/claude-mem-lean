@@ -19,7 +19,6 @@ describe('notes-only summary replies', () => {
     const dbManager = {
       getSessionById: (id: number) => store.getSessionById(id),
       getSessionStore: () => store,
-      getChromaSync: () => null,
     } as unknown as DatabaseManager;
     const manager = new SessionManager(dbManager);
     const sid = store.createSDKSession('notes-content', 'notes-project', 'Review notes');

@@ -76,13 +76,13 @@ describe('OpenAI-compatible served-model attribution', () => {
       CLAUDE_MEM_OPENAI_COMPAT_BASE_URL: `http://127.0.0.1:${serverA.port}/v1`,
       CLAUDE_MEM_OPENAI_COMPAT_MODEL: GLOBAL_MODEL,
       CLAUDE_MEM_OPENAI_COMPAT_API_KEY: 'fixture-key',
-      CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: 'cm_pro_fixture,fixture-key-2',
+      CLAUDE_MEM_OPENAI_COMPAT_API_KEYS: 'fixture-key-3,fixture-key-2',
       CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION: 'true',
       CLAUDE_MEM_OPENAI_COMPAT_SESSION_ENDPOINTS: JSON.stringify({
         'provider-b': {
           baseUrl: `http://127.0.0.1:${serverB.port}/v1`,
           modelMap: { 'host-model-b': ENDPOINT_MODEL_B },
-          // Pool: [fixture-key, cm_pro_fixture, fixture-key-2]; B takes the last.
+          // Pool: [fixture-key, fixture-key-3, fixture-key-2]; B takes the last.
           keyIndexes: [2],
         },
       }),
@@ -99,7 +99,6 @@ describe('OpenAI-compatible served-model attribution', () => {
       const dbManager = {
         getSessionById: (id: number) => store.getSessionById(id),
         getSessionStore: () => store,
-        getChromaSync: () => null,
         getCloudSync: () => null,
       } as unknown as DatabaseManager;
       const manager = new SessionManager(dbManager);

@@ -41,6 +41,23 @@ describe('sessionInitContextHandler composite', () => {
     }
   });
 
+  it('asks for the session-start context once per restart', async () => {
+    const handler = getEventHandler('session-init-context');
+    const input: NormalizedHookInput = { sessionId: 't-restart', cwd: process.cwd(), platform: 'kimi' };
+    const sessionInitSpy = spyOn(sessionInitHandler, 'execute').mockResolvedValue({ continue: true });
+    const contextSpy = spyOn(contextHandler, 'execute').mockResolvedValue({
+      continue: true, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'timeline' },
+    });
+    try {
+      await handler.execute(input);
+      await handler.execute(input);
+      expect(contextSpy.mock.calls).toEqual([[input]]);
+    } finally {
+      sessionInitSpy.mockRestore();
+      contextSpy.mockRestore();
+    }
+  });
+
   it('prepends session-init semantic additionalContext to context output', async () => {
     const handler = getEventHandler('session-init-context');
     const input: NormalizedHookInput = {

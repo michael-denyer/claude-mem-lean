@@ -105,7 +105,7 @@ describe('OpenRouter model unavailable (#3659)', () => {
       // warning must not send the user to the restart link.
       expect(warning).toContain('Restarting will NOT help here');
       expect(warning).not.toContain('Click to restart');
-      expect(warning).not.toContain('npx claude-mem restart');
+      expect(warning).not.toContain('claude-mem restart');
     });
   });
 });

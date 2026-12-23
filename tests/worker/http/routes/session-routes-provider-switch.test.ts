@@ -28,7 +28,6 @@ mock.module('../../../../src/services/worker/provider-dispatch.js', () => ({
   ...realProviderDispatchSnapshot,
   selectProviderForGenerator: () => ({
     provider: providerSelectionBox.current,
-    gatewayProbeClaimId: null,
     fallbackFrom: providerSelectionBox.fallbackFrom ?? null,
   }),
   getSelectedProvider: () => providerSelectionBox.current,

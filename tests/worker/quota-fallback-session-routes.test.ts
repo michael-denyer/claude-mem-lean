@@ -27,7 +27,6 @@ const ENV_KEYS = [
   'CLAUDE_MEM_GEMINI_API_KEY',
   'CLAUDE_MEM_OPENROUTER_API_KEY',
   'CLAUDE_MEM_OPENROUTER_BASE_URL',
-  'CLAUDE_MEM_PRO_FALLBACK_AT',
   'CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER',
   'CLAUDE_MEM_QUOTA_FALLBACK_MODEL',
   'CLAUDE_MEM_TIER_ROUTING_ENABLED',
@@ -324,38 +323,6 @@ describe('quota fallback in SessionRoutes', () => {
     expect(geminiStarts).toBe(1);
     expect(claudeStarts).toBe(0);
     expect(stats()).toMatchObject({ discards: 2, pending: 0, finalizeCalls: 0 });
-  });
-
-  it('does not route fresh work to the quota fallback on the cmem-gateway branch', async () => {
-    // The gateway trial-expiry branch sends work to Claude regardless of the
-    // quota fallback rule, so with Claude's fresh breaker armed, fresh work is
-    // refused there: the quota fallback never routes around the cmem branch.
-    pin({
-      CLAUDE_MEM_PROVIDER: 'openrouter',
-      CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_test-key',  // the gateway only takes a cm_pro_ key (#4276)
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-      CLAUDE_MEM_PRO_FALLBACK_AT: new Date().toISOString(),
-      CLAUDE_MEM_GEMINI_API_KEY: 'gemini-test-key',
-      CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: 'gemini',
-    });
-    const session = makeSession();
-    let geminiStarts = 0;
-    let claudeStarts = 0;
-    const { routes, stats, captureFreshWork } = buildRoutes(session, {
-      gemini: async () => { geminiStarts += 1; await hang(); },
-      claude: async (s) => { claudeStarts += 1; s.abortReason = 'quota:seven_day'; },
-    });
-
-    await runOnce(routes, session);
-    expect(claudeStarts).toBe(1);
-    expect(stats().discards).toBe(1);
-    await expectNoResume(routes);
-
-    captureFreshWork();
-    await runOnce(routes, session);
-    expect(claudeStarts).toBe(1);
-    expect(geminiStarts).toBe(0);
-    expect(stats().discards).toBe(2);
   });
 
   it("a fallback run's own quota exit discards its work too: the recovered primary gets only fresh work", async () => {

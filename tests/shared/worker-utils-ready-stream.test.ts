@@ -308,7 +308,7 @@ describe('worker readiness via GET /api/ready', () => {
       expect(spawnCalls).toHaveLength(1);
       expect(stormErrors()).toHaveLength(1);
       expect(JSON.stringify(stormErrors()[0])).toContain('SQLITE_CORRUPT');
-      expect(JSON.stringify(stormErrors()[0])).toContain('npx claude-mem doctor');
+      expect(JSON.stringify(stormErrors()[0])).toContain('Check the worker logs');
 
       // Hook 3: still refused, but the error is not repeated.
       expect(await workerUtils.ensureWorkerRunning()).toBe(false);

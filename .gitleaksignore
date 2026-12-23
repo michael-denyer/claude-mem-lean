@@ -1,0 +1,50 @@
+# Findings that gitleaks reports in this repository's history and that are not
+# secrets: checksums of model files, minified code, and made-up test values.
+# Each entry covers one line of one file in one commit (commit:file:rule:line),
+# so later commits to the same file are still checked.
+8a19f22d5235fcc85140514a0d0cfd691b1ed84c:plugin/scripts/embedding-host.cjs:generic-api-key:1
+9ee64657c1df4109ef7f4779c8cfdee835073ba9:plugin/scripts/embedding-host.cjs:generic-api-key:1
+dfb39192a394b49d49a95ce57de1728ae8c33b46:plugin/scripts/embedding-host.cjs:generic-api-key:1
+e632127cada4098f4139e72f54010623988c1ecd:plugin/scripts/embedding-host.cjs:generic-api-key:1
+0c2120d4adcd05cb7b54318840119bd06fb36033:plugin/scripts/server-service.cjs:generic-api-key:1189
+20514b891ddac6cc48ef632141b4caa726a49801:plugin/scripts/server-service.cjs:generic-api-key:1136
+215cf9075e83ca3d85f770d6311a43cf62b5ce0b:plugin/scripts/server-service.cjs:generic-api-key:1136
+263169eefcb30d5a04d6968dbf75d8d9dd0c630f:plugin/scripts/server-service.cjs:generic-api-key:1183
+4696d916a02d8469cd7408a1af314e77eb92197e:plugin/scripts/server-service.cjs:generic-api-key:1189
+520e5af09d364b03948ed00d697b1a5be8344191:plugin/scripts/server-service.cjs:generic-api-key:1189
+54820d4e28f8c772c826aebec3ce06efa500f337:plugin/scripts/server-service.cjs:generic-api-key:1136
+7ccc53bb452aeab85773cc1824a933987cfe4c48:plugin/scripts/server-service.cjs:generic-api-key:1136
+8a19f22d5235fcc85140514a0d0cfd691b1ed84c:plugin/scripts/server-service.cjs:generic-api-key:1175
+910300ea7a30b910b26d35b2550a5a978f214481:plugin/scripts/server-service.cjs:generic-api-key:1190
+97b4bd136cde6a5c47acce495cd485b300d3dc03:plugin/scripts/server-service.cjs:generic-api-key:1189
+9ee64657c1df4109ef7f4779c8cfdee835073ba9:plugin/scripts/server-service.cjs:generic-api-key:1189
+a323c610561db51e10ded8ed84e7c23d76f139a1:plugin/scripts/server-service.cjs:generic-api-key:1136
+a42a878d2cd60169b5bde1757484b8fd74b5dddc:plugin/scripts/server-service.cjs:generic-api-key:1183
+b6c2e7692b8047c7b4f4d5749c5cc7ee20a6a7a1:plugin/scripts/server-service.cjs:generic-api-key:1136
+b7bdad16b58dbafc71c90b993cfcb1de289ed808:plugin/scripts/server-service.cjs:generic-api-key:1136
+c9b8cda1b85a6791c924aad9c1e16902a497b4c3:plugin/scripts/server-service.cjs:generic-api-key:1136
+dfb39192a394b49d49a95ce57de1728ae8c33b46:plugin/scripts/server-service.cjs:generic-api-key:1180
+e11814025e4eeb0c3dfa3058e24a8be3b8d38ab1:plugin/scripts/server-service.cjs:generic-api-key:1190
+e1373d0a7e4eaa50c9f114fd1cd1de4084688198:plugin/scripts/server-service.cjs:generic-api-key:1183
+e3c035f90609edf2ba1cd67b479cd9e878e3f731:plugin/scripts/server-service.cjs:generic-api-key:1183
+e632127cada4098f4139e72f54010623988c1ecd:plugin/scripts/server-service.cjs:generic-api-key:1180
+e84edc8b6a02eefe1faf6d7323d117b4bea5b62a:plugin/scripts/server-service.cjs:generic-api-key:1136
+4b17008fd616009591e220abbc598bd3938ca4e0:scripts/bench/hermes-paired-recall.py:generic-api-key:39
+4b17008fd616009591e220abbc598bd3938ca4e0:scripts/bench/results/hermes-paired-recall-2026-12-19.json:generic-api-key:120
+4b17008fd616009591e220abbc598bd3938ca4e0:scripts/bench/results/hermes-paired-recall-2026-12-19.json:generic-api-key:18
+4b17008fd616009591e220abbc598bd3938ca4e0:scripts/bench/results/hermes-paired-recall-2026-12-19.json:generic-api-key:275
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:107
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:108
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:116
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:117
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:125
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:126
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:98
+42324fc7946231e07c6617548d16731f64545d39:src/services/vector/models.ts:generic-api-key:99
+a77d5a5f39811e27e512a6fc245175d3c0fa3384:tests/integration/redaction-credential-reader.test.ts:generic-api-key:7
+d21a600128bc6402139f6625fa2a320d1064a6ec:tests/server/middleware/postgres-auth.test.ts:generic-api-key:7
+b8430d8264e5fefb16af075099e9c3d59c2a8f22:tests/utils/redacted-log-preview.test.ts:generic-api-key:5
+5983e643ac48707f5994dc7b68cba96e4fe4a561:tests/utils/redaction.test.ts:generic-api-key:1300
+5983e643ac48707f5994dc7b68cba96e4fe4a561:tests/utils/redaction.test.ts:jwt:1266
+6091875d4241e6096e217d619fd4bfee5b870e7c:tests/utils/redaction.test.ts:private-key:1038
+138f29af1159876b22e3a38efddf652c957b6550:tests/worker/quota-cooldown.test.ts:generic-api-key:706

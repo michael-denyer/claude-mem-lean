@@ -1,12 +1,10 @@
 /**
- * Numbers-only summary of the local memory database, sent with the installer's
- * sign-in start request (`usage_summary` on POST /api/installer/oauth/start) and
- * printed as the "Your memory so far" block.
+ * Numbers-only summary of the local memory database, printed by the installer as
+ * the "Your memory so far" block. It is never sent anywhere.
  *
  * Privacy: per-UTC-day observation counts and discovery-token sums ONLY. No
  * prompts, observation text, paths, project names, or hostnames ever enter this
- * structure — the shape below is the whole payload, and cmem.ai drops anything
- * that does not match it exactly.
+ * structure.
  *
  * DB access: the npx CLI runs under Node (engines >=20.12), where `bun:sqlite`
  * does not exist and `node:sqlite` is missing or experimental. Bun is the

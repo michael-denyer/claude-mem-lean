@@ -30,6 +30,9 @@ export const DEADLINE_EXCEEDED_CODE = 'deadline_exceeded';
  */
 export const CODEX_COOLDOWN_REFUSAL_CODE = 'codex_cooldown_active';
 
+/** Local login missing. Keep the Codex setup recheck, but never replay its inputs. */
+export const CODEX_LOGIN_REQUIRED_CODE = 'codex_login_required';
+
 /**
  * `code` on an auth_invalid read from an app-server exit's stderr rather than a
  * provider reply. observer-health compares the literal to soften its warning.
@@ -105,7 +108,7 @@ export { MAX_ERROR_BODY_BYTES, readCappedErrorBody } from '../../shared/capped-e
 
 /**
  * Optional structured detail carried alongside a classified error. Populated
- * when the upstream (e.g. the cmem.ai gateway) returns a taxonomy envelope
+ * when the upstream returns a taxonomy envelope
  * `{ code, message, action, url, request_id }`; the worker carries these
  * verbatim so the log line and the session-start warning show the same words.
  */
@@ -190,9 +193,6 @@ export class ClassifiedProviderError extends Error {
     }
   }
 }
-
-/** A trusted cmem gateway credit refusal, or a local pre-send guard for that refusal. */
-export class CmemAllowanceExhaustedError extends ClassifiedProviderError {}
 
 /**
  * What a key pool reports when its last key is spent or refused while another

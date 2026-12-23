@@ -11,6 +11,5 @@ describe('install help text (#4131)', () => {
   it('says no provider needs a claude-mem account', () => {
     expect(providerLine).toBeDefined();
     expect(providerLine).toContain('None of them needs a claude-mem account');
-    expect(providerLine).not.toContain('cmem.ai sign-in');
   });
 });

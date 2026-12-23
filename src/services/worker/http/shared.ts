@@ -3,12 +3,23 @@ import { logger } from '../../../utils/logger.js';
 import type { SessionManager } from '../SessionManager.js';
 import type { DatabaseManager } from '../DatabaseManager.js';
 import type { SessionEventBroadcaster } from '../events/SessionEventBroadcaster.js';
+import type { SessionCompletionHandler } from '../session/SessionCompletionHandler.js';
 import { stripMemoryTags } from '../../../utils/tag-stripping.js';
 import { isProjectExcluded } from '../../../utils/project-filter.js';
 import { shouldSkipAgentObservation } from '../../../shared/should-skip-agent-observation.js';
 import { isToolSkipped } from '../../../shared/is-tool-skipped.js';
+import { isShellCommandSkipped, shellCommandOf } from '../../../shared/shell-command-skip.js';
+import { getRedactionConfig, redactCredentialReaderResponse } from '../../../utils/redaction.js';
+import { GSTACK_MODE_ID, isGstackCommand, isGstackModeId } from '../../../shared/gstack-detection.js';
+import { ModeManager } from '../../domain/ModeManager.js';
+import { resolveSessionMode } from '../session/session-mode.js';
 import { SettingsDefaultsManager } from '../../../shared/SettingsDefaultsManager.js';
 import { isObserverCaptureEnabled } from '../../../shared/observer-capture.js';
+import { archiveTool, archiveReply } from '../archive-capture.js';
+import { isSessionMemoryFileCall } from '../../../shared/session-memory-file.js';
+import type { TranscriptTurn } from '../../../shared/archived-turn.js';
+import { keepTurnTranscript } from '../transcript-capture.js';
+import { observeConversationTurn, shouldObserveConversation } from '../conversation-observation.js';
 import { USER_SETTINGS_PATH } from '../../../shared/paths.js';
 import { getProjectContext } from '../../../utils/project-name.js';
 import { normalizePlatformSource } from '../../../shared/platform-source.js';
@@ -22,11 +33,15 @@ import { lstatSync } from 'node:fs';
 import { isInsideDeliverablesDir } from '../../../shared/deliverables.js';
 import { isPrivatePrompt } from '../../../shared/deliverables-transcript.js';
 import { isExpiredObserverEvent } from '../../../shared/observer-work-policy.js';
+import { normalizeSessionObserverConfigDir, observerUsesSessionAccount } from '../../../shared/observer-account.js';
+import { sanitizeGitHeadFields } from '../../../utils/git-head.js';
 
 export interface IngestContext {
   sessionManager: SessionManager;
   dbManager: DatabaseManager;
   eventBroadcaster: SessionEventBroadcaster;
+  completionHandler?: Pick<SessionCompletionHandler, 'finalizeSession'>;
+  hasPendingGeneratorStart?: (sessionDbId: number) => boolean;
   ensureGeneratorRunning?: (sessionDbId: number, source: string) => void | Promise<void>;
 }
 
@@ -52,87 +67,6 @@ const KIMI_BOOKKEEPING_TOOLS = new Set([
 const HERMES_FILTER_TOOL_NAMES = new Map([
   ['terminal', 'Bash'], ['read_file', 'Read'], ['write_file', 'Write'], ['patch', 'Edit'],
 ]);
-
-// Compile each CLAUDE_MEM_SKIP_BASH_PATTERNS value once, not per observation:
-// ingestObservation runs on the hot path. A cached `null` marks a value that
-// failed to compile, so an invalid regex warns once instead of on every Bash
-// command until the setting is fixed.
-const bashPatternCache = new Map<string, RegExp | null>();
-
-function getBashSkipPattern(pattern: string): RegExp | null {
-  const cached = bashPatternCache.get(pattern);
-  if (cached !== undefined) return cached;
-
-  let compiled: RegExp | null = null;
-  try {
-    compiled = new RegExp(pattern);
-  } catch (error) {
-    logger.warn('INGEST', 'Invalid CLAUDE_MEM_SKIP_BASH_PATTERNS regex — ignoring', {
-      pattern,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-  bashPatternCache.set(pattern, compiled);
-  return compiled;
-}
-
-// This is deliberately not a shell parser. When syntax is ambiguous across
-// Bash and PowerShell, retain the observation rather than drop part of it.
-function simpleCommandSegments(command: string): string[] | null {
-  const segments: string[] = [];
-  let start = 0;
-  let quote: "'" | '"' | null = null;
-  for (let i = 0; i < command.length; i++) {
-    const char = command[i];
-    // cmd.exe expands %VAR% even inside quotes; ^ and ! also have shell-
-    // specific meanings. Without the actual shell, don't guess their effect.
-    if ('%^!'.includes(char)) return null;
-    if (quote === "'") {
-      // cmd.exe does not treat single quotes as quoting. Shell operators or
-      // a double quote here could change command boundaries or redirect IO.
-      if ('&|;\n\r"<>(){}'.includes(char)) return null;
-      if (char === "'") quote = null;
-      continue;
-    }
-    if (char === '`' || char === '\\' || char === '$') return null;
-    if (quote === '"') {
-      if (char === '\n' || char === '\r') return null;
-      if (char === '"') quote = null;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      continue;
-    }
-    if ('<>(){}#'.includes(char)) return null;
-    if (';|&\n\r'.includes(char)) {
-      const segment = command.slice(start, i).trim();
-      if (segment) segments.push(segment);
-      if ((char === '|' || char === '&') && command[i + 1] === char) i++;
-      start = i + 1;
-    }
-  }
-  if (quote) return null;
-  const last = command.slice(start).trim();
-  if (last) segments.push(last);
-  return segments.length ? segments : null;
-}
-
-// The shell command CLAUDE_MEM_SKIP_BASH_PATTERNS is matched against. Claude
-// Code sends `Bash` + `command` (Cursor and Windsurf adapters normalize to the
-// same shape); the Codex transcript watcher sends `exec_command` + `cmd`; on
-// Windows the primary shell arrives as `PowerShell` + `command` (issue #4745 —
-// without this branch the setting silently did nothing there); Antigravity's
-// agy sends `run_command`, and its adapter copies `CommandLine` to `command`.
-function shellCommandOf(toolName: string, toolInput: unknown): string {
-  if (!toolInput || typeof toolInput !== 'object') return '';
-  const input = toolInput as { command?: unknown; cmd?: unknown };
-  const command =
-    toolName === 'Bash' || toolName === 'PowerShell' || toolName === 'run_command' ? input.command
-    : toolName === 'exec_command' ? input.cmd
-    : undefined;
-  return typeof command === 'string' ? command : '';
-}
 
 export function setIngestContext(next: IngestContext): void {
   ctx = next;
@@ -191,6 +125,8 @@ export interface ObservationPayload {
   toolName: string;
   /** Host spelling before semantic normalization, used only for exclusion matching. */
   nativeToolName?: string;
+  /** `mcp__<server>__<tool>`, when `toolName` alone does not say which app the tool belongs to. */
+  mcpToolName?: string;
   toolInput?: unknown;
   toolResponse?: unknown;
   cwd?: string;
@@ -198,6 +134,8 @@ export interface ObservationPayload {
   agentId?: string;
   agentType?: string;
   toolUseId?: string;
+  /** Per-session observer account (#6996); only honored with the opt-in on. */
+  observerClaudeConfigDir?: string | null;
   mediaEventIdentity?: MediaEventIdentity;
   /**
    * Receipt join keys (frozen 2026-09-06). Both nullable and both pass-through:
@@ -221,6 +159,9 @@ export interface ObservationPayload {
    * transcript re-read arrives now too.
    */
   eventOccurredAtEpochMs?: number | null;
+  /** Checkout branch and HEAD commit at capture (branch-scoped memory); validated before use. */
+  branch?: string | null;
+  commitSha?: string;
 }
 
 export async function ingestObservation(payload: ObservationPayload, handoff: IngestHandoff = {}): Promise<IngestResult> {
@@ -253,18 +194,8 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
     return { ok: true, status: 'skipped', reason: 'tool_excluded' };
   }
 
-  const skipBashPatterns = settings.CLAUDE_MEM_SKIP_BASH_PATTERNS.trim();
-  const command = skipBashPatterns ? shellCommandOf(filterToolName, payload.toolInput) : '';
-  if (command) {
-    // A bad user regex never throws here — getBashSkipPattern returns null, so the
-    // command is captured as if no pattern was set.
-    const pattern = getBashSkipPattern(skipBashPatterns);
-    const segments = settings.CLAUDE_MEM_SKIP_BASH_PATTERNS_MATCH_EVERY_SEGMENT === 'true'
-      ? simpleCommandSegments(command)
-      : [command];
-    if (pattern && pattern.test(command) && segments && segments.every(segment => pattern.test(segment))) {
-      return { ok: true, status: 'skipped', reason: 'bash_pattern_excluded' };
-    }
+  if (isShellCommandSkipped(filterToolName, payload.toolInput, settings)) {
+    return { ok: true, status: 'skipped', reason: 'bash_pattern_excluded' };
   }
 
   // #2736 — defense in depth: the hook handler already filters subagent
@@ -276,14 +207,8 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
     return { ok: true, status: 'skipped', reason: agentSkip.reason };
   }
 
-  const fileOperationTools = new Set(['Edit', 'Write', 'Read', 'NotebookEdit']);
-  if (fileOperationTools.has(filterToolName) && payload.toolInput && typeof payload.toolInput === 'object') {
-    const input = payload.toolInput as { file_path?: string; notebook_path?: string; path?: unknown };
-    const filePath = input.file_path || input.notebook_path
-      || (platformSource === 'hermes' && typeof input.path === 'string' ? input.path : '');
-    if (filePath && filePath.includes('session-memory')) {
-      return { ok: true, status: 'skipped', reason: 'session_memory_meta' };
-    }
+  if (isSessionMemoryFileCall(filterToolName, payload.toolInput, platformSource)) {
+    return { ok: true, status: 'skipped', reason: 'session_memory_meta' };
   }
 
   const store = dbManager.getSessionStore();
@@ -350,9 +275,16 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
   const cleanedToolInput = media.toolInput !== undefined
     ? stripMemoryTags(JSON.stringify(media.toolInput))
     : '{}';
-  const cleanedToolResponse = media.toolResponse !== undefined
-    ? stripMemoryTags(JSON.stringify(media.toolResponse))
-    : '{}';
+  // A credential reader (`gh auth token`, `security find-generic-password -w`,
+  // ...) prints a bare value no text pattern can recognize, so its response is
+  // dropped whole. Before the tool_uses write and the observer queue below.
+  const credentialReaderMarker = redactCredentialReaderResponse(
+    shellCommandOf(filterToolName, payload.toolInput), getRedactionConfig());
+  const cleanedToolResponse = credentialReaderMarker !== null
+    ? JSON.stringify(credentialReaderMarker)
+    : media.toolResponse !== undefined
+      ? stripMemoryTags(JSON.stringify(media.toolResponse))
+      : '{}';
 
   // Dual-write: the durable `tool_uses` side index (v51) alongside — never
   // instead of — the pending_messages → generator queue below. This is the one
@@ -380,6 +312,7 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
         agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
         orGenerationId: typeof payload.orGenerationId === 'string' ? payload.orGenerationId : null,
         orSessionId: typeof payload.orSessionId === 'string' ? payload.orSessionId : null,
+        mcpToolName: payload.mcpToolName ?? null,
       });
     } catch (error) {
       // A concurrent SQLite connection can delete the session after the
@@ -402,6 +335,11 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
     // The explicit note is already stored. Its raw receipt above is useful,
     // but observing the echo would duplicate it and buy another provider call.
     return { ok: true, status: 'skipped', reason: 'explicit_memory_write' };
+  }
+
+  if (privacy.prompt.trim()) {
+    archiveTool(store.db, settings, { sessionDbId, promptNumber }, payload.toolName, payload.toolUseId,
+      cleanedToolInput, cleanedToolResponse, payload.eventOccurredAtEpochMs);
   }
 
   // Keep the raw side-index upsert above even on a replay: it may add a late
@@ -441,11 +379,19 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
   if (payload.enqueuedAtEpochMs !== undefined && isExpiredObserverEvent(payload.enqueuedAtEpochMs)) {
     return { ok: true, status: 'skipped', reason: 'expired_live_capture' };
   }
+  if (observerUsesSessionAccount(settings)) {
+    const observerClaudeConfigDir = normalizeSessionObserverConfigDir(payload.observerClaudeConfigDir);
+    if (observerClaudeConfigDir !== undefined) {
+      sessionManager.setObserverClaudeConfigDir(sessionDbId, observerClaudeConfigDir);
+    }
+  }
+
   const queuedMessageId = sessionManager.queueObservation(sessionDbId, {
     tool_name: payload.toolName,
     tool_input: cleanedToolInput,
     tool_response: cleanedToolResponse,
     prompt_number: promptNumber,
+    userRequest: privacy.prompt,
     cwd: cwd || (() => {
       // A host with no checkout (ODS, other HTTP hosts) names its project at
       // session init and never sends a cwd; that is expected. Without a
@@ -463,12 +409,20 @@ export async function ingestObservation(payload: ObservationPayload, handoff: In
     agentId: typeof payload.agentId === 'string' ? payload.agentId : undefined,
     agentType: typeof payload.agentType === 'string' ? payload.agentType : undefined,
     toolUseId: typeof payload.toolUseId === 'string' ? payload.toolUseId : undefined,
+    ...(sanitizeGitHeadFields(payload.branch, payload.commitSha) ?? {}),
     ...(media.refs.length ? { mediaRefs: media.refs, mediaEventKey: media.eventKey } : {}),
     ...(media.failures.length ? { mediaFailures: media.failures } : {}),
   }, payload.enqueuedAtEpochMs);
   if (queuedMessageId === 0) return { ok: true, status: 'skipped', reason: 'duplicate_or_live_buffer_limit' };
   // Enqueued: the hand-off point. Synchronously, before the generator kick.
   handoff.markHandedOff?.();
+  // A session that runs GStack records GStack's decisions, unless its project
+  // picked a mode. Synchronous, so a running generator ends at the boundary
+  // before this very command and the fresh one observes it in GStack mode.
+  // A global mode that already records GStack (gstack, gstack--chill, ...) is kept.
+  if (isGstackCommand(filterToolName, payload.toolInput) && !isGstackModeId(ModeManager.getInstance().getActiveModeId())) {
+    sessionManager.setSessionMode(sessionDbId, GSTACK_MODE_ID, 'gstack');
+  }
 
   await ensureGeneratorRunning?.(sessionDbId, 'observation');
   eventBroadcaster.broadcastObservationQueued(sessionDbId);
@@ -488,6 +442,7 @@ export type SessionIngestOutcome =
   | { status: 'unknown_session' };
 
 export interface SummarizePayload {
+  transcriptTurn?: TranscriptTurn;
   contentSessionId: string;
   /** Already normalized (normalizePlatformSource). */
   platformSource: string;
@@ -495,10 +450,15 @@ export interface SummarizePayload {
   agentId?: string;
   observedModel?: string;
   observedBilling?: string;
+  /** Per-session observer account (#6996); only honored with the opt-in on. */
+  observerClaudeConfigDir?: string | null;
   /** The checkout, from hosts that cannot check exclusions themselves. */
   cwd?: string;
   /** When the hook saw the Stop (hook spool entries only); see ObservationPayload. */
   enqueuedAtEpochMs?: number;
+  /** Checkout branch and HEAD commit at the Stop (branch-scoped memory); validated before use. */
+  branch?: string | null;
+  commitSha?: string;
 }
 
 export async function ingestSummarize(
@@ -578,10 +538,25 @@ export async function ingestSummarize(
   const cleanedLastAssistantMessage = payload.lastAssistantMessage
     ? stripMemoryTags(String(payload.lastAssistantMessage))
     : payload.lastAssistantMessage;
+  // Layer 3: the reply is kept as evidence even when the summary below is
+  // skipped for age. A transcript is stored words, not a model call.
+  keepTurnTranscript(store.db, settings, {
+    sessionDbId, promptNumber, role: 'assistant', text: cleanedLastAssistantMessage,
+  });
+  if (privacy.prompt.trim() && cleanedLastAssistantMessage) {
+    archiveReply(store.db, settings, { sessionDbId, promptNumber }, cleanedLastAssistantMessage, payload.transcriptTurn);
+  }
   if (payload.enqueuedAtEpochMs !== undefined && isExpiredObserverEvent(payload.enqueuedAtEpochMs)) {
     return { status: 'skipped', reason: 'expired_live_capture' };
   }
-  const queuedMessageId = sessionManager.queueSummarize(sessionDbId, cleanedLastAssistantMessage, promptNumber, payload.enqueuedAtEpochMs, payload.cwd);
+  if (observerUsesSessionAccount(settings)) {
+    const observerClaudeConfigDir = normalizeSessionObserverConfigDir(payload.observerClaudeConfigDir);
+    if (observerClaudeConfigDir !== undefined) {
+      sessionManager.setObserverClaudeConfigDir(sessionDbId, observerClaudeConfigDir);
+    }
+  }
+  const queuedMessageId = sessionManager.queueSummarize(sessionDbId, cleanedLastAssistantMessage, promptNumber, payload.enqueuedAtEpochMs, payload.cwd,
+    sanitizeGitHeadFields(payload.branch, payload.commitSha), privacy.prompt);
   if (queuedMessageId === 0) return { status: 'skipped', reason: 'live_buffer_limit' };
   // Enqueued: the hand-off point. Synchronously, before the generator kick.
   handoff.markHandedOff?.();
@@ -589,6 +564,24 @@ export async function ingestSummarize(
   await ensureGeneratorRunning?.(sessionDbId, 'summarize');
 
   eventBroadcaster.broadcastSummarizeQueued();
+
+  // TITANS: one live conversation-observation request for this turn, never
+  // awaited, never queued. Its own gates skip it when off, busy or unhealthy.
+  if (shouldObserveConversation(settings)) {
+    void observeConversationTurn(
+      {
+        store,
+        settings,
+        observer: sessionManager.getConversationObserver?.(),
+        // The session's own mode (project or GStack), so its concepts match what startup reads back.
+        mode: () => resolveSessionMode(sessionManager.getSession?.(sessionDbId)),
+      },
+      { sessionDbId, promptNumber, assistantText: cleanedLastAssistantMessage },
+    ).catch(error => {
+      logger.warn('SESSION', 'Conversation observation skipped after an error', { sessionId: sessionDbId },
+        error instanceof Error ? error : new Error(String(error)));
+    });
+  }
 
   return { status: 'accepted' };
 }
@@ -710,7 +703,7 @@ export function ingestDeliverables(
 
 export async function ingestSessionEnd(
   payload: SessionEndPayload,
-  deps: Pick<IngestContext, 'sessionManager' | 'dbManager'> = requireIngestContext(),
+  deps: Pick<IngestContext, 'sessionManager' | 'dbManager' | 'completionHandler' | 'hasPendingGeneratorStart'> = requireIngestContext(),
   handoff: IngestHandoff = {},
 ): Promise<SessionIngestOutcome> {
   const store = deps.dbManager.getSessionStore();
@@ -723,6 +716,13 @@ export async function ingestSessionEnd(
     return { status: 'unknown_session' };
   }
 
+  const hasWork = deps.sessionManager.hasActiveOrPendingWork?.(sessionDbId)
+    ?? Boolean(deps.sessionManager.getSession?.(sessionDbId)?.generatorPromise);
+  if (!hasWork && !deps.hasPendingGeneratorStart?.(sessionDbId)) {
+    await deps.completionHandler?.finalizeSession?.(sessionDbId);
+  } else {
+    deps.sessionManager.deferSessionEndCompletion?.(sessionDbId);
+  }
   // No provider-bound work follows a session end.
   handoff.markHandedOff?.();
   return { status: 'accepted' };

@@ -160,29 +160,37 @@ def setting(settings: Dict[str, Any], key: str, default: str = "",
     return default
 
 
-def _glob_regex(pattern: str) -> "re.Pattern[str]":
+def _glob_regex(pattern: str, ignore_case: bool) -> "re.Pattern[str]":
     expanded = os.path.expanduser(pattern.replace("\\", "/")).replace("\\", "/")
     regex = re.sub(r"[.+^${}()|\[\]\\]", lambda m: "\\" + m.group(0), expanded)
+    # A complete `**/` segment also matches no directory.
+    regex = re.sub(r"(^|/)\*\*(?=/)", "\\1\1", regex)
     regex = regex.replace("**", "\0").replace("*", "[^/]*").replace("?", "[^/]").replace("\0", ".*")
-    return re.compile("^" + regex + "$")
+    regex = regex.replace("\1/", "(?:.*/)?")
+    return re.compile(regex, re.DOTALL | (re.IGNORECASE if ignore_case else 0))
 
 
 def is_project_excluded(cwd: str, patterns: str) -> bool:
     """CLAUDE_MEM_EXCLUDED_PROJECTS, matched as the worker matches it: comma-separated
-    globs (*, **, ?, leading ~) against the full path and its last folder name."""
+    globs (*, **, ?, leading ~) against the full path and its last folder name.
+    `dir/**` also covers `dir` itself, and Windows drive paths ignore case."""
     if not cwd or not patterns or not patterns.strip():
         return False
     path = cwd.replace("\\", "/")
     name = path.rstrip("/").rsplit("/", 1)[-1]
+    ignore_case = re.match(r"[A-Za-z]:(?:/|$)", path) is not None
     for pattern in (p.strip() for p in patterns.split(",")):
         if not pattern:
             continue
         try:
-            regex = _glob_regex(pattern)
+            regex = _glob_regex(pattern, ignore_case)
+            if regex.fullmatch(path) or regex.fullmatch(name):
+                return True
+            if (pattern.replace("\\", "/").endswith("/**")
+                    and _glob_regex(pattern[:-3], ignore_case).fullmatch(path.rstrip("/"))):
+                return True
         except re.error:
             continue
-        if regex.match(path) or regex.match(name):
-            return True
     return False
 
 
@@ -221,7 +229,8 @@ def checkout_project(cwd: str) -> str:
         found = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir",
              "--git-common-dir"],
-            capture_output=True, text=True, timeout=2.0, check=False)
+            # Git prints paths as UTF-8; the locale encoding is a legacy code page on Windows.
+            capture_output=True, text=True, encoding="utf-8", timeout=2.0, check=False)
         lines = found.stdout.split("\n") if found.returncode == 0 else []
         if len(lines) >= 3 and lines[0]:
             top, git_dir, common = (os.path.normpath(line) for line in lines[:3])
@@ -317,6 +326,11 @@ class RequestFailed(Exception):
     pass
 
 
+# Like the other claude-mem clients, never route worker requests through
+# HTTP_PROXY: they carry prompts and tool output.
+WORKER_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class Transport:
     """One bounded HTTP request at a time; a failure counts toward the breaker."""
 
@@ -325,7 +339,7 @@ class Transport:
         self.breaker = breaker or Breaker()
 
     def _send(self, method: str, url: str, body: Any, timeout: float,
-              headers: Dict[str, str]) -> bytes:
+              headers: Dict[str, str], open_url: Callable[..., Any]) -> bytes:
         if self.breaker.open():
             raise RequestFailed("breaker open")
         data = None if body is None else json.dumps(body).encode("utf-8")
@@ -334,7 +348,7 @@ class Transport:
             request.add_header("content-type", "application/json")
             for name, value in headers.items():
                 request.add_header(name, value)
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with open_url(request, timeout=timeout) as response:
                 payload = response.read()
         except urllib.error.HTTPError as error:
             # A 4xx is a permanent client error: the same request fails the same
@@ -352,12 +366,12 @@ class Transport:
 
     def worker(self, method: str, path: str, body: Any = None,
                timeout: float = WRITE_TIMEOUT_S) -> bytes:
-        return self._send(method, self.config.worker_base + path, body, timeout, {})
+        return self._send(method, self.config.worker_base + path, body, timeout, {}, WORKER_OPENER.open)
 
     def server(self, method: str, path: str, body: Any = None,
                timeout: float = WRITE_TIMEOUT_S) -> bytes:
         return self._send(method, self.config.server_url + path, body, timeout,
-                          {"authorization": "Bearer " + self.config.api_key})
+                          {"authorization": "Bearer " + self.config.api_key}, urllib.request.urlopen)
 
 
 def as_json(payload: bytes) -> Dict[str, Any]:
@@ -488,7 +502,8 @@ class ClaudeMemClient:
     # -- writes -------------------------------------------------------------
 
     def record_prompt(self, session_id: str, cwd: str, prompt: str) -> None:
-        self._enqueue(lambda: self._record_prompt(self._session(session_id), cwd, prompt))
+        occurred_at = int(time.time() * 1000)
+        self._enqueue(lambda: self._record_prompt(self._session(session_id), cwd, prompt, occurred_at))
 
     def record_tool(self, session_id: str, cwd: str, tool_name: str, tool_input: Any,
                     tool_response: Any, tool_use_id: str = "") -> None:
@@ -513,7 +528,7 @@ class ClaudeMemClient:
             return
         self._enqueue(lambda: self._save_note(self._session(session_id), cwd, text, title, metadata))
 
-    def _record_prompt(self, session: Session, cwd: str, prompt: str) -> None:
+    def _record_prompt(self, session: Session, cwd: str, prompt: str, occurred_at: int) -> None:
         # Notes Hermes was handed come back inside the user message; they are
         # not part of what the user asked.
         if session.excluded or self._excluded(cwd):
@@ -553,6 +568,7 @@ class ClaudeMemClient:
                     "contentSessionId": session.id,
                     "prompt": prompt,
                     "platformSource": PLATFORM_SOURCE,
+                    "telemetryPromptEpochMs": occurred_at,
                     "cwd": cwd,
                 }))
                 if reply.get("reason") == "project_excluded":

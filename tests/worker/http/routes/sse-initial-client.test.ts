@@ -5,10 +5,9 @@ import { SSEBroadcaster } from '../../../../src/services/worker/SSEBroadcaster.j
 import { ViewerRoutes } from '../../../../src/services/worker/http/routes/ViewerRoutes.js';
 import type { DatabaseManager } from '../../../../src/services/worker/DatabaseManager.js';
 import type { SessionManager } from '../../../../src/services/worker/SessionManager.js';
-import { composeViewerSyncStatus, type ViewerSyncStatus } from '../../../../src/shared/viewer-sync-status.js';
 
 class Viewer extends EventEmitter {
-  readonly frames: Array<{ type: string; queueDepth?: number; projects?: string[]; sync?: ViewerSyncStatus }> = [];
+  readonly frames: Array<{ type: string; queueDepth?: number; projects?: string[]; capabilities?: unknown }> = [];
   destroyed = false;
   writableEnded = false;
   setHeader() { return this; }
@@ -20,17 +19,18 @@ class Viewer extends EventEmitter {
   asResponse(): Response { return this as unknown as Response; }
 }
 
-function harness(getSyncStatus?: () => ViewerSyncStatus) {
+function harness() {
   const broadcaster = new SSEBroadcaster();
   let stream!: (req: Request, res: Response) => void;
   const catalog = { projects: ['project'], sources: ['claude-code'], projectsBySource: {} };
-  const state = { processing: async () => false };
+  const state = { queueDepth: 0 };
   const routes = new ViewerRoutes(broadcaster, {
     getSessionStore: () => ({ getProjectCatalog: () => catalog }),
   } as unknown as DatabaseManager, {
-    isAnySessionProcessing: () => state.processing(),
-    getTotalActiveWork: async () => 0,
-  } as unknown as SessionManager, getSyncStatus);
+    getTotalQueueDepth: () => state.queueDepth,
+    isAnySessionProcessing: async () => state.queueDepth > 0,
+    getTotalActiveWork: async () => state.queueDepth,
+  } as unknown as SessionManager);
   routes.setupRoutes({
     use() {},
     get(path: string, handler: typeof stream) { if (path === '/stream') stream = handler; },
@@ -47,32 +47,15 @@ function harness(getSyncStatus?: () => ViewerSyncStatus) {
   };
 }
 
-// Let the handler's initial async status reads settle, with no wall-clock sleep.
+// Let any pending stream work settle, with no wall-clock sleep.
 const settled = () => new Promise<void>(resolve => setImmediate(resolve));
 
 describe('viewer connection snapshots', () => {
-  it('sends unchanged sync eligibility on every cold load and reconnect', async () => {
-    const unconfigured = composeViewerSyncStatus(null, null, null);
-    const connected: ViewerSyncStatus = { ...unconfigured, configured: true, state: 'offline' };
-    for (const snapshot of [unconfigured, connected]) {
-      const h = harness(() => snapshot);
-      try {
-        const first = h.connect(); await settled();
-        expect(first.frames[1].sync).toEqual(snapshot);
-        first.destroy();
-        const second = h.connect(); await settled();
-        expect(second.frames[1].sync).toEqual(snapshot);
-        expect(second.frames.map(frame => frame.type)).toEqual(['connected', 'initial_load', 'processing_status']);
-      } finally { h.close(); }
-    }
-  });
-
-  it('preserves the initial catalog if sync status is unavailable', async () => {
-    const h = harness(() => { throw new Error('sync unavailable'); });
+  it('advertises whole-memory search in the initial stream snapshot', async () => {
+    const h = harness();
     try {
       const viewer = h.connect(); await settled();
-      expect(viewer.frames[1].projects).toEqual(['project']);
-      expect(viewer.frames[1].sync).toBeUndefined();
+      expect(viewer.frames[1].capabilities).toEqual({ memorySearch: true });
     } finally { h.close(); }
   });
 
@@ -98,18 +81,20 @@ describe('viewer connection snapshots', () => {
     } finally { h.close(); }
   });
 
-  it('does not broadcast a departed viewer\'s delayed initial status over a live update', async () => {
+  it('sends the initial depth synchronously before subsequent live updates', async () => {
     const h = harness();
     try {
-      const first = h.connect(); await settled();
-      let release!: (value: boolean) => void;
-      h.state.processing = () => new Promise<boolean>(resolve => { release = resolve; });
-      const departed = h.connect();
-      departed.destroy();
+      h.state.queueDepth = 3;
+      const first = h.connect();
+      expect(first.frames.at(-1)).toMatchObject({ type: 'processing_status', queueDepth: 3, isProcessing: true });
+      h.state.queueDepth = 0;
+      h.broadcaster.broadcast({ type: 'processing_status', isProcessing: false, queueDepth: 0 });
+      await settled();
+      expect(first.frames.at(-1)?.queueDepth).toBe(0);
+      expect(first.frames.map(frame => frame.type)).toEqual(['connected', 'initial_load', 'processing_status', 'processing_status']);
+      first.destroy();
       h.broadcaster.broadcast({ type: 'processing_status', isProcessing: true, queueDepth: 9 });
-      release(false); await settled();
-      expect(first.frames.at(-1)?.queueDepth).toBe(9);
-      expect(departed.frames.map(frame => frame.type)).toEqual(['connected', 'initial_load']);
+      expect(first.frames.at(-1)?.queueDepth).toBe(0);
     } finally { h.close(); }
   });
 

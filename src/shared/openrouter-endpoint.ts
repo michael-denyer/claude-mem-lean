@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Cycle-free OpenRouter endpoint resolution and classification.
+ *
+ * Imports strictly from `./openrouter-base-url.js` so
+ * SettingsDefaultsManager, providers, and UI/observability surfaces can share
+ * a single source of truth without introducing circular dependencies.
+ */
+
+import { isOpenRouterApiUrl } from './openrouter-base-url.js';
+
+export const OPENROUTER_ENDPOINT_CLASSES = ['openrouter', 'custom'] as const;
+
+export type OpenRouterEndpointClass = (typeof OPENROUTER_ENDPOINT_CLASSES)[number];
+
+export const OPENROUTER_ENDPOINT_LABELS: Record<OpenRouterEndpointClass, string> = {
+  openrouter: 'openrouter.ai',
+  custom: 'custom',
+};
+
+function trimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * Human-readable label for an OpenRouter endpoint class.
+ */
+export function openRouterEndpointLabel(endpoint: OpenRouterEndpointClass): string {
+  return OPENROUTER_ENDPOINT_LABELS[endpoint];
+}
+
+/**
+ * Resolve the effective OpenRouter base URL from configured settings and
+ * environment variables.
+ */
+export function resolveEffectiveOpenRouterBaseUrl(
+  configuredBaseUrl: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const configured = trimmedString(configuredBaseUrl);
+  if (configured) {
+    return configured;
+  }
+  if (Object.prototype.hasOwnProperty.call(env, 'CLAUDE_MEM_OPENROUTER_BASE_URL')) {
+    return '';
+  }
+  return trimmedString(env.OPENROUTER_BASE_URL);
+}
+
+/**
+ * Classify a concrete non-empty OpenRouter URL into `'openrouter'` or `'custom'`.
+ */
+export function classifyOpenRouterEndpoint(url: string): OpenRouterEndpointClass {
+  if (isOpenRouterApiUrl(url)) return 'openrouter';
+  return 'custom';
+}
+
+/**
+ * Classify a configured base URL (where blank or non-string means the default
+ * `openrouter.ai` endpoint).
+ */
+export function configuredOpenRouterEndpointClass(baseUrl: unknown): OpenRouterEndpointClass {
+  const trimmed = trimmedString(baseUrl);
+  return trimmed ? classifyOpenRouterEndpoint(trimmed) : 'openrouter';
+}

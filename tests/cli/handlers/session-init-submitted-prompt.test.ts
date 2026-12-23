@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  recordSessionPrompt,
   sessionInitHandler,
   setSessionInitDependenciesForTesting,
 } from '../../../src/cli/handlers/session-init.js';
+import { SettingsDefaultsManager } from '../../../src/shared/SettingsDefaultsManager.js';
 import { normalizeSubmittedPrompt } from '../../../src/cli/adapters/claude-code.js';
 
 // Qwen Code fires UserPromptSubmit before every supported model invocation,

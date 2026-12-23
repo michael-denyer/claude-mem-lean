@@ -1,7 +1,8 @@
+import { MIN_CONTEXT_WINDOW_TOKENS, OBSERVER_MAX_OUTPUT_TOKENS_BOUNDS } from '../../shared/settings-schema.js';
+export { MIN_CONTEXT_WINDOW_TOKENS, OBSERVER_MAX_OUTPUT_TOKENS_BOUNDS } from '../../shared/settings-schema.js';
 import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { isOpenRouterApiUrl } from '../../shared/openrouter-base-url.js';
-import { isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 import { OBS_PROMPT_FIELD_MAX_CHARS } from '../../sdk/prompts.js';
 import { logger } from '../../utils/logger.js';
 import type { GeminiModel } from './GeminiProvider.js';
@@ -48,14 +49,6 @@ const FETCH_TIMEOUT_MS = 3_000;
  * window as 131,072 retires generations early rather than overflowing.
  */
 export const FALLBACK_CONTEXT_WINDOW_TOKENS = 131_072;
-
-/**
- * Floor for the CLAUDE_MEM_OBSERVER_CONTEXT_WINDOW override. Prompt
- * scaffolding alone is on the order of 1k tokens, so below this no budget
- * produces a request that fits (PR #3516 review); a smaller override is a
- * misconfiguration and is clamped up with a warning.
- */
-export const MIN_CONTEXT_WINDOW_TOKENS = 8_192;
 
 /**
  * Gemini has no models catalogue. All five allowlisted models are Flash-family
@@ -265,8 +258,8 @@ function parseContextWindowOverride(raw: unknown): number | null {
  * MIN_CONTEXT_WINDOW_TOKENS) → Claude map → Gemini map → OpenRouter catalogue
  * → FALLBACK_CONTEXT_WINDOW_TOKENS.
  *
- * The catalogue is consulted only for openrouter.ai and the cmem.ai gateway,
- * which serves OpenRouter model ids. Any other OpenAI-compatible endpoint
+ * The catalogue is consulted only for openrouter.ai. Any other
+ * OpenAI-compatible endpoint
  * serves models the catalogue knows nothing about, so a lookup there would be
  * a name collision at best; set the override for those.
  */
@@ -287,7 +280,7 @@ export async function resolveContextWindowTokens(
     return GEMINI_CONTEXT_WINDOWS[model as GeminiModel] ?? FALLBACK_CONTEXT_WINDOW_TOKENS;
   }
 
-  if (!apiUrl || !(isOpenRouterApiUrl(apiUrl) || isCmemGatewayUrl(apiUrl))) {
+  if (!apiUrl || !isOpenRouterApiUrl(apiUrl)) {
     return FALLBACK_CONTEXT_WINDOW_TOKENS;
   }
 
@@ -322,7 +315,7 @@ const DENSE_RUN_CHARS = 12;
  * Chars per token for dense text. greptile measured 1.02M tokens from under
  * 2M dense chars, so ~4 chars/token admitted requests the model then refused.
  */
-const DENSE_CHARS_PER_TOKEN = 2.5;
+export const DENSE_CHARS_PER_TOKEN = 2.5;
 
 /**
  * Cheap token estimate for a condense payload, with no tokenizer: one linear
@@ -360,18 +353,15 @@ export function condenseInputMaxTokens(contextWindowTokens: number | undefined):
 
 /**
  * Output-token cap per observer reply when CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS
- * is unset or invalid. It is the answer's budget only: an OpenRouter request
- * that turns reasoning on caps reasoning separately and adds that budget to
- * max_tokens (OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT, reasoning-budget.ts).
+ * is unset or invalid. It is the answer's budget only: an OpenRouter or
+ * OpenAI-compatible request that asks for a reasoning effort adds reasoning's
+ * own budget to max_tokens (OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT, reasoning-budget.ts).
  * Reason: measured 2026-10-23, six real observer inputs through the production
  * routing (deepseek-v4-flash-0731, reasoning off): replies used 360-1,268
  * tokens, a 1,024 cap cut 1 of 6 mid-observation, 4,096 cut none. Unused
  * budget is not billed; a reply that hits it is reported (ResponseProcessor).
  */
 export const DEFAULT_OBSERVER_MAX_OUTPUT_TOKENS = 4096;
-
-/** Fewer cannot hold an observation or a summary; more is a typo. */
-export const OBSERVER_MAX_OUTPUT_TOKENS_BOUNDS = { min: 256, max: 1_000_000 } as const;
 
 /**
  * The output-token cap every HTTP observer request sends (#3868): OpenRouter's

@@ -1,4 +1,6 @@
 datasets/
+# The eval's dataset loaders are source code.
+!/scripts/eval/datasets/
 node_modules
 dist/
 /dsh/lib/
@@ -13,7 +15,6 @@ dist/
 .claude/settings.local.json
 .claude/agents/
 .claude/skills/*
-!.claude/skills/community-sweep/
 .claude/plans/
 .claude/worktrees/
 plugin/data/
@@ -30,6 +31,8 @@ src/ui/viewer.html
 
 .mcp.json
 # the cmem-pro plugin ships its connector reference (a URL, no credentials)
+# goose Open Plugins registers the memory MCP server from this file
+!integrations/goose-plugin/.mcp.json
 .cursor/
 
 .idea/
@@ -74,3 +77,7 @@ tests/**/.generated/
 
 # bun test --coverage output
 coverage/
+
+# Downloaded data, embeddings and local reports from the search eval.
+/scripts/eval/.cache/
+/scripts/eval/results/

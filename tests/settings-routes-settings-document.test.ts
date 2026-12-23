@@ -56,12 +56,19 @@ describe('SettingsRoutes settings document writes', () => {
     const { server, url } = await startServer();
 
     try {
+      const observerSettings = {
+        CLAUDE_MEM_TRANSCRIPT_ARCHIVE_ENABLED: 'false',
+        CLAUDE_MEM_FIELD_CONDENSE_ENABLED: 'false',
+        CLAUDE_MEM_SKIP_TOOLS: 'Read, Grep',
+        CLAUDE_MEM_EXCLUDED_PROJECTS: 'scratch-*',
+      };
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           CLAUDE_MEM_MODEL: 'new-model',
           CLAUDE_CODE_PATH: '~/bin/claude',
+          ...observerSettings,
         }),
       });
 
@@ -70,6 +77,7 @@ describe('SettingsRoutes settings document writes', () => {
       expect(written.theme).toBe('dark');
       expect(written.CLAUDE_CODE_MAX_OUTPUT_CHARS).toBe('12000');
       expect(written.env.CLAUDE_MEM_MODEL).toBe('new-model');
+      expect(written.env).toMatchObject(observerSettings);
       expect(written.env.KEEP_ME).toBe('yes');
       expect(written.CLAUDE_MEM_MODEL).toBeUndefined();
       // CLAUDE_CODE_PATH is file/env only (#4166): an HTTP write never lands.
@@ -223,13 +231,13 @@ describe('SettingsRoutes SessionStart block settings', () => {
     const { status, written } = await postSettings({
       CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT: 'false',
       CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: 'false',
-      CLAUDE_MEM_WELCOME_HINT_ENABLED: 'false',
+      CLAUDE_MEM_WELCOME_HINT_ENABLED: 'true',
     });
 
     expect(status).toBe(200);
     expect(written.CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT).toBe('false');
     expect(written.CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED).toBe('false');
-    expect(written.CLAUDE_MEM_WELCOME_HINT_ENABLED).toBe('false');
+    expect(written.CLAUDE_MEM_WELCOME_HINT_ENABLED).toBe('true');
   });
 
   it('rejects a non-boolean value for a SessionStart toggle', async () => {

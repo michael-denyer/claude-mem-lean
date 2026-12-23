@@ -1,12 +1,19 @@
-import { describe, it, expect } from 'bun:test';
-import { readFileSync } from 'fs';
+import { afterEach, beforeEach, describe, it, expect, mock, spyOn } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import { antigravityCliAdapter } from '../../../src/cli/adapters/antigravity-cli.js';
+import { SessionStore } from '../../../src/services/sqlite/SessionStore.js';
+import { setIngestContext, ingestObservation } from '../../../src/services/worker/http/shared.js';
+import { boundObservationDispatch } from '../../../src/shared/media-ingress.js';
+import { logger } from '../../../src/utils/logger.js';
 
 // Real agy 1.4.9 PostToolUse payloads (#5093): an MCP call arrives as
 // `call_mcp_tool` with { ServerName, ToolName, Arguments }, and no payload
 // carries a tool-call id.
 const fixture = JSON.parse(readFileSync(join(import.meta.dir, '../../fixtures/hosts/antigravity-cli-1.4.9-post-tool-use.json'), 'utf8'));
+const fixture15 = JSON.parse(readFileSync(join(import.meta.dir, '../../fixtures/hosts/antigravity-cli-1.5.30-post-tool-use.json'), 'utf8'));
 const CONVERSATION = fixture.callMcpTool.conversationId as string;
 
 /** The captured call_mcp_tool envelope, calling another claude-mem tool. */
@@ -47,4 +54,115 @@ describe('antigravityCliAdapter - MCP calls and tool-call identity (agy 1.4.9 pa
     expect(result.toolName).toBe('call_mcp_tool');
     expect(result.toolInput).toEqual({ Something: 'else' });
   });
+});
+
+describe('an agy PostToolUse result is captured', () => {
+  let store: SessionStore;
+  let workspace: string;
+  let loggerSpies: ReturnType<typeof spyOn>[] = [];
+
+  beforeEach(() => {
+    loggerSpies = (['info', 'debug', 'warn', 'error', 'dataIn'] as const).map((level) => spyOn(logger, level).mockImplementation(() => {}));
+    store = new SessionStore(new Database(':memory:'));
+    workspace = mkdtempSync(join(tmpdir(), 'agy-workspace-'));
+    setIngestContext({
+      sessionManager: { queueObservation: async () => {} } as any,
+      dbManager: { getSessionStore: () => store } as any,
+      eventBroadcaster: { broadcastObservationQueued: mock(() => {}) } as any,
+      ensureGeneratorRunning: mock(async () => {}),
+    });
+  });
+
+  afterEach(() => {
+    loggerSpies.forEach((spy) => spy.mockRestore());
+    store.close();
+    rmSync(workspace, { recursive: true, force: true });
+  });
+
+  it('captures agy 1.5.30 PostToolUse result through privacy stripping, oversize bounding, and toolUseId deduplication', async () => {
+    const queued: Array<{ toolResponse: string }> = [];
+    setIngestContext({
+      sessionManager: {
+        queueObservation: async (_sessionDbId: number, obs: { tool_response: string }) => {
+          queued.push({ toolResponse: obs.tool_response });
+        },
+      } as any,
+      dbManager: { getSessionStore: () => store } as any,
+      eventBroadcaster: { broadcastObservationQueued: mock(() => {}) } as any,
+      ensureGeneratorRunning: mock(async () => {}),
+    });
+
+    const conv = fixture15.runCommandSuccess.conversationId as string;
+    store.createSDKSession(conv, workspace.split('/').pop()!, 'Run command', undefined, 'antigravity-cli');
+    store.saveUserPrompt(conv, 1, 'Run command');
+
+    // 1. Normal output with <private> tag: private block must be stripped while public output survives.
+    const rawWithPrivate = {
+      ...structuredClone(fixture15.runCommandSuccess),
+      workspacePaths: [workspace],
+      cwd: workspace,
+      result: 'Command exited with code 0.\n\nCommand output:\nvisible-ok <private>top-secret-token</private> tail-ok\n',
+    };
+    const norm = antigravityCliAdapter.normalizeInput(rawWithPrivate);
+    const bounded = boundObservationDispatch({ tool_input: norm.toolInput, tool_response: norm.toolResponse });
+    await ingestObservation({
+      contentSessionId: norm.sessionId!,
+      platformSource: 'antigravity-cli',
+      toolName: norm.toolName!,
+      toolInput: bounded.tool_input,
+      toolResponse: bounded.tool_response,
+      cwd: norm.cwd,
+      toolUseId: norm.toolUseId,
+    });
+    // Replay the exact same step: tool_uses must deduplicate by toolUseId.
+    await ingestObservation({
+      contentSessionId: norm.sessionId!,
+      platformSource: 'antigravity-cli',
+      toolName: norm.toolName!,
+      toolInput: bounded.tool_input,
+      toolResponse: bounded.tool_response,
+      cwd: norm.cwd,
+      toolUseId: norm.toolUseId,
+    });
+
+    const rows = store.queryToolUses({ contentSessionId: conv });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.tool_use_id).toBe(`${conv}-step-2`);
+    expect(queued[0]!.toolResponse).toContain('visible-ok');
+    expect(queued[0]!.toolResponse).toContain('tail-ok');
+    expect(queued[0]!.toolResponse).not.toContain('top-secret-token');
+
+    // 2. Non-zero shell exit (error == "", result carries exit code 7) is preserved.
+    const nonZero = antigravityCliAdapter.normalizeInput({
+      ...structuredClone(fixture15.runCommandNonZeroExit),
+      workspacePaths: [workspace],
+      cwd: workspace,
+    });
+    expect(nonZero.toolResponse).toContain('Command exited with code 7');
+
+    // 3. Tool-level failure (error == "file does not exist", result == "") keeps is_error marker.
+    const failed = antigravityCliAdapter.normalizeInput({
+      ...structuredClone(fixture15.readFileError),
+      workspacePaths: [workspace],
+      cwd: workspace,
+    });
+    expect(failed.toolResponse).toEqual({ is_error: true, error: 'file does not exist' });
+
+    // 4. Oversize result (>5 MiB worker JSON cap) is bounded without leaking <private> blocks across the cut.
+    const huge = `head-marker <private>${'S'.repeat(80_000)}</private> ${'A'.repeat(5_300_000)} tail-marker`;
+    const hugeNorm = antigravityCliAdapter.normalizeInput({
+      ...structuredClone(fixture15.runCommandSuccess),
+      stepIdx: 8,
+      workspacePaths: [workspace],
+      cwd: workspace,
+      result: huge,
+    });
+    const hugeBounded = boundObservationDispatch({ tool_input: hugeNorm.toolInput, tool_response: hugeNorm.toolResponse });
+    const hugeSerialized = JSON.stringify(hugeBounded.tool_response);
+    expect(hugeSerialized).toContain('head-marker');
+    expect(hugeSerialized).toContain('tail-marker');
+    expect(hugeSerialized).toContain('elided reason');
+    expect(hugeSerialized).not.toContain('SSSSSSSS');
+  });
+
 });

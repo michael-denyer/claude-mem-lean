@@ -105,10 +105,6 @@ describe('OpenAICompatibleProvider init response', () => {
         db: sessionDbWithoutMedia(), ensureMemorySessionIdRegistered: mock(() => {}),
         updateMemorySessionId: mock(() => {}),
       }),
-      getChromaSync: () => ({
-        syncObservation: mock(() => Promise.resolve()),
-        syncSummary: mock(() => Promise.resolve()),
-      }),
     } as unknown as DatabaseManager;
 
     sessionManager = {

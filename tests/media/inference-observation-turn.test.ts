@@ -8,35 +8,31 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { SessionStore } from '../../src/services/sqlite/SessionStore.js';
+import type { DocKind } from '../../src/services/vector/doc-kind.js';
 import { MediaStore } from '../../src/services/media/store.js';
 import { ingestObservation, setIngestContext } from '../../src/services/worker/http/shared.js';
 import { OpenRouterProvider } from '../../src/services/worker/OpenRouterProvider.js';
 import { __resetContextWindowCacheForTests } from '../../src/services/worker/context-window.js';
-import { __resetMediaCapabilityCacheForTests } from '../../src/services/worker/media-capability.js';
 import { SettingsDefaultsManager } from '../../src/shared/SettingsDefaultsManager.js';
 import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import { logger } from '../../src/utils/logger.js';
 import type { ActiveSession, PendingMessageWithId } from '../../src/services/worker-types.js';
 import { processAgentResponse, snapshotResponseContext } from '../../src/services/worker/agents/ResponseProcessor.js';
 import { freezeResponseMedia, prepareTurnImages } from '../../src/services/media/inference.js';
-import { LOCAL_IMAGE_REQUEST_BOUNDS } from '../../src/services/worker/media-capability.js';
+import * as mediaCapability from '../../src/services/worker/media-capability.js';
 import { fitTurnImagesToBody, buildOpenRouterRequestBody } from '../../src/services/worker/OpenRouterProvider.js';
 import { DataRoutes } from '../../src/services/worker/http/routes/DataRoutes.js';
 import { PaginationHelper } from '../../src/services/worker/PaginationHelper.js';
-import { CMEM_CORRELATION_HEADER } from '../../src/services/worker/cmem-request-correlation.js';
 
 const SCRATCH = join(import.meta.dir, '../../.scratch');
 const fixtureText = (name: string) => readFileSync(new URL(`../fixtures/media-v1/inference/${name}`, import.meta.url), 'utf8');
 const capabilityFixture = JSON.parse(fixtureText('capability.json'));
+const { LOCAL_IMAGE_REQUEST_BOUNDS } = mediaCapability;
 const OPENROUTER_CHAT = 'https://openrouter.ai/api/v1/chat/completions';
-const GATEWAY_CHAT = 'https://cmem.ai/api/inference/v1/chat/completions';
-const GATEWAY_CAPABILITIES = 'https://cmem.ai/api/inference/v1/capabilities';
 const MODELS_URL = 'https://openrouter.ai/api/v1/models';
-const MEMORY_KEY = 'cm_pro_0123456789abcdef01234567';
 const IMAGE_MODEL = '~deepseek/deepseek-flash-latest';
 const IMAGE_CATALOG = capabilityFixture.qualification_cases.find((entry: { name: string }) => entry.name === 'alias_to_image_capable').catalog;
 const TEXT_ONLY_CATALOG = capabilityFixture.qualification_cases.find((entry: { name: string }) => entry.name === 'alias_to_text_only').catalog;
-const QUALIFIED_RESPONSE = capabilityFixture.responses.find((entry: { name: string }) => entry.name === 'qualified').body;
 
 const RED = { r: 220, g: 30, b: 40 };
 const BLUE = { r: 20, g: 60, b: 210 };
@@ -54,13 +50,13 @@ let modeSpy: ReturnType<typeof spyOn>;
 let logSpies: ReturnType<typeof spyOn>[];
 let originalFetch: typeof fetch;
 let chatBodies: string[];
-let chatHeaders: Headers[];
 let chatReplies: Array<() => Response>;
 let catalog: unknown[];
 let otherCalls: string[];
-let capabilityBody: Record<string, unknown>;
 let confirmed: number;
 let confirmHook: () => void;
+let indexNotices: Array<{ kind: DocKind; id: number; inTransaction: boolean; links: number }>;
+let indexNotificationError: Error | undefined;
 
 beforeAll(async () => {
   const make = (color: typeof RED) => sharp({ create: { width: 320, height: 180, channels: 3, background: color } }).png().toBuffer();
@@ -73,7 +69,14 @@ beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(SCRATCH, 'media-inference-')));
   mkdirSync(join(dir, 'project'));
   db = new Database(':memory:');
-  sessions = new SessionStore(db);
+  indexNotices = [];
+  indexNotificationError = undefined;
+  sessions = new SessionStore(db, {
+    onSearchDocumentSaved: (kind, id) => {
+      if (indexNotificationError) throw indexNotificationError;
+      indexNotices.push({ kind, id, inTransaction: db.inTransaction, links: count('SELECT COUNT(*) n FROM observation_media_links') });
+    },
+  });
   media = new MediaStore(db, join(dir, 'data'));
   queued = [];
   confirmed = 0;
@@ -95,11 +98,8 @@ beforeEach(() => {
   logSpies = (['info', 'debug', 'warn', 'error', 'success', 'failure'] as const)
     .map(level => spyOn(logger, level as never).mockImplementation((() => {}) as never));
   __resetContextWindowCacheForTests();
-  __resetMediaCapabilityCacheForTests();
   catalog = IMAGE_CATALOG;
-  capabilityBody = QUALIFIED_RESPONSE;
   chatBodies = [];
-  chatHeaders = [];
   chatReplies = [];
   otherCalls = [];
   originalFetch = globalThis.fetch;
@@ -109,12 +109,7 @@ beforeEach(() => {
       otherCalls.push(url);
       return new Response(JSON.stringify({ data: catalog }), { status: 200 });
     }
-    if (url === GATEWAY_CAPABILITIES) {
-      otherCalls.push(url);
-      return new Response(JSON.stringify(capabilityBody), { status: 200 });
-    }
     chatBodies.push(String(init?.body));
-    chatHeaders.push(new Headers(init?.headers));
     const reply = chatReplies.shift();
     if (!reply) throw new Error(`unexpected chat call to ${url}`);
     return reply();
@@ -179,7 +174,6 @@ function provider(claimed: () => PendingMessageWithId[]) {
   const dbManager = {
     getSessionStore: () => sessions,
     getMediaStore: () => media,
-    getChromaSync: () => null,
   };
   const sessionManager = {
     getClaimedMessages: claimed,
@@ -192,9 +186,12 @@ function provider(claimed: () => PendingMessageWithId[]) {
 const directConfig = (model = IMAGE_MODEL) => ({
   apiKey: 'sk-or-test', apiKeys: ['sk-or-test'], model, fallbackModels: [], apiUrl: OPENROUTER_CHAT, appName: 'claude-mem',
 });
-const gatewayConfig = () => ({
-  apiKey: MEMORY_KEY, apiKeys: [MEMORY_KEY], model: 'cmem-observer', fallbackModels: [], apiUrl: GATEWAY_CHAT, appName: 'claude-mem',
-});
+
+/** The request may carry images only within these bounds; the caller restores the spy. */
+const withBounds = (bounds: Partial<mediaCapability.ImageRequestBounds>) =>
+  spyOn(mediaCapability, 'resolveObserverImageCapability').mockImplementation(async () => ({
+    supported: true, bounds: { ...LOCAL_IMAGE_REQUEST_BOUNDS, ...bounds },
+  }));
 
 async function runTurn(message: PendingMessageWithId, config: object, session = makeSession()) {
   // makeSession registers the memory session id the stored rows reference.
@@ -318,16 +315,19 @@ describe('image request boundary', () => {
   });
 });
 
-describe('gateway lane', () => {
+describe('request bounds', () => {
+  let boundsSpy: ReturnType<typeof withBounds>;
+  afterEach(() => { boundsSpy.mockRestore(); });
+
   for (const [width, height] of [[320, 180], [180, 320]]) {
-    it(`honors the advertised image dimension before sending a ${width}x${height} derivative`, async () => {
+    it(`honors the allowed image dimension before sending a ${width}x${height} derivative`, async () => {
       const oversized = (await sharp({ create: { width, height, channels: 3, background: RED } }).png().toBuffer()).toString('base64');
       const small = (await sharp({ create: { width: 128, height: 96, channels: 3, background: BLUE } }).png().toBuffer()).toString('base64');
       await ingest('toolu_dimension', oversized, small);
-      capabilityBody = { ...QUALIFIED_RESPONSE, bounds: { ...QUALIFIED_RESPONSE.bounds, max_image_dimension: 256 } };
+      boundsSpy = withBounds({ max_image_dimension: 256 });
       chatReplies.push(reply('<observation><type>discovery</type><title>Small viewport</title></observation>'));
 
-      await runTurn(pending(queued[0]), gatewayConfig());
+      await runTurn(pending(queued[0]), directConfig());
 
       expect(chatBodies).toHaveLength(1);
       const parts = JSON.parse(chatBodies[0]).messages.at(-1).content;
@@ -342,50 +342,23 @@ describe('gateway lane', () => {
     });
   }
 
-  it('sends text once when every derivative exceeds the advertised image dimension', async () => {
+  it('sends text once when every derivative exceeds the allowed image dimension', async () => {
     await ingest('toolu_dimension_text', redPng);
-    capabilityBody = { ...QUALIFIED_RESPONSE, bounds: { ...QUALIFIED_RESPONSE.bounds, max_image_dimension: 256 } };
+    boundsSpy = withBounds({ max_image_dimension: 256 });
     chatReplies.push(reply('<observation><type>discovery</type><title>Viewport text</title></observation>'));
-    await runTurn(pending(queued[0]), gatewayConfig());
+    await runTurn(pending(queued[0]), directConfig());
     expect(chatBodies).toHaveLength(1);
     expect(chatBodies[0]).not.toContain('image_url');
     expect(rows('SELECT label, inspection FROM observation_media_links')).toEqual([{ label: 'event1_image1', inspection: 'uninspected' }]);
   });
 
-  it('accepts a derivative exactly at the advertised image dimension', async () => {
+  it('accepts a derivative exactly at the allowed image dimension', async () => {
     await ingest('toolu_dimension_equal', redPng);
-    capabilityBody = { ...QUALIFIED_RESPONSE, bounds: { ...QUALIFIED_RESPONSE.bounds, max_image_dimension: 320 } };
+    boundsSpy = withBounds({ max_image_dimension: 320 });
     chatReplies.push(reply('<observation><type>discovery</type><title>Viewport pixels</title></observation>'));
-    await runTurn(pending(queued[0]), gatewayConfig());
+    await runTurn(pending(queued[0]), directConfig());
     expect(chatBodies).toHaveLength(1);
     expect(chatBodies[0]).toContain('image_url');
-    expect(rows('SELECT label, inspection FROM observation_media_links')).toEqual([{ label: 'event1_image1', inspection: 'inspected' }]);
-  });
-
-  it('uses the gateway capability response and resends once text-only on media_request_invalid', async () => {
-    await ingest('toolu_gateway', redPng);
-    catalog = TEXT_ONLY_CATALOG; // local catalogue disagrees; the gateway decides
-    chatReplies.push(
-      () => new Response(JSON.stringify({ error: { code: 'bad_request', message: 'Bad request', detail: 'media_request_invalid:too_many_images', request_id: 'req_1' } }), { status: 400 }),
-      reply('<observation><type>discovery</type><title>Viewport</title><attachments><attachment>event1_image1</attachment></attachments></observation>'),
-    );
-    await runTurn(pending(queued[0]), gatewayConfig());
-    expect(otherCalls).toEqual([GATEWAY_CAPABILITIES]);
-    expect(chatBodies).toHaveLength(2);
-    expect(chatBodies[0]).toContain('image_url');
-    expect(chatBodies[1]).not.toContain('image_url');
-    expect(JSON.parse(chatBodies[1]).messages.every((entry: { content: unknown }) => typeof entry.content === 'string')).toBe(true);
-    // Text outcome stored; the text-only resend links the image capture-only, uninspected.
-    expect(rows('SELECT label, inspection FROM observation_media_links')).toEqual([{ label: 'event1_image1', inspection: 'uninspected' }]);
-    expect(JSON.parse(rows('SELECT metadata FROM observations')[0].metadata).cmem_media_v1.attachments[0].inspection).toBe('uninspected');
-    expect(rows('SELECT result_state FROM media_events')).toEqual([{ result_state: 'stored' }]);
-  });
-
-  it('a gateway-qualified turn links inspected refs', async () => {
-    await ingest('toolu_gateway_ok', redPng);
-    chatReplies.push(reply('<observation><type>discovery</type><title>Viewport</title></observation>'));
-    await runTurn(pending(queued[0]), gatewayConfig());
-    expect(JSON.parse(chatBodies[0]).model).toBe('cmem-observer');
     expect(rows('SELECT label, inspection FROM observation_media_links')).toEqual([{ label: 'event1_image1', inspection: 'inspected' }]);
   });
 });
@@ -406,6 +379,10 @@ describe('linkage and durable results', () => {
     expect(linksAtConfirm).toBe(3);
     const observations = rows('SELECT id, title FROM observations ORDER BY id');
     expect(observations).toHaveLength(2);
+    expect(indexNotices).toEqual([
+      { kind: 'observation', id: observations[0].id, inTransaction: false, links: 3 },
+      { kind: 'observation', id: observations[1].id, inTransaction: false, links: 3 },
+    ]);
     expect(manifestOf(observations[0].id)).toEqual({ version: 1, attachments: [{ id: first.id, label: 'event1_image1', inspection: 'inspected' }] });
     expect(manifestOf(observations[1].id)).toEqual({ version: 1, attachments: [
       { id: second.id, label: 'event1_image2', inspection: 'inspected' },
@@ -420,6 +397,29 @@ describe('linkage and durable results', () => {
     expect(rows('SELECT observation_id FROM media_event_results ORDER BY observation_id').map(row => row.observation_id)).toEqual(observations.map(row => row.id));
     // The stored assistant turn has labels only.
     expect(rows('SELECT metadata FROM observations').every(row => !String(row.metadata).includes('base64'))).toBe(true);
+  });
+
+  it('confirms committed observations and media even if the search notification throws', async () => {
+    await ingest('index-notification-failure', redPng, bluePng);
+    indexNotificationError = new Error('fixture indexing notification failed');
+    chatReplies.push(reply(fixtureText('observation-with-refs.xml')));
+
+    await runTurn(pending(queued[0]), directConfig());
+
+    expect(chatBodies).toHaveLength(1);
+    expect(count('SELECT COUNT(*) n FROM observations')).toBe(2);
+    expect(count('SELECT COUNT(*) n FROM observation_media_links')).toBe(3);
+    expect(confirmed).toBe(1);
+  });
+
+  it('notifies the index after a summary from an image turn commits', async () => {
+    await ingest('toolu_image_summary', redPng);
+    chatReplies.push(reply('<summary><request>Inspect the viewport</request><completed>Read the screenshot</completed></summary>'));
+    await runTurn(pending(queued[0]), directConfig());
+
+    const [summary] = rows('SELECT id FROM session_summaries');
+    expect(summary).toBeDefined();
+    expect(indexNotices).toEqual([{ kind: 'summary', id: summary.id, inTransaction: false, links: 0 }]);
   });
 
   it('a single observation that omits labels links every supplied image', async () => {
@@ -589,7 +589,7 @@ describe('linkage and durable results', () => {
     // Mutating session state after the send cannot re-target labels.
     session.claimedMessageIds = [];
     await processAgentResponse(xml, session, {
-      getSessionStore: () => sessions, getMediaStore: () => media, getChromaSync: () => null, getCloudSync: () => ({ notify: () => {} }),
+      getSessionStore: () => sessions, getMediaStore: () => media, getCloudSync: () => ({ notify: () => {} }),
     } as any, {
       getClaimedMessages: () => [], confirmClaimedMessages: async () => 1, resetProcessingToPending: async () => 0,
     } as any, undefined, 0, Date.now(), 'OpenRouter', join(dir, 'project'), IMAGE_MODEL, context);
@@ -686,9 +686,9 @@ describe('verification fixes', () => {
 
   it('images that would push the body past the capability bound are left out, uninspected', async () => {
     await ingest('toolu_body_bound', redPng);
-    capabilityBody = { ...QUALIFIED_RESPONSE, bounds: { ...QUALIFIED_RESPONSE.bounds, max_body_bytes: 1 } };
+    const boundsSpy = withBounds({ max_body_bytes: 1 });
     chatReplies.push(reply('<observation><type>discovery</type><title>Viewport</title></observation>'));
-    await runTurn(pending(queued[0]), gatewayConfig());
+    await runTurn(pending(queued[0]), directConfig()).finally(() => boundsSpy.mockRestore());
     expect(chatBodies).toHaveLength(1);
     expect(chatBodies[0]).not.toContain('image_url');
     expect(rows('SELECT label, inspection FROM observation_media_links')).toEqual([{ label: 'event1_image1', inspection: 'uninspected' }]);
@@ -827,8 +827,8 @@ describe('observation media feeds (phase 6)', () => {
     const batch = await call(handlers.get('/api/observations/batch')!, { body: { ids: [id] } });
     for (const row of [paged.items[0], byId, batch[0], sse[0]]) expect('media' in row).toBe(false);
     expect(Object.keys(paged.items[0]).sort()).toEqual([
-      'concepts', 'content_session_id', 'created_at', 'created_at_epoch', 'facts', 'files_modified', 'files_read', 'id',
-      'memory_session_id', 'merged_into_project', 'narrative', 'platform_source', 'project', 'prompt_number', 'subtitle', 'text', 'title', 'type',
+      'branch', 'concepts', 'content_session_id', 'created_at', 'created_at_epoch', 'facts', 'files_modified', 'files_read', 'hasToolError', 'id',
+      'memory_session_id', 'merged_into_project', 'narrative', 'platform_source', 'project', 'prompt_number', 'subtitle', 'text', 'title', 'type', 'validationIssueCount',
     ]);
   });
 
@@ -849,60 +849,6 @@ describe('observation media feeds (phase 6)', () => {
     expect(logged.length).toBeGreaterThan(0);
     for (const call of logged) expect(call[2]).toEqual({ code: 'invalid_manifest' });
     expect(JSON.stringify(logged)).not.toContain('not-a-uuid');
-  });
-});
-
-describe('cmem gateway request correlation (phase 6)', () => {
-  it('sends a bounded ID-only X-Cmem-Correlation header to the gateway only', async () => {
-    await ingest('toolu_corr', redPng, bluePng);
-    const message = pending(queued[0]);
-    chatReplies.push(reply('<observation><type>discovery</type><title>Viewport</title></observation>'));
-    await runTurn(message, gatewayConfig());
-    const header = chatHeaders[0].get(CMEM_CORRELATION_HEADER);
-    expect(header).not.toBeNull();
-    expect(Buffer.byteLength(header!)).toBeLessThanOrEqual(1024);
-    const correlation = JSON.parse(header!);
-    expect(Object.keys(correlation).sort()).toEqual(['attempt', 'event_keys', 'request_id']);
-    expect(correlation.request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(correlation.attempt).toBe(1);
-    expect(correlation.event_keys).toEqual([message.mediaEventKey]);
-    // The chat body is unchanged by correlation.
-    expect(chatBodies[0]).not.toContain('request_id');
-
-    chatReplies.push(reply('<observation><type>discovery</type><title>Direct</title></observation>'));
-    await ingest('toolu_corr_direct', redPng);
-    await runTurn(pending(queued[1], 2), directConfig());
-    expect(chatHeaders[1].get(CMEM_CORRELATION_HEADER)).toBeNull();
-  });
-
-  it('a transient retry of the same request keeps request_id and increments attempt', async () => {
-    await ingest('toolu_corr_retry', redPng);
-    const message = pending(queued[0]);
-    chatReplies.push(
-      // Refused before any work, so withRetry resends it in place (an ambiguous
-      // 5xx is never resent: never pay twice).
-      () => new Response(JSON.stringify({ error: { code: 429, message: 'Rate limit exceeded' } }), { status: 429, headers: { 'retry-after': '0' } }),
-      reply('<observation><type>discovery</type><title>Viewport</title></observation>'),
-    );
-    await runTurn(message, gatewayConfig());
-    const [first, second] = chatHeaders.map(headers => JSON.parse(headers.get(CMEM_CORRELATION_HEADER)!));
-    expect(chatHeaders).toHaveLength(2);
-    expect(second.request_id).toBe(first.request_id);
-    expect([first.attempt, second.attempt]).toEqual([1, 2]);
-  });
-
-  it('a text-only resend is its own request that keeps the originating event keys', async () => {
-    await ingest('toolu_corr_resend', redPng);
-    const message = pending(queued[0]);
-    chatReplies.push(
-      () => new Response(JSON.stringify({ error: { code: 'bad_request', message: 'Bad request', detail: 'media_request_invalid:too_many_images', request_id: 'req_1' } }), { status: 400 }),
-      reply('<observation><type>discovery</type><title>Viewport</title></observation>'),
-    );
-    await runTurn(message, gatewayConfig());
-    const [first, second] = chatHeaders.map(headers => JSON.parse(headers.get(CMEM_CORRELATION_HEADER)!));
-    expect(first.request_id).not.toBe(second.request_id);
-    expect(first.event_keys).toEqual([message.mediaEventKey]);
-    expect(second.event_keys).toEqual([message.mediaEventKey]);
   });
 });
 
@@ -966,7 +912,7 @@ describe('capture-only linkage', () => {
     const xml = '<observation><type>discovery</type><title>Before</title></observation>'
       + '<observation><type>change</type><title>After</title><attachments><attachment>event1_image1</attachment></attachments></observation>';
     await processAgentResponse(xml, session, {
-      getSessionStore: () => sessions, getMediaStore: () => media, getChromaSync: () => null, getCloudSync: () => ({ notify: () => {} }),
+      getSessionStore: () => sessions, getMediaStore: () => media, getCloudSync: () => ({ notify: () => {} }),
     } as any, {
       getClaimedMessages: () => messages, confirmClaimedMessages: async () => 2, resetProcessingToPending: async () => 0,
     } as any, undefined, 0, Date.now(), 'Claude', join(dir, 'project'), 'haiku', context);
@@ -1042,7 +988,7 @@ describe('capture-only linkage, a turn that stored no observation', () => {
     const context = snapshotResponseContext(session);
     const worker = options.events ? { sseBroadcaster: { broadcast: (event: any) => options.events!.push(event) } } : undefined;
     await processAgentResponse(xml, session, {
-      getSessionStore: () => sessions, getMediaStore: () => media, getChromaSync: () => null,
+      getSessionStore: () => sessions, getMediaStore: () => media, 
     } as any, {
       getClaimedMessages: () => claimed, confirmClaimedMessages: async () => claimed.length, resetProcessingToPending: async () => 0,
     } as any, worker as any, 0, Date.now(), 'Claude', join(dir, 'project'), 'haiku', context);

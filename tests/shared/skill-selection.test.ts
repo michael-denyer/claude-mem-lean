@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { applyConfiguredSkillSelection, applyDisabledSkills, DISABLED_SKILLS_DIRECTORY, parseDisabledSkills, readDisabledSkills } from '../../src/shared/skill-selection.js';
 import { SettingsDefaultsManager } from '../../src/shared/SettingsDefaultsManager.js';
 import { RUNTIME_REQUIRED_SKILLS } from '../../src/shared/runtime-skills.js';
+import { restoreEnv } from '../helpers/restore-env.js';
 
 let scratch: string;
 let root: string;
@@ -38,7 +39,7 @@ beforeEach(() => {
   addSkill('do');
 });
 afterEach(() => {
-  process.env = original;
+  restoreEnv(original);
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -228,7 +229,7 @@ describe('skills claude-mem reads at runtime', () => {
     const docs = readFileSync(join(repoRoot, 'docs', 'public', 'configuration.mdx'), 'utf-8');
     for (const name of RUNTIME_REQUIRED_SKILLS) {
       expect(existsSync(join(repoRoot, 'plugin', 'skills', name, 'SKILL.md'))).toBe(true);
-      expect(docs).toContain(`| \`${name}\``);
+      expect(docs).toContain(`\`${name}\` always stays enabled`);
     }
   });
   for (const name of RUNTIME_REQUIRED_SKILLS) {

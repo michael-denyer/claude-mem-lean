@@ -1,16 +1,17 @@
 import React from 'react';
-import { LOCALES, LOCALE_NAMES, useI18n, interpolate } from '../../i18n';
+import { LOCALES, LOCALE_NAMES, useI18n } from '../../i18n';
 import { MEMORY_PLACE } from '../../app-places';
 import { THEME_LABELS } from './ThemeToggle';
 import { THEME_PREFERENCES, type ThemePreference } from '../hooks/useTheme';
+import { useAppearance } from '../hooks/useAppearance';
+import { APPEARANCE_WORDS, PALETTE_THEMES, THEME_PRESETS, THEME_PRESET_LABELS } from '../../theme-appearance';
 import { useSpinningFavicon } from '../hooks/useSpinningFavicon';
-import { formatStarCount, useGitHubStars } from '../hooks/useGitHubStars';
-import { formatCount } from '../utils/formatters';
 import { logsHash, settingsHash } from '../utils/memory-route';
+import { DOCS_URL } from '../constants/links';
 import { BrandMark } from './BrandMark';
 import { MenuButton, MenuGroup, MenuItem, MenuLink, MenuRadioItem, MenuSeparator } from './MenuButton';
 import {
-  BookIcon, DiscordIcon, GearIcon, GlobeIcon, HelpIcon, LibraryIcon, MoreHorizontalIcon, StarIcon, TerminalIcon, XLogoIcon,
+  BookIcon, GearIcon, GlobeIcon, HelpIcon, LibraryIcon, MoreHorizontalIcon, TerminalIcon,
 } from './icons';
 
 /**
@@ -50,8 +51,8 @@ interface HeaderProps {
 }
 
 /**
- * Memory's bar (BarFrame) with its "…" menu: Settings, Memory logs, Show welcome card, Documentation and the community
- * links, the theme and the language.
+ * Memory's bar (BarFrame) with its "…" menu: Settings, Memory logs, Show welcome card, Documentation,
+ * the theme and the language.
  */
 export function Header({
   isProcessing,
@@ -61,21 +62,14 @@ export function Header({
   onShowHelp,
 }: HeaderProps) {
   const { t, locale, setLocale } = useI18n();
+  const { appearance, update: updateAppearance } = useAppearance();
   useSpinningFavicon(isProcessing);
-  // The star count is only seen inside the "…" menu, so GitHub is asked once, when the menu first opens.
-  const [starsWanted, setStarsWanted] = React.useState(false);
-  const github = useGitHubStars('thedotmack', 'claude-mem', starsWanted);
-  const starTitle = github.stars !== null
-    ? interpolate(t('Star us on GitHub ({count} stars)'), { count: formatCount(github.stars) })
-    : t('Star us on GitHub');
-
   const more = (
     <MenuButton
       label={t('More')}
       icon={<MoreHorizontalIcon size={20} />}
       triggerClassName="header-more"
       menuClassName="header-menu"
-      onOpenChange={open => { if (open) setStarsWanted(true); }}
     >
       {close => (
         <>
@@ -83,13 +77,7 @@ export function Header({
           <MenuItem icon={<TerminalIcon />} onSelect={() => { close(); onNavigate(logsHash()); }}>{t('Memory logs')}</MenuItem>
           <MenuItem icon={<HelpIcon />} onSelect={() => { close(); onShowHelp?.(); }}>{t('Show welcome card')}</MenuItem>
           <MenuSeparator />
-          <MenuLink href="https://docs.claude-mem.ai" icon={<BookIcon />} onSelect={() => close()}>{t('Documentation')}</MenuLink>
-          <MenuLink href="https://x.com/Claude_Memory" icon={<XLogoIcon />} onSelect={() => close()}>{t('Follow us on X')}</MenuLink>
-          <MenuLink href="https://discord.gg/J4wttp9vDu" icon={<DiscordIcon />} onSelect={() => close()}>{t('Join our Discord community')}</MenuLink>
-          <MenuLink href={github.repoUrl} icon={<StarIcon />} title={starTitle} onSelect={() => close()}
-            hint={github.stars !== null ? <span className="tabular">{formatStarCount(github.stars)}</span> : undefined}>
-            {t('Star on GitHub')}
-          </MenuLink>
+          <MenuLink href={DOCS_URL} icon={<BookIcon />} onSelect={() => close()}>{t('Documentation')}</MenuLink>
           <MenuSeparator />
           <MenuGroup label={t('Theme')} className="menu-group--segments">
             {THEME_PREFERENCES.map(choice => (
@@ -99,7 +87,20 @@ export function Header({
               </MenuRadioItem>
             ))}
           </MenuGroup>
-          <MenuGroup label={t('Language')} icon={<GlobeIcon size={14} />}>
+          <MenuGroup label={t(APPEARANCE_WORDS.palette)} className="menu-group--grid">
+            {THEME_PRESETS.map(preset => (
+              <MenuRadioItem key={preset} checked={appearance.preset === preset}
+                onSelect={() => {
+                  // A palette belongs to one theme (PALETTE_THEMES), so choosing it also chooses that theme.
+                  updateAppearance({ preset });
+                  const theme = PALETTE_THEMES[preset];
+                  if (theme) onThemeChange(theme);
+                }}>
+                {t(THEME_PRESET_LABELS[preset])}
+              </MenuRadioItem>
+            ))}
+          </MenuGroup>
+          <MenuGroup label={t('Language')} icon={<GlobeIcon size={14} />} className="menu-group--grid">
             {LOCALES.map(code => (
               <MenuRadioItem key={code} checked={locale === code} lang={code} onSelect={() => setLocale(code)}>
                 {LOCALE_NAMES[code]}

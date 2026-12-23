@@ -71,7 +71,7 @@ describe('paused in-memory session recovery', () => {
       spyOn(logger, level).mockImplementation(() => {});
     }
     spyOn(providerDispatch, 'selectProviderForGenerator')
-      .mockReturnValue({ provider: 'openrouter', gatewayProbeClaimId: null });
+      .mockReturnValue({ provider: 'openrouter' });
     spyOn(providerDispatch, 'getSelectedProvider').mockReturnValue('openrouter');
   });
 
@@ -399,8 +399,8 @@ describe('paused in-memory session recovery', () => {
     // Both the read-only pacing check and the generator-starting selection see
     // the session's current model, so a bare custom endpoint can dispatch to
     // openai-compatible instead of silently falling through to Claude.
-    expect(providerDispatch.getSelectedProvider).toHaveBeenCalledWith(session.platformSource, 'session-model');
-    expect(providerDispatch.selectProviderForGenerator).toHaveBeenCalledWith(session.platformSource, 'session-model');
+    expect(providerDispatch.getSelectedProvider).toHaveBeenCalledWith(session.platformSource, 'session-model', undefined, undefined);
+    expect(providerDispatch.selectProviderForGenerator).toHaveBeenCalledWith(session.platformSource, 'session-model', undefined, undefined);
   });
 
   it('does not list an exhausted session that restarted and then paused with its own retry scheduled (#5405)', () => {

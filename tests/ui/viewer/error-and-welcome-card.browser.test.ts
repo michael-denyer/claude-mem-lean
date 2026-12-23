@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test';
+import { settingsMetadataResponse } from './settings-fixture';
 import {
   chromeExecutablePath, compileBrowserFixture, connectToPage, failOnCiWithoutChrome, htmlResponse, launchChrome,
   readViewerTemplateHtml, scriptResponse, UNTHROTTLED_TIMER_FLAGS, withTimeout, type DevToolsPage, type OwnedChrome,
@@ -93,10 +94,7 @@ const appBundle = () => compileBrowserFixture(`
   import { createRoot } from 'react-dom/client';
   import { App } from './src/ui/viewer/App';
   import { setStoredWelcomeDismissed } from './src/ui/viewer/components/WelcomeCard';
-  import { starCountStorageKey } from './src/ui/viewer/hooks/useGitHubStars';
   setStoredWelcomeDismissed(true);
-  // A star count read this minute is kept, so opening the "…" menu never asks GitHub.
-  localStorage.setItem(starCountStorageKey('thedotmack', 'claude-mem'), JSON.stringify({ count: 1, readAt: Date.now() }));
   createRoot(document.getElementById('root')).render(<App />);
   fetch('/ready');
 `);
@@ -114,11 +112,13 @@ const appBundle = () => compileBrowserFixture(`
       controller.enqueue(new TextEncoder().encode('data: {"type":"initial_load","projects":[]}\n\n'));
     } }), { headers: { 'Content-Type': 'text/event-stream' } });
     if (url.pathname === '/api/settings' && request.method === 'GET') return Response.json({ CLAUDE_MEM_PROVIDER: 'codex', CLAUDE_MEM_CONTEXT_OBSERVATIONS: '40' });
+    if (url.pathname === '/api/settings/metadata') return settingsMetadataResponse();
     if (url.pathname === '/api/settings') return new Response('Saving is not part of this check', { status: 405 });
+    if (url.pathname === '/api/observer/usage') return new Response(null, { status: 404 });
     if (url.pathname === '/api/sessions') return Response.json({ sessions: [], hasMore: false });
     return Response.json({ items: [], hasMore: false, projects: [] });
   } });
-  const pageUrl = `${server.url.href}viewer#/settings/loading`;
+  const pageUrl = `${server.url.href}viewer#/settings/next-session`;
   let chrome: OwnedChrome | undefined;
   let page: DevToolsPage | undefined;
   try {
@@ -143,7 +143,7 @@ const appBundle = () => compileBrowserFixture(`
       question: document.querySelector('.inline-confirm-question')?.textContent ?? null, welcome: !!document.querySelector('.mem-welcome'),
       welcomeFocused: document.activeElement === document.querySelector('.mem-welcome') })`);
     const observations = `[...document.querySelectorAll('.form-field')].find(field => field.querySelector('.form-field-label')?.textContent === 'Observations').querySelector('input')`;
-    await until(`!!document.querySelector('fieldset.settings-column:not(:disabled)') && ${observations}.value === '40'`, 'Settings load');
+    await until(`!!document.querySelector('fieldset.settings-fields:not(:disabled)') && ${observations}.value === '40'`, 'Settings load');
     await evaluate(`(() => { const input = ${observations};
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '41');
       input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -169,7 +169,7 @@ const appBundle = () => compileBrowserFixture(`
     await chooseShowWelcome();
     const again = await state();
 
-    expect(opened).toEqual({ hash: '#/settings/loading', entries: opened.entries, flag: 'true', question: null, welcome: false, welcomeFocused: false });
+    expect(opened).toEqual({ hash: '#/settings/next-session', entries: opened.entries, flag: 'true', question: null, welcome: false, welcomeFocused: false });
     expect(asked).toEqual({ ...opened, question: 'Leave without saving? Your 1 unsaved change will be lost.' });
     expect(cancelled).toEqual(opened);
     expect(discarded).toEqual({ hash: '#/', entries: opened.entries + 1, flag: null, question: null, welcome: true, welcomeFocused: true });

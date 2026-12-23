@@ -3,7 +3,7 @@
  *
  * Hooks send it each tool call your agent makes. It runs the observer, which
  * turns that activity into observations and session summaries, keeps them in
- * SQLite (with Chroma for semantic search), and serves the viewer, search and
+ * SQLite, and serves the viewer, search and
  * session-start context over HTTP on CLAUDE_MEM_WORKER_PORT. `main()` at the
  * bottom is the process entry point; `ensureWorkerStarted` is how callers
  * bring it up on demand.
@@ -21,10 +21,12 @@ import { InvalidWorkerUrlError, normalizeWorkerBaseUrl } from '../shared/worker-
 import { InvalidWorkerPortError } from '../shared/install-port.js';
 import { getCurrentWorkerPid, verifyRestartedWorker } from './restart-verify.js';
 import { runShutdownSequence, WORKER_GRACEFUL_SHUTDOWN_DEADLINE_BASE_MS, type WorkerShutdownReason } from './worker-shutdown.js';
+import { liveObserverDrainTimeoutMs } from './worker/live-observer-drain.js';
 import { DATA_DIR, DB_PATH, USER_SETTINGS_PATH, ensurePrivateDir, paths } from '../shared/paths.js';
 import { HookSpool, migrateLegacySessionEndReplay } from '../shared/hook-spool.js';
 import { HookSpoolDrainer, hookSpoolConsumedMarkers } from './worker/hook-spool-drain.js';
 import { pruneOldLogs } from './worker/log-retention.js';
+import { sweepStaleMergeTreeScratch } from './git/branch-visibility.js';
 import { initializeDatabaseWithBusyRetry } from './worker/db-init-retry.js';
 import {
   PLUGIN_CACHE_PRUNE_FIRST_DELAY_MS,
@@ -34,15 +36,16 @@ import {
 import { parseRetentionDays } from '../shared/retention-days.js';
 import { HookSpoolRoutes } from './worker/http/routes/HookSpoolRoutes.js';
 import { HOOK_TIMEOUTS } from '../shared/hook-constants.js';
-import { SettingsDefaultsManager } from '../shared/SettingsDefaultsManager.js';
+import { SettingsDefaultsManager, type SettingsDefaults } from '../shared/SettingsDefaultsManager.js';
+import { recordObserverInputLosses } from '../shared/observer-loss.js';
+import { loadRememberedModes, rememberedModesFilePath, saveRememberedModes } from './worker/session/remembered-modes-file.js';
 import { readLocalApiToken } from '../shared/hook-settings.js';
 import { readLegacyTvToken, resolveWorkerBindHost, warnOnPlainHttpRemoteTokenHost } from './worker/worker-bind-host.js';
 import { describeObserverAuthMethod } from './worker/observer-auth-method.js';
 import { logger } from '../utils/logger.js';
 import { isHookStdoutClosed } from '../shared/hook-io.js';
-import { ChromaMcpManager } from './sync/ChromaMcpManager.js';
-import { ChromaSync } from './sync/ChromaSync.js';
 import { openConfiguredSqliteDatabase } from './sqlite/connection.js';
+import { pruneExpiredObserverCallUsage } from './sqlite/observer-usage-store.js';
 import { configureSupervisorSignalHandlers, getSupervisor, startSupervisor } from '../supervisor/index.js';
 import { sanitizeEnv } from '../supervisor/env-sanitizer.js';
 
@@ -53,9 +56,11 @@ import { runWorkerDependencyPreflight } from './worker/dependency-preflight.js';
 import { provisionTreeSitterCliForPluginRoot } from './worker/tree-sitter-cli-provisioning.js';
 import { IdleExitMonitor, idleExitWindowMs, parseIdleExitMs } from './worker/idle-exit-monitor.js';
 import { isWorkerAutostartDisabled } from '../shared/worker-autostart.js';
+import { runThenExitWorkerProcess } from './server/exitWorkerProcess.js';
 
 export { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
 import { isPluginDisabledInClaudeSettings } from '../shared/plugin-state.js';
+import { claudePluginToggleApplies } from '../shared/claude-plugin-toggle-scope.js';
 import { resolveRuntimeContext } from './hooks/runtime-selector.js';
 import { MediaError } from '../shared/media-contract.js';
 import { BUN_NO_AUTO_INSTALL_FLAG } from '../shared/bun-auto-install.js';
@@ -88,7 +93,7 @@ import {
 } from './infrastructure/ProcessManager.js';
 import { runOneTimeV12_4_3Cleanup } from './infrastructure/CleanupV12_4_3.js';
 import { scheduleOneTimeFtsBloatReclaim } from './infrastructure/FtsMaintenance.js';
-import { reclaimGhostListeningPort, startWorkerHeartbeat } from '../shared/port-reclaim.js';
+import { reclaimUnresponsiveWorkerPort, startWorkerHeartbeat } from '../shared/port-reclaim.js';
 import {
   isPortInUse,
   probePortBind,
@@ -103,7 +108,7 @@ import { adoptMergedWorktrees, adoptMergedWorktreesForAllKnownRepos, formatAdopt
 import { runProjectMergeCommand } from './infrastructure/ProjectMerge.js';
 
 import { Server } from './server/Server.js';
-import { InitPhaseTracker } from './server/init-phase.js';
+import { INIT_PHASE_STATUS_DETAIL, INIT_PHASE_STATUS_HEADLINE, InitPhaseTracker, readInitPhaseFromHealth } from './server/init-phase.js';
 import { buildWorkerOriginPolicy, uiStaticPaths } from './worker/http/middleware.js';
 import { BetterAuthRoutes } from '../server/auth/BetterAuthRoutes.js';
 import {
@@ -132,11 +137,17 @@ import {
   handleZCodeCommand
 } from './integrations/ZCodeHooksInstaller.js';
 import {
+  handleKiroCommand
+} from './integrations/KiroHooksInstaller.js';
+import {
   handleMCodeCommand
 } from './integrations/MCodeHooksInstaller.js';
 import {
   handleMuseCodeCommand
 } from './integrations/MuseCodeHooksInstaller.js';
+import {
+  handleAtomCodeCommand
+} from './integrations/AtomCodeHooksInstaller.js';
 import {
   handleAntigravityCliCommand,
   healStaleAntigravityHooksConfig
@@ -159,6 +170,8 @@ import { ClassifiedProviderError, isClassified, type ProviderErrorClass } from '
 import { PaginationHelper } from './worker/PaginationHelper.js';
 import { SettingsManager } from './worker/SettingsManager.js';
 import { SearchManager } from './worker/SearchManager.js';
+import { VectorCache } from './vector/VectorCache.js';
+import { VectorSearchStrategy } from './worker/search/strategies/VectorSearchStrategy.js';
 import { parseSearchMaxDistance, parseSearchRecencyWindowMs, SEARCH_CONSTANTS } from './worker/search/types.js';
 import { FormattingService } from './worker/FormattingService.js';
 import { TimelineService } from './worker/TimelineService.js';
@@ -180,6 +193,8 @@ import { MediaRoutes } from './worker/http/routes/MediaRoutes.js';
 import { AdvisorRoutes } from './worker/http/routes/AdvisorRoutes.js';
 import { WorkStateRoutes } from './worker/http/routes/WorkStateRoutes.js';
 import { SearchRoutes } from './worker/http/routes/SearchRoutes.js';
+import { HarnessCaptureRoutes } from './worker/http/routes/HarnessCaptureRoutes.js';
+import { ObserverUsageRoutes } from './worker/http/routes/ObserverUsageRoutes.js';
 import { SettingsRoutes } from './worker/http/routes/SettingsRoutes.js';
 import { LogsRoutes } from './worker/http/routes/LogsRoutes.js';
 import { MemoryRoutes } from './worker/http/routes/MemoryRoutes.js';
@@ -189,8 +204,12 @@ import { saveMemory } from './memory/save-memory.js';
 import { MemoryIngestRoutes } from './worker/http/routes/MemoryIngestRoutes.js';
 import { DedupRoutes } from './worker/http/routes/DedupRoutes.js';
 import { CorpusRoutes } from './worker/http/routes/CorpusRoutes.js';
-import { ChromaRoutes } from './worker/http/routes/ChromaRoutes.js';
+import { ObserverCoverageRoutes } from './worker/http/routes/ObserverCoverageRoutes.js';
+import { ObserverRecoveryRunner } from './worker/observer-recovery.js';
+import { TitansBackfill } from './history-import/titans-backfill.js';
+import { runObserverCommand } from '../cli/observer-gaps.js';
 import { BackupRoutes } from './worker/http/routes/BackupRoutes.js';
+import { RepoIndexRoutes } from './worker/http/routes/RepoIndexRoutes.js';
 import { applyPendingRestore } from './backup/restore-swap.js';
 
 import { CorpusStore } from './worker/knowledge/CorpusStore.js';
@@ -230,7 +249,7 @@ export function buildCodexSessionStartOutput(
   // worker status fields and raw diagnostics internal; systemMessage gets only
   // a fixed, actionable summary.
   const systemMessage = status === 'error'
-    ? 'claude-mem worker failed to start. Run npx claude-mem doctor.'
+    ? 'claude-mem worker failed to start. Check the newest log in ~/.claude-mem/logs.'
     : message
       ? 'claude-mem worker is still warming up.'
       : undefined;
@@ -251,6 +270,8 @@ export class WorkerService implements WorkerRef {
   // Whether the local API token guard is mounted, resolved once in the constructor.
   private localApiTokenEnabled: boolean = false;
   private mcpClient: Client;
+  /** How long the loopback self-check waits for the MCP child to answer. */
+  private mcpLoopbackTimeoutMs: number = 60000;
 
   private mcpReady: boolean = false;
   private initializationCompleteFlag: boolean = false;
@@ -258,8 +279,10 @@ export class WorkerService implements WorkerRef {
   readonly initPhaseTracker = new InitPhaseTracker();
   private isShuttingDown: boolean = false;
   private bootWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private initWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private initWatchdogStartedAt: number = 0;
   private pendingSessionResumeTimer: ReturnType<typeof setInterval> | null = null;
-  private logRetentionTimer: ReturnType<typeof setTimeout> | null = null;
+  private dailyRetentionTimer: ReturnType<typeof setTimeout> | null = null;
   private pluginCachePruneTimer: ReturnType<typeof setTimeout> | null = null;
   private pluginCachePruneInFlight = false;
   private readonly hookSpool = new HookSpool();
@@ -276,14 +299,19 @@ export class WorkerService implements WorkerRef {
   private codexAgent: CodexProvider;
   private paginationHelper: PaginationHelper;
   private settingsManager: SettingsManager;
+  private bootSettings?: Readonly<SettingsDefaults>;
   private sessionEventBroadcaster: SessionEventBroadcaster;
   private completionHandler: SessionCompletionHandler;
   private corpusStore: CorpusStore;
 
   private searchRoutes: SearchRoutes | null = null;
+  private readonly publicViewerUrl: string;
   private corpusRoutes: CorpusRoutes | null = null;
+  private logsRoutes: LogsRoutes | null = null;
+  private titansBackfill?: TitansBackfill;
+  private observerRecoveryRunner: ObserverRecoveryRunner | null = null;
+  private sessionRoutes: SessionRoutes | null = null;
 
-  private chromaMcpManager: ChromaMcpManager | null = null;
   private transcriptWatcher: TranscriptWatcher | null = null;
   private memoryFileWatcher: MemoryFileWatcher | null = null;
   private contextCacheService: ContextCacheService | null = null;
@@ -324,16 +352,26 @@ export class WorkerService implements WorkerRef {
       this.sessionManager,
       this.sessionEventBroadcaster,
       this.dbManager,
+      () => this.titansBackfill?.onSessionCompleted(),
     );
+    this.sessionManager.setCompletionHandler(this.completionHandler);
     this.corpusStore = new CorpusStore();
 
     setIngestContext({
       sessionManager: this.sessionManager,
       dbManager: this.dbManager,
       eventBroadcaster: this.sessionEventBroadcaster,
+      completionHandler: this.completionHandler,
+      hasPendingGeneratorStart: (sessionDbId) => this.sessionRoutes?.hasPendingGeneratorStart(sessionDbId) ?? false,
     });
 
     this.sessionManager.setOnPendingMutate(() => this.broadcastProcessingStatus());
+    this.sessionManager.setLossLedgerRecorder(recordObserverInputLosses);
+    const sessionModesFile = rememberedModesFilePath(DATA_DIR);
+    this.sessionManager.setRememberedModesPersistence(
+      loadRememberedModes(sessionModesFile),
+      entries => saveRememberedModes(sessionModesFile, entries),
+    );
 
     this.mcpClient = new Client({
       name: 'worker-search-proxy',
@@ -350,10 +388,9 @@ export class WorkerService implements WorkerRef {
       getInitializationComplete: () => this.initializationCompleteFlag,
       initPhaseSource: this.initPhaseTracker,
       getMcpReady: () => this.mcpReady,
+      memorySearch: true,
       getDependencyHealth: () => snapshotDependencyHealth(),
-      getChromaCrashState: () => this.chromaMcpManager
-        ? { ...this.chromaMcpManager.getCrashState(), collectionDrop: ChromaSync.getLastCollectionDrop() }
-        : undefined,
+      getMeaningSearchStatus: () => this.searchRoutes?.getMeaningSearchStatus(),
       onShutdown: (reason) => this.shutdown(reason ?? 'stop'),
       onRestart: () => this.shutdown('restart'),
       workerPath: __filename,
@@ -380,7 +417,8 @@ export class WorkerService implements WorkerRef {
       originPolicy: buildWorkerOriginPolicy(workerSettings),
     });
 
-    this.registerRoutes();
+    this.publicViewerUrl = workerSettings.CLAUDE_MEM_PUBLIC_URL;
+    this.registerRoutes(this.publicViewerUrl);
     // The terminal 404 and error handlers are installed by initializeBackground(),
     // after the routes it registers late (search, backups).
 
@@ -451,16 +489,14 @@ export class WorkerService implements WorkerRef {
       getQueueDepth: () => this.sessionManager.getTotalQueueDepth(),
       getLastRequestAt: () => this.server.getLastRequestAt(),
       getInFlightRequestCount: () => this.server.getInFlightRequestCount(),
-      getViewerClientCount: () => this.sseBroadcaster.getClientCount(),
+      // The viewer and the log page keep separate event streams.
+      getViewerClientCount: () => this.sseBroadcaster.getClientCount() + (this.logsRoutes?.getClientCount() ?? 0),
       getLastAiInteractionAt: () => this.lastAiInteraction?.timestamp ?? null,
       onIdle: () => {
         // The sequence never exits the process for non-restart reasons —
         // the route path exits via flushResponseThen and the signal path via
         // the supervisor's signal handler — so the idle path owns its exit.
-        void this.shutdown('idle').then(
-          () => process.exit(0),
-          () => process.exit(0),
-        );
+        void runThenExitWorkerProcess(() => this.shutdown('idle'));
       },
     });
     this.idleExitMonitor.start();
@@ -501,20 +537,23 @@ export class WorkerService implements WorkerRef {
   }
 
   /**
-   * Daily log retention (CLAUDE_MEM_LOG_RETENTION_DAYS). The first sweep waits
+   * Daily retention for logs and observer usage. The first sweep waits
    * 5 minutes, like BackupManager's first snapshot, so deleting a backlog of
    * old logs never competes with boot; then it runs once a day, because the
    * daemon can stay up for weeks and a start-only prune would never run for
    * it. Only the worker prunes; hooks and the MCP server never pay for it.
-   * Settings are re-read each sweep, and a failing sweep never reaches the
-   * worker: retention is housekeeping.
+   * The log sweep re-reads its retention setting and walks files asynchronously.
    */
-  private startLogRetention(): void {
-    if (this.logRetentionTimer != null || this.isShuttingDown) return;
-    // The sweep is async (fs/promises) so a large backlog never blocks the
-    // event loop that serves health checks and hook requests.
+  private startDailyRetention(): void {
+    if (this.dailyRetentionTimer != null || this.isShuttingDown) return;
     const sweep = async (): Promise<void> => {
       if (this.isShuttingDown) return;
+      try {
+        pruneExpiredObserverCallUsage(this.dbManager.getSessionStore().db, Date.now());
+      } catch (error) {
+        logger.warn('DB', 'Observer usage retention sweep failed', {},
+          error instanceof Error ? error : new Error(String(error)));
+      }
       try {
         const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
         await pruneOldLogs(paths.logsDir(), parseRetentionDays(settings.CLAUDE_MEM_LOG_RETENTION_DAYS));
@@ -523,23 +562,23 @@ export class WorkerService implements WorkerRef {
           error instanceof Error ? error : new Error(String(error)));
       }
     };
-    this.logRetentionTimer = setTimeout(() => {
+    this.dailyRetentionTimer = setTimeout(() => {
       void sweep();
       if (this.isShuttingDown) return;
-      this.logRetentionTimer = setInterval(() => void sweep(), 24 * 60 * 60 * 1000);
-      this.logRetentionTimer.unref?.();
+      this.dailyRetentionTimer = setInterval(() => void sweep(), 24 * 60 * 60 * 1000);
+      this.dailyRetentionTimer.unref?.();
     }, 5 * 60_000);
-    this.logRetentionTimer.unref?.();
+    this.dailyRetentionTimer.unref?.();
   }
 
-  private stopLogRetention(): void {
+  private stopDailyRetention(): void {
     // `!= null`: lifecycle tests build the worker with Object.create, where the
     // field initializer never ran and the timer is undefined, not null.
-    if (this.logRetentionTimer != null) {
+    if (this.dailyRetentionTimer != null) {
       // clearTimeout and clearInterval share one id space in Node and Bun.
-      clearTimeout(this.logRetentionTimer);
-      clearInterval(this.logRetentionTimer);
-      this.logRetentionTimer = null;
+      clearTimeout(this.dailyRetentionTimer);
+      clearInterval(this.dailyRetentionTimer);
+      this.dailyRetentionTimer = null;
     }
   }
 
@@ -550,12 +589,17 @@ export class WorkerService implements WorkerRef {
    * worker that stays up never goes through that copy. Sweep once boot has
    * settled, then hourly. The folder this process is running from is kept,
    * and so is any folder an open Claude Code session is still loaded from
-   * (#5970).
+   * (#5970). The same sweep deletes merge folders left in the temp directory
+   * (#7531).
    */
   private startPluginCachePrune(): void {
     if (this.pluginCachePruneTimer != null || this.isShuttingDown) return;
     const sweep = (): void => {
-      if (this.pluginCachePruneInFlight || this.isShuttingDown) return;
+      if (this.isShuttingDown) return;
+      void sweepStaleMergeTreeScratch().then(count => {
+        if (count > 0) logger.info('SYSTEM', 'Deleted leftover temporary merge folders', { count });
+      });
+      if (this.pluginCachePruneInFlight) return;
       this.pluginCachePruneInFlight = true;
       void pruneSupersededPluginCache({
         runningScriptPath: __dirname,
@@ -612,9 +656,44 @@ export class WorkerService implements WorkerRef {
     }
   }
 
-  private registerRoutes(): void {
-    this.server.registerRoutes(new ChromaRoutes());
+  /**
+   * Logs a periodic warning while background init has not settled (#6908). A
+   * wedged init is otherwise silent: the worker answers /health and streams
+   * the /api/ready pings from its event loop, so every external probe reports
+   * "alive but booting" and nothing in the log says which step is holding init
+   * up. One warn a minute names the current boot phase and the elapsed time,
+   * so the log answers "which step held it up" on its own. Diagnostics only:
+   * this never fails or restarts the worker — a serving worker that keeps
+   * answering while an await hangs is still the owner's running install.
+   */
+  // 60s: one line a minute keeps a multi-hour stall to about 60 log lines an
+  // hour while still dating the stall to the minute.
+  private startInitWatchdog(intervalMs: number = 60_000): void {
+    this.stopInitWatchdog();
+    this.initWatchdogStartedAt = Date.now();
+    const timer = setInterval(() => {
+      if (this.initializationCompleteFlag || this.isShuttingDown) {
+        this.stopInitWatchdog();
+        return;
+      }
+      logger.warn('WORKER', 'Background initialization still running', {
+        phase: this.initPhaseTracker.getInitPhase().phase,
+        elapsedMs: Date.now() - this.initWatchdogStartedAt,
+      });
+    }, intervalMs);
+    timer.unref?.();
+    this.initWatchdogTimer = timer;
+  }
 
+  private stopInitWatchdog(): void {
+    // `!= null` and both clears: the same reasons as stopAutoUpdateTimer.
+    if (this.initWatchdogTimer != null) {
+      clearInterval(this.initWatchdogTimer);
+      this.initWatchdogTimer = null;
+    }
+  }
+
+  private registerRoutes(publicViewerUrl: string): void {
     this.server.app.get('/api/context/inject', async (req, res, next) => {
       if (!this.initializationCompleteFlag || !this.searchRoutes) {
         logger.warn('SYSTEM', 'Context requested before initialization complete, returning empty');
@@ -627,7 +706,6 @@ export class WorkerService implements WorkerRef {
 
     this.server.app.use(['/api', '/v1'], async (req, res, next) => {
       if (
-        req.path === '/chroma/status' ||
         req.path === '/health' ||
         req.path === '/readiness' ||
         req.path === '/ready' ||
@@ -667,8 +745,9 @@ export class WorkerService implements WorkerRef {
       SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH).CLAUDE_MEM_WORKER_INGEST_MAX_BYTES,
     ));
 
-    this.server.registerRoutes(new ViewerRoutes(this.sseBroadcaster, this.dbManager, this.sessionManager));
+    this.server.registerRoutes(new ViewerRoutes(this.sseBroadcaster, this.dbManager, this.sessionManager, publicViewerUrl));
     const sessionRoutes = new SessionRoutes(this.sessionManager, this.dbManager, this.sdkAgent, this.geminiAgent, this.openRouterAgent, this.sessionEventBroadcaster, this, this.completionHandler, this.codexAgent, this.openAICompatAgent);
+    this.sessionRoutes = sessionRoutes;
     this.server.registerRoutes(sessionRoutes);
     this.startPendingSessionResume(sessionRoutes);
     attachIngestGeneratorStarter((sessionDbId, source) =>
@@ -678,8 +757,11 @@ export class WorkerService implements WorkerRef {
     this.server.registerRoutes(new MediaRoutes(() => this.dbManager.getMediaStore()));
     this.server.registerRoutes(new AdvisorRoutes(this.dbManager));
     this.server.registerRoutes(new WorkStateRoutes(this.dbManager));
-    this.server.registerRoutes(new SettingsRoutes(this.settingsManager));
-    this.server.registerRoutes(new LogsRoutes());
+    this.server.registerRoutes(new SettingsRoutes(this.settingsManager, () => this.bootSettings, publicViewerUrl));
+    this.server.registerRoutes(new ObserverUsageRoutes(this.dbManager));
+    this.server.registerRoutes(new HarnessCaptureRoutes(this.dbManager, this.sessionManager));
+    this.logsRoutes = new LogsRoutes(publicViewerUrl);
+    this.server.registerRoutes(this.logsRoutes);
     this.server.registerRoutes(new MemoryRoutes(this.dbManager, 'claude-mem'));
     this.server.registerRoutes(new MemoryIngestRoutes(this.dbManager));
     this.server.registerRoutes(new DedupRoutes(this.dbManager));
@@ -733,7 +815,7 @@ export class WorkerService implements WorkerRef {
     clearTimeout(this.bootWatchdog);
     this.bootWatchdog = null;
 
-    writePidFile({
+    const owner = writePidFile({
       pid: process.pid,
       port,
       startedAt: new Date().toISOString()
@@ -741,7 +823,12 @@ export class WorkerService implements WorkerRef {
     // Liveness heartbeat: a fresh beat with a recently finished response means
     // a silent worker is slow, not dead, so the hooks' wedged-worker reclaim spares it.
     const server = this.server;
-    startWorkerHeartbeat({ readLastResponseAtMs: () => server.getLastResponseFinishedAt() });
+    startWorkerHeartbeat({
+      owner,
+      pidFilePath: paths.workerPid(),
+      isShuttingDown: () => this.isShuttingDown,
+      readLastResponseAtMs: () => server.getLastResponseFinishedAt(),
+    });
 
     getSupervisor().registerProcess('worker', {
       pid: process.pid,
@@ -759,12 +846,14 @@ export class WorkerService implements WorkerRef {
   private async initializeBackground(): Promise<void> {
     try {
       logger.info('WORKER', 'Background initialization starting...');
+      this.startInitWatchdog();
 
       const { ModeManager } = await import('./domain/ModeManager.js');
       const { SettingsDefaultsManager } = await import('../shared/SettingsDefaultsManager.js');
       const { USER_SETTINGS_PATH } = await import('../shared/paths.js');
 
       const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
+      this.bootSettings = settings;
 
       const modeId = settings.CLAUDE_MEM_MODE;
       ModeManager.getInstance().loadMode(modeId);
@@ -790,7 +879,7 @@ export class WorkerService implements WorkerRef {
       // provisionTreeSitterCliForPluginRoot for why the worker does it.
       const pluginRoot = path.dirname(__dirname);
       provisionTreeSitterCliForPluginRoot(pluginRoot).catch(error => {
-        logger.warn('SYSTEM', 'tree-sitter CLI provisioning failed: smart_search, smart_outline and smart_unfold cannot parse, and the File Read Gate stays off, until the next worker start retries (or npx claude-mem repair)', { pluginRoot }, error instanceof Error ? error : new Error(String(error)));
+        logger.warn('SYSTEM', 'tree-sitter CLI provisioning failed: smart_search, smart_outline and smart_unfold cannot parse, and the File Read Gate stays off, until the next worker start retries', { pluginRoot }, error instanceof Error ? error : new Error(String(error)));
       });
 
       // A restore staged by `npx claude-mem restore` lands here, before
@@ -807,19 +896,15 @@ export class WorkerService implements WorkerRef {
       logger.info('WORKER', 'Checking for one-time CWD remap...');
       await runOneTimeCwdRemap();
 
-      const chromaEnabled = settings.CLAUDE_MEM_CHROMA_ENABLED !== 'false';
-      if (chromaEnabled) {
-        this.chromaMcpManager = ChromaMcpManager.getInstance();
-        logger.info('SYSTEM', 'ChromaMcpManager initialized (lazy - connects on first use)');
-      } else {
-        logger.info('SYSTEM', 'Chroma disabled via CLAUDE_MEM_CHROMA_ENABLED=false, skipping ChromaMcpManager');
-      }
-
       logger.info('WORKER', 'Initializing database manager...');
       // A replacement worker can boot while another connection is writing
       // (#3603). SQLITE_BUSY* here is transient, so retry it for a bounded
       // time (db-init-retry.ts states the budget) before settling on `failed`.
-      await initializeDatabaseWithBusyRetry(this.dbManager, { shouldStop: () => this.isShuttingDown });
+      await initializeDatabaseWithBusyRetry({
+        // Use the same backup settings the restart notice compares against.
+        initialize: () => this.dbManager.initialize(settings),
+        close: () => this.dbManager.close(),
+      }, { shouldStop: () => this.isShuttingDown });
       // Shutdown may have begun while initialization was pending.
       if (this.isShuttingDown) return;
 
@@ -846,7 +931,7 @@ export class WorkerService implements WorkerRef {
       adoptMergedWorktreesForAllKnownRepos({}).then(adoptions => {
         if (adoptions) {
           for (const adoption of adoptions) {
-            if (adoption.adoptedObservations > 0 || adoption.adoptedSummaries > 0 || adoption.chromaUpdates > 0) {
+            if (adoption.adoptedObservations > 0 || adoption.adoptedSummaries > 0 || adoption.rekeyedSessions > 0) {
               emitContextInvalidation('all', 'worktree-adoption');
               logger.info('SYSTEM', 'Merged worktrees adopted in background', adoption);
             }
@@ -863,6 +948,13 @@ export class WorkerService implements WorkerRef {
       });
 
       logger.info('WORKER', 'Initializing search services...');
+      const meaningSearch = this.dbManager.getMeaningSearch();
+      // Defer runtime install, model download, and backfill until the first
+      // search-by-meaning request or an explicit POST /api/search/backfill.
+      const vectorSearch = meaningSearch && new VectorSearchStrategy({
+        ...meaningSearch,
+        cache: new VectorCache(this.dbManager.getConnection(), meaningSearch.model),
+      });
       const formattingService = new FormattingService();
       const timelineService = new TimelineService();
       const parsedRecencyWindowMs = parseSearchRecencyWindowMs(settings.CLAUDE_MEM_SEARCH_RECENCY_DAYS);
@@ -878,13 +970,15 @@ export class WorkerService implements WorkerRef {
       const searchManager = new SearchManager(
         this.dbManager.getSessionSearch(),
         this.dbManager.getSessionStore(),
-        this.dbManager.getChromaSync(),
+        vectorSearch,
         formattingService,
         timelineService,
         searchRecencyWindowMs,
         contextReader,
         this.deepSearchClient,
-        parsedMaxDistance ?? Infinity
+        parsedMaxDistance ?? Infinity,
+        // Hybrid fusion off (#7538): relevance order ranks by meaning alone.
+        settings.CLAUDE_MEM_SEARCH_HYBRID_FUSION !== 'false'
       );
       // Precomputed SessionStart context (liveness plan, Phase 6): the route
       // records each live render, the service re-renders on writes.
@@ -896,7 +990,7 @@ export class WorkerService implements WorkerRef {
         expandProjectReadKeys: (projects) => contextReader.readKeys(projects),
         listCatalogProjects: () => this.dbManager.getSessionStore().getProjectCatalog().projects,
       });
-      this.searchRoutes = new SearchRoutes(searchManager, this.contextCacheService, contextReader);
+      this.searchRoutes = new SearchRoutes(searchManager, this.contextCacheService, contextReader, this.publicViewerUrl);
       this.server.registerRoutes(this.searchRoutes);
       this.contextCacheService.start();
       logger.info('WORKER', 'SearchManager initialized and search routes registered');
@@ -913,6 +1007,39 @@ export class WorkerService implements WorkerRef {
       this.corpusRoutes = new CorpusRoutes(this.corpusStore, corpusBuilder, corpusAgent);
       this.server.registerRoutes(this.corpusRoutes);
       logger.info('WORKER', 'CorpusRoutes registered');
+
+      this.observerRecoveryRunner = new ObserverRecoveryRunner({
+        dbManager: this.dbManager,
+        sessionManager: this.sessionManager,
+        generatorDeps: {
+          sessionManager: this.sessionManager,
+          sdkAgent: this.sdkAgent,
+          geminiAgent: this.geminiAgent,
+          openRouterAgent: this.openRouterAgent,
+          codexAgent: this.codexAgent,
+          openAICompatAgent: this.openAICompatAgent,
+          workerService: this,
+          completionHandler: this.completionHandler,
+          ensureGeneratorRunning: (sessionDbId, source) =>
+            this.sessionRoutes ? this.sessionRoutes.ensureGeneratorRunning(sessionDbId, source) : Promise.resolve(),
+          maybeSelfHealStaleClaudeSpawn: () => false,
+        },
+      });
+      // SessionStore has finished its Layer 3 migrations. Freeze only the
+      // prompt boundary here. Fresh live turns are outside the automatic pass.
+      this.titansBackfill = new TitansBackfill({
+        store: this.dbManager.getSessionStore(),
+        configured: () => this.sessionManager.getConversationObserver(),
+        active: id => this.sessionManager.hasActiveOrPendingWork(id) || this.sessionManager.isSessionDeleting(id)
+          || !!this.sessionRoutes?.hasPendingGeneratorStart(id),
+        shutdown: () => this.isShuttingDown,
+      });
+      try { this.titansBackfill.prepare(); }
+      catch { logger.warn('WORKER', 'Could not prepare TITANS history. Live capture remains available.'); }
+      this.server.registerRoutes(new ObserverCoverageRoutes(
+        this.dbManager, this.sessionManager, this.observerRecoveryRunner, this.titansBackfill,
+      ));
+      logger.info('WORKER', 'ObserverCoverageRoutes registered');
       this.initPhaseTracker.setInitPhase('routes_ready');
 
       // Backup endpoints (pro-backup plan Phase 2). Same late/unconditional
@@ -920,6 +1047,9 @@ export class WorkerService implements WorkerRef {
       // disabled, and list/restore work against snapshots already on disk.
       this.server.registerRoutes(new BackupRoutes(this.dbManager));
       logger.info('WORKER', 'BackupRoutes registered');
+
+      this.server.registerRoutes(new RepoIndexRoutes({ dbManager: this.dbManager }));
+      logger.info('WORKER', 'RepoIndexRoutes registered');
 
       // Install the terminal 404 and error handlers after the last route.
       // Without them the worker keeps Express's default handler, which answers a
@@ -932,9 +1062,11 @@ export class WorkerService implements WorkerRef {
       this.resolveInitialization();
       this.initPhaseTracker.setInitPhase('ready');
       logger.info('SYSTEM', 'Core initialization complete (DB + search ready)');
-      // Optional raw-tool indexing yields between committed batches. Start only
+      // Optional search indexing yields between committed batches. Start only
       // after core routes are usable; shutdown preserves the committed cursor.
-      void this.dbManager.initializeToolUseSearch();
+      void this.dbManager.initializeSearchIndexes().catch(error => {
+        logger.error('DB', 'Search index initialization failed', {}, error);
+      });
 
       await this.startTranscriptWatcher(settings);
       try {
@@ -953,24 +1085,12 @@ export class WorkerService implements WorkerRef {
       // Imports, sync, deletions and settings edits must reach idle seats too.
       watchGrokBotIndexChanges();
 
-      if (this.chromaMcpManager) {
-        ChromaSync.registerBackfillStore(this.dbManager.getSessionStore());
-        ChromaSync.backfillAllProjects(this.dbManager.getSessionStore()).then(completed => {
-          if (completed) {
-            logger.info('CHROMA_SYNC', 'Backfill check complete for all projects');
-          } else {
-            logger.info('CHROMA_SYNC', 'Backfill check ended before every project finished; the next start resumes from the saved watermarks');
-          }
-        }).catch(error => {
-          logger.error('CHROMA_SYNC', 'Backfill failed (non-blocking)', {}, error as Error);
-        });
-      }
 
       // Automatic local DB snapshots (opt-in via CLAUDE_MEM_BACKUP_ENABLED;
       // null when disabled — DatabaseManager gates construction). First run
       // lands ~5 minutes after start, then every backup interval.
       this.dbManager.getBackupManager()?.start();
-      this.startLogRetention();
+      this.startDailyRetention();
       this.startPluginCachePrune();
 
       const mcpServerPath = path.join(__dirname, 'mcp-server.cjs');
@@ -1011,6 +1131,10 @@ export class WorkerService implements WorkerRef {
       if (!this.server.routesFinalized) {
         this.server.finalizeRoutes();
       }
+    } finally {
+      // Success, failure, or an early shutdown return all settle init: stop
+      // the minute-by-minute "still running" warnings with it.
+      this.stopInitWatchdog();
     }
   }
 
@@ -1033,20 +1157,23 @@ export class WorkerService implements WorkerRef {
       ) as Record<string, string>
     });
 
-    const MCP_INIT_TIMEOUT_MS = 60000;
     const mcpConnectionPromise = this.mcpClient.connect(transport);
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       setTimeout(
         () => reject(new Error('MCP connection timeout')),
-        MCP_INIT_TIMEOUT_MS
+        this.mcpLoopbackTimeoutMs
       );
     });
 
-    await Promise.race([mcpConnectionPromise, timeoutPromise]);
-    logger.info('WORKER', 'MCP loopback self-check connected successfully');
-
-    await transport.close();
+    try {
+      await Promise.race([mcpConnectionPromise, timeoutPromise]);
+      logger.info('WORKER', 'MCP loopback self-check connected successfully');
+    } finally {
+      // Closing only after a successful race left the child this transport spawned
+      // running when the connect timed out.
+      await transport.close();
+    }
   }
 
   private async startTranscriptWatcher(settings: ReturnType<typeof SettingsDefaultsManager.loadFromFile>): Promise<void> {
@@ -1134,12 +1261,18 @@ export class WorkerService implements WorkerRef {
     this.sessionManager.removeSessionImmediate(sessionDbId);
   }
 
+  /** True once a shutdown sequence has started; its caller owns the process exit. */
+  get shutdownInProgress(): boolean {
+    return this.isShuttingDown;
+  }
+
   async shutdown(reason: WorkerShutdownReason = 'stop'): Promise<void> {
     // Full sequence (re-entrancy guard, graceful-shutdown deadline, restart
     // successor handoff) lives in worker-shutdown.ts so tests can exercise it
     // without importing this module's bootstrap. When reason === 'restart'
     // this runs inside flushResponseThen's flushed action, so the successor
-    // spawn completes before that helper's process.exit(0).
+    // spawn completes before that helper's exitWorkerProcess(0).
+    const gracefulDeadlineMs = getPlatformTimeout(WORKER_GRACEFUL_SHUTDOWN_DEADLINE_BASE_MS);
     await runShutdownSequence({
       reason,
       isShuttingDown: () => this.isShuttingDown,
@@ -1148,8 +1281,12 @@ export class WorkerService implements WorkerRef {
         this.memoryFeedInvalidation.close();
         stopGrokBotIndexChanges();
         void this.deepSearchClient.close();
+        this.logsRoutes?.close();
+        this.logsRoutes = null;
+        this.observerRecoveryRunner?.abortAll();
+        this.observerRecoveryRunner = null;
         this.stopPendingSessionResume();
-        this.stopLogRetention();
+        this.stopDailyRetention();
         this.stopPluginCachePrune();
         this.hookSpoolDrainer.stop();
         // Stop the idle monitor before the drain: its own trigger has
@@ -1173,13 +1310,16 @@ export class WorkerService implements WorkerRef {
       },
       performGracefulShutdown: () => performGracefulShutdown({
         server: this.server.getHttpServer(),
-        sessionManager: this.sessionManager,
+        sessionManager: {
+          shutdownAll: () => this.sessionManager.shutdownAll({
+            drainTimeoutMs: liveObserverDrainTimeoutMs(reason, gracefulDeadlineMs),
+          }),
+        },
         mcpClient: this.mcpClient,
         contextReader: { close: async () => { await Promise.all([closeContextReadWorker(), this.deepSearchClient.close()]); } },
         dbManager: this.dbManager,
-        chromaMcpManager: this.chromaMcpManager || undefined
       }),
-      gracefulDeadlineMs: getPlatformTimeout(WORKER_GRACEFUL_SHUTDOWN_DEADLINE_BASE_MS),
+      gracefulDeadlineMs,
       // This fork starts no My Work commands, so none can outlive the worker.
       forceStopCommandsStillRunning: async () => {},
       // No child in the supervisor's registry may either, when the graceful shutdown did not get to finish its cascade.
@@ -1297,10 +1437,25 @@ function printWorkerAliasHelp(): never {
   process.exit(1);
 }
 
+/**
+ * Exit with a usage error on any `--flag` the command does not know, like
+ * `prune` does: a typo such as `--dryrun` must not run the real, data-changing
+ * action. Value flags may also be written `--name=value`.
+ */
+function rejectUnknownCliFlags(args: string[], usage: string, booleanFlags: string[], valueFlags: string[] = []): void {
+  for (const arg of args) {
+    if (!arg.startsWith('--') || booleanFlags.includes(arg)) continue;
+    if (valueFlags.some(flag => arg === flag || arg.startsWith(`${flag}=`))) continue;
+    console.error(`Unknown argument: ${arg}`);
+    console.error(usage);
+    process.exit(1);
+  }
+}
+
 function printWorkerServiceUsage(): void {
   console.error('Usage: worker-service <command>');
   console.error('Commands: start, stop, restart, status, hook <platform> <event>, worker <command>, server <command>,');
-  console.error('  adopt, project, transcript, generate, clean, cleanup, cursor, grok, memory, kimi, aider, devin, zcode, mcode, muse-code, antigravity-cli,');
+  console.error('  adopt, project, transcript, generate, clean, cleanup, cursor, grok, memory, kimi, aider, devin, zcode, kiro, mcode, muse-code, atomcode, antigravity-cli,');
   console.error('  --daemon, --version, --help');
 }
 
@@ -1495,6 +1650,11 @@ export async function main() {
     }
     return;
   }
+  if (command === 'work-state-recover') {
+    const { runWorkStateRecoverCli } = await import('./recovery/cli.js');
+    process.exitCode = await runWorkStateRecoverCli(commandArgs);
+    return;
+  }
   if (command === 'media-smoke') {
     try {
       const { runMediaRuntimeSmoke } = await import('./media/smoke.js');
@@ -1506,15 +1666,12 @@ export async function main() {
     return;
   }
 
-  const hookInitiatedCommands = ['start', 'hook', 'restart', '--daemon'];
-  if ((command === undefined || hookInitiatedCommands.includes(command)) && isPluginDisabledInClaudeSettings()) {
-    // Log the reason instead of exiting silently. Without this line, a disabled
-    // plugin makes the worker refuse every start/hook/--daemon with a bare
-    // exit(0) and no trace — indistinguishable from a crash, and only
-    // discoverable by reverse-engineering the bundle. One INFO line turns
-    // "memory mysteriously stopped" into an obvious cause.
+  // `hook` is gated per host in runHookSubcommand; this covers Claude Code's
+  // own `claude-mem start` (claude-plugin-toggle-scope.ts).
+  if (command !== 'hook' && claudePluginToggleApplies([command]) && isPluginDisabledInClaudeSettings()) {
+    // Log the reason: a bare exit(0) looks like a crash.
     logger.info('SYSTEM', 'Worker not starting: claude-mem is disabled in Claude settings (enabledPlugins["claude-mem-lean@michael-denyer"] === false). Re-enable the plugin to resume memory capture.', {
-      command: command ?? '(none)',
+      command,
       configDir: process.env.CLAUDE_CONFIG_DIR || '~/.claude',
     });
     process.exit(0);
@@ -1742,9 +1899,14 @@ export async function main() {
       const explicitWorkerUrl = explicitWorkerUrlOrExit();
       const health = await fetchWorkerHealth(getPlatformTimeout(3000));
       if (health && typeof health.pid === 'number') {
-        console.log('Worker is running');
+        const initPhase = readInitPhaseFromHealth(health);
+        console.log(INIT_PHASE_STATUS_HEADLINE[initPhase.phase]);
         console.log(`  PID: ${health.pid}`);
         console.log(explicitWorkerUrl ? `  URL: ${explicitWorkerUrl}` : `  Port: ${workerPortOr(printAndExit)}`);
+        const initDetail = initPhase.phase === 'failed'
+          ? initPhase.message ?? null
+          : INIT_PHASE_STATUS_DETAIL[initPhase.phase];
+        if (initDetail) console.log(`  Status: ${initDetail}`);
         if (typeof health.version === 'string') {
           console.log(`  Version: ${health.version}`);
         }
@@ -1859,6 +2021,13 @@ export async function main() {
       break;
     }
 
+    case 'observer': {
+      const subcommand = process.argv[3];
+      const observerResult = await runObserverCommand(subcommand, process.argv.slice(4));
+      process.exit(observerResult);
+      break;
+    }
+
     case 'gemini': {
       process.exit(await handleGeminiCommand(process.argv[3]));
       break;
@@ -1892,6 +2061,13 @@ export async function main() {
       break;
     }
 
+    case 'kiro': {
+      const kiroSubcommand = process.argv[3];
+      const kiroResult = await handleKiroCommand(kiroSubcommand, process.argv.slice(4));
+      process.exit(kiroResult);
+      break;
+    }
+
     case 'mcode': {
       const mcodeSubcommand = process.argv[3];
       const mcodeResult = await handleMCodeCommand(mcodeSubcommand, process.argv.slice(4));
@@ -1903,6 +2079,13 @@ export async function main() {
       const museCodeSubcommand = process.argv[3];
       const museCodeResult = await handleMuseCodeCommand(museCodeSubcommand, process.argv.slice(4));
       process.exit(museCodeResult);
+      break;
+    }
+
+    case 'atomcode': {
+      const atomcodeSubcommand = process.argv[3];
+      const atomcodeResult = await handleAtomCodeCommand(atomcodeSubcommand, process.argv.slice(4));
+      process.exit(atomcodeResult);
       break;
     }
 
@@ -1958,6 +2141,7 @@ export async function main() {
     }
 
     case 'adopt': {
+      rejectUnknownCliFlags(commandArgs, 'Usage: adopt [--dry-run] [--branch <branch>] [--cwd <path>]', ['--dry-run'], ['--branch', '--cwd']);
       const dryRun = process.argv.includes('--dry-run');
       const branchValue = cliFlagValue(process.argv, '--branch');
       if (branchValue === null) {
@@ -1983,10 +2167,6 @@ export async function main() {
       console.log(`  Orphaned worktrees:   ${result.orphanedWorktrees.join(', ') || '(none)'}`);
       console.log(`  Observations adopted: ${result.adoptedObservations}`);
       console.log(`  Summaries adopted:    ${result.adoptedSummaries}`);
-      console.log(`  Chroma docs updated:  ${result.chromaUpdates}`);
-      if (result.chromaFailed > 0) {
-        console.log(`  Chroma sync failures: ${result.chromaFailed} (will retry on next run)`);
-      }
       for (const err of result.errors) {
         console.log(`  ! ${err.worktree}: ${err.error}`);
       }
@@ -1996,7 +2176,8 @@ export async function main() {
     case 'project': {
       // `project merge <from> <into> [--dry-run]` (plan-20 step 2): fold one
       // project's memory into another, sync-safe and non-destructive. Runs
-      // inside the worker when one is up, so the Chroma patch can land.
+      // inside the worker when one is up, so its context cache is invalidated.
+      rejectUnknownCliFlags(commandArgs, 'Usage: project merge <from> <into> [--dry-run]', ['--dry-run']);
       const [projectSubcommand, from, into] = process.argv.slice(3).filter(arg => !arg.startsWith('--'));
       if (projectSubcommand !== 'merge' || !from || !into) {
         console.error('Usage: project merge <from> <into> [--dry-run]');
@@ -2008,15 +2189,28 @@ export async function main() {
       console.log(`  Into:                 ${merge.into}`);
       console.log(`  Observations merged:  ${merge.mergedObservations}`);
       console.log(`  Summaries merged:     ${merge.mergedSummaries}`);
-      console.log(`  Chroma docs updated:  ${merge.chromaUpdates}`);
-      if (merge.chromaFailed > 0) {
-        console.log(`  Chroma sync failures: ${merge.chromaFailed} (run the command again to retry)`);
-      }
       process.exit(0);
     }
 
     case 'cleanup': {
-      const dryRun = process.argv.includes('--dry-run');
+      const usage = 'Usage: cleanup [--dry-run] or cleanup --chroma [--dry-run | --yes]';
+      rejectUnknownCliFlags(commandArgs, usage, ['--dry-run', '--chroma', '--yes']);
+      const dryRun = commandArgs.includes('--dry-run');
+      const yes = commandArgs.includes('--yes');
+      if (commandArgs.includes('--chroma')) {
+        const { runChromaCleanup } = await import('../npx-cli/commands/chroma-cleanup.js');
+        try {
+          await runChromaCleanup(DATA_DIR, { yes, dryRun });
+        } catch (error) {
+          console.error(error instanceof Error ? error.message : String(error));
+          process.exit(1);
+        }
+        process.exit(0);
+      }
+      if (yes) {
+        console.error(usage);
+        process.exit(1);
+      }
       const counts = runOneTimeV12_4_3Cleanup(undefined, { dryRun });
       const tag = dryRun ? '(dry-run, no changes made)' : '(applied)';
       console.log(`\nv12.4.3 cleanup ${tag}`);
@@ -2047,7 +2241,7 @@ export async function main() {
       healStaleAntigravityHooksConfig();
 
       // Before anything below spawns a child (the reclaim probes, the
-      // supervisor, chroma-mcp), stand in claude-mem's data dir rather than
+      // supervisor), stand in claude-mem's data dir rather than
       // whatever cwd this daemon was launched with (#3706; EPERM on
       // cross-spawn's chdir-back from an ACL-locked cwd).
       pinDaemonWorkingDirectory();
@@ -2085,12 +2279,10 @@ export async function main() {
           process.exit(0);
         }
         // Bound but silent: a wedged worker we own that stopped answering
-        // /health (#4127), or a ghost listener — a dead worker whose chroma
-        // sidecar chain holds the inherited socket (plan-15 #3603). Reclaim
-        // both; a live FOREIGN owner keeps the duplicate refusal.
-        const reclaim = await reclaimGhostListeningPort(port);
+        // /health (#4127). A foreign owner keeps the duplicate refusal.
+        const reclaim = await reclaimUnresponsiveWorkerPort(port);
         if (reclaim.reclaimed) {
-          logger.info('SYSTEM', 'Reclaimed the worker port (wedged or dead-owner ghost listener) — starting anyway', {
+          logger.info('SYSTEM', 'Reclaimed the worker port — starting anyway', {
             port,
             killedPids: reclaim.killedPids,
           });
@@ -2167,6 +2359,10 @@ export interface WorkerHealthSnapshot {
   pid?: unknown;
   version?: unknown;
   uptime?: unknown;
+  /** The worker's own initialization flag: false while the database is still initializing. */
+  initialized?: unknown;
+  /** The worker's InitPhaseState (init-phase.ts); absent on workers that predate it. */
+  initPhase?: unknown;
   dependencies?: DependencyHealthSnapshot;
   /** The probe answer: the queue engine, Redis's status and the per-lane counts, never its address. */
   queue?: {
@@ -2208,7 +2404,7 @@ export function formatDependencyHealthHint(health: WorkerHealthSnapshot): string
     dependencyStatusLabels(status.dependency, status.kind)?.statusCommandHint ?? `${status.dependency}: ${status.kind}`);
 
   // doctor prints each status with its remediation; no Settings screen shows them.
-  return `  Dependencies: degraded (${labels.join(', ')}). Run npx claude-mem doctor for remediation.`;
+  return `  Dependencies: degraded (${labels.join(', ')}). See the newest log in ~/.claude-mem/logs.`;
 }
 
 /**

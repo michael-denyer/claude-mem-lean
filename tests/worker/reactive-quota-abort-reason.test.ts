@@ -280,8 +280,8 @@ describe('a deadline pause stays visible in observer health', () => {
     // Straight to the generator run: provider selection reads real settings
     // and is not what this test is about.
     await (routes as unknown as {
-      startGeneratorWithProvider(s: ActiveSession, p: string, src: string, q: null, g: null): Promise<void>;
-    }).startGeneratorWithProvider(session, 'gemini', 'observation', null, null);
+      startGeneratorWithProvider(s: ActiveSession, p: string, src: string, q: null): Promise<void>;
+    }).startGeneratorWithProvider(session, 'gemini', 'observation', null);
     await session.generatorPromise;
     return { finalizeSession };
   }

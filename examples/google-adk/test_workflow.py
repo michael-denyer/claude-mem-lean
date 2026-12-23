@@ -43,12 +43,9 @@ class WorkflowTests(unittest.TestCase):
             "CLAUDE_MEM_WORKER_HOST": "127.0.0.1",
             "CLAUDE_MEM_WORKER_AUTOSTART": "false",
             "CLAUDE_MEM_RUNTIME": "worker",
-            "CLAUDE_MEM_CHROMA_ENABLED": "false",
+            "CLAUDE_MEM_SEARCH_BY_MEANING": "false",
             "CLAUDE_MEM_TRANSCRIPTS_ENABLED": "false",
-            "CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH": "false",
-            "CLAUDE_MEM_AUTO_UPDATE": "false",
             "CLAUDE_MEM_MEDIA_CAPTURE_ENABLED": "false",
-            "CLAUDE_MEM_CLOUD_SYNC_HUB_URL": "",
             "CLAUDE_MEM_MEMORY_WATCH_ROOTS": "",
         }
         (cls.data / "settings.json").write_text(json.dumps(settings))
@@ -58,7 +55,7 @@ class WorkflowTests(unittest.TestCase):
             "CLAUDE_MEM_DATA_DIR": str(cls.data),
             "CLAUDE_CONFIG_DIR": str(cls.data / "claude-config"),
             "XDG_CONFIG_HOME": str(cls.data / "config"),
-            "CLAUDE_MEM_TELEMETRY": "false", "DO_NOT_TRACK": "1",
+            "DO_NOT_TRACK": "1",
             "CLAUDE_MEM_MCP_SERVER": str(REPO / "plugin/scripts/mcp-server.cjs"),
         })
         cls.output = (cls.data / "worker.log").open("w")

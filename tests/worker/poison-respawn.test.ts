@@ -1,5 +1,6 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { logger } from '../../src/utils/logger.js';
+import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import { SessionManager } from '../../src/services/worker/SessionManager.js';
 import { processAgentResponse } from '../../src/services/worker/agents/ResponseProcessor.js';
 import { handleGeneratorExit } from '../../src/services/worker/session/GeneratorExitHandler.js';
@@ -22,7 +23,6 @@ function makeDbManager(storeObservations = mock(() => ({ observationIds: [], sum
       ensureMemorySessionIdRegistered: () => {},
       storeObservations,
     }),
-    getChromaSync: () => undefined,
   } as unknown as DatabaseManager;
 }
 
@@ -63,6 +63,7 @@ let spies: ReturnType<typeof spyOn>[] = [];
 
 describe('observer invalid-output handling (Phase 3 recovery)', () => {
   beforeEach(() => {
+    ModeManager.getInstance().loadMode('code');
     spies = [
       spyOn(logger, 'info').mockImplementation(() => {}),
       spyOn(logger, 'debug').mockImplementation(() => {}),
@@ -420,6 +421,7 @@ describe('observer invalid-output handling (Phase 3 recovery)', () => {
 
 describe('a batch asked for again resumes at once, in a fresh generation (#3624)', () => {
   beforeEach(() => {
+    ModeManager.getInstance().loadMode('code');
     spies = [
       spyOn(logger, 'info').mockImplementation(() => {}),
       spyOn(logger, 'debug').mockImplementation(() => {}),
@@ -441,7 +443,7 @@ describe('a batch asked for again resumes at once, in a fresh generation (#3624)
     const ensureGeneratorRunning = mock(async () => {});
     const finalizeSession = mock(() => Promise.resolve());
 
-    await startGeneratorWithProvider(session, 'claude', 'observation', null, null, {
+    await startGeneratorWithProvider(session, 'claude', 'observation', null, {
       sessionManager: sm,
       // What ResponseProcessor leaves behind for a rejected reply: the batch
       // back in the queue, the generator stopped with the retry reason.
@@ -477,7 +479,7 @@ describe('a batch asked for again resumes at once, in a fresh generation (#3624)
     const ensureGeneratorRunning = mock(async () => {});
     const finalizeSession = mock(() => Promise.resolve());
 
-    await startGeneratorWithProvider(session, 'claude', 'observation', null, null, {
+    await startGeneratorWithProvider(session, 'claude', 'observation', null, {
       sessionManager: sm,
       // What ResponseProcessor leaves behind after the third drifted reply in a
       // row: the batch was stored and confirmed, the generation ended.

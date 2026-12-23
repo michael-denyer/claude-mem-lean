@@ -11,7 +11,6 @@ it('preserves application files when bun test inherits CLAUDE_MEM_DATA_DIR', () 
     const files = [
       join(backups, 'restore-pending.json'),
       join(backups, 'last-restore.json'),
-      join(applicationDir, 'cmem-cap-probe.json'),
     ];
     const sentinel = JSON.stringify({ snapshot: 'claude-mem-user.db', requestedAt: 1 });
     for (const file of files) writeFileSync(file, sentinel);

@@ -31,18 +31,28 @@ import { DEFAULT_LLM_TIMEOUT_MS, SettingsDefaultsManager } from '../../shared/Se
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { FIELD_OPTIMIZE_TIMEOUT_MS } from './field-optimizer.js';
 
+// The three HTTP-date forms (RFC 9110 5.6.7): IMF-fixdate, RFC 850 and asctime.
+// A partial value such as "Mon, 01" must not reach Date.parse, which reads it as a 2001 date.
+const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+const RFC850_DATE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2}(?:\d{2})? \d{2}:\d{2}:\d{2} GMT$/;
+const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
+
 /**
  * Parse Retry-After header (seconds or HTTP-date).
  * Returns ms or undefined.
  */
 export function parseRetryAfterMs(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value);
-  const milliseconds = seconds * 1000;
-  if (Number.isFinite(milliseconds) && seconds >= 0) {
-    return Math.floor(milliseconds);
+  const text = value?.trim();
+  if (!text) return undefined;
+  // Delay-seconds is plain digits. Number() alone also reads "", "0x10" and "1e3",
+  // and Date.parse() reads "-1" as a date in 2001, which became a 0 ms (immediate) retry.
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const milliseconds = Number(text) * 1000;
+    return Number.isFinite(milliseconds) ? Math.floor(milliseconds) : undefined;
   }
-  const dateMs = Date.parse(value);
+  if (![IMF_FIXDATE, RFC850_DATE, ASCTIME_DATE].some((form) => form.test(text))) return undefined;
+  // HTTP asctime omits the zone but still means UTC (RFC 9110 §5.6.7).
+  const dateMs = Date.parse(text.endsWith(' GMT') ? text : `${text} GMT`);
   if (!Number.isNaN(dateMs)) {
     const delta = dateMs - Date.now();
     return delta > 0 ? delta : 0;
@@ -146,7 +156,7 @@ export function parseTimeoutMs(raw: unknown, keyName: string, fallbackMs: number
  * The deadline catches a hung request; it must sit above normal latency, or it
  * abandons work the backend already computed — and, on a metered backend, work
  * that can still be billed. The old 30s did exactly that twice over: an Ollama
- * backend measured a p99 of 29.8s (#3794), and the cmem.ai gateway runs p90
+ * backend measured a p99 of 29.8s (#3794), and one hosted gateway ran p90
  * 40–72s, p99 ~100–140s, so ~20% of its served requests were cut off. The
  * default (DEFAULT_LLM_TIMEOUT_MS) now clears that tail; see its note.
  *

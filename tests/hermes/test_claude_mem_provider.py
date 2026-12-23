@@ -136,6 +136,9 @@ class ProviderTest(unittest.TestCase):
         self.drain()
         self.assertEqual(self.fake.paths(), ["/api/sessions/init", "/api/sessions/observations", "/api/sessions/summarize"])
         init, observation, summary = (r["body"] for r in self.fake.requests)
+        timestamp = init.pop("telemetryPromptEpochMs")
+        self.assertIsInstance(timestamp, int)
+        self.assertGreater(timestamp, 0)
         self.assertEqual(init, {"contentSessionId": "sess-1", "prompt": "Fix the failing login test",
                                 "platformSource": "hermes", "cwd": self.cwd})
         self.assertEqual(observation["tool_name"], "terminal")
@@ -336,6 +339,21 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(self.fake.requests, [])
         provider.shutdown()
 
+    def test_exclusion_patterns_match_like_the_worker(self):
+        # The same rules as src/utils/project-filter.ts isProjectExcluded.
+        for cwd, pattern, excluded in (
+            ("c:\\work\\secret", "C:\\work\\secret", True),
+            ("C:\\work\\Secret", "secret", True),
+            ("c:\\work\\secrets", "C:\\work\\secret", False),
+            ("/work/Secret", "/work/secret", False),
+            ("/work/secret", "/work/secret/**", True),
+            ("/work/private", "/work/**/private", True),
+            ("/work/team/private", "/work/**/private", True),
+            ("/work/notprivate", "/work/**/private", False),
+        ):
+            with self.subTest(cwd=cwd, pattern=pattern):
+                self.assertEqual(client_module.is_project_excluded(cwd, pattern), excluded)
+
     def test_overlapping_sections_are_removed_together(self):
         self.provider.on_turn_start(1, "run it")
         self.provider.record_tool_call("terminal", {}, "<system-reminder><private>a</system-reminder>SECRET</private>ok",
@@ -461,18 +479,33 @@ class TagScanTest(unittest.TestCase):
 class FailSoftTest(unittest.TestCase):
     def test_truncated_http_response_counts_toward_breaker(self):
         transport = client_module.Transport(client_module.Config("http://localhost"))
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch.object(client_module.WORKER_OPENER, "open") as urlopen:
             urlopen.return_value.__enter__.return_value.read.side_effect = client_module.http.client.IncompleteRead(b"", 2)
             for _ in range(client_module.BREAKER_FAILURES):
                 with self.assertRaises(client_module.RequestFailed):
                     transport.worker("GET", "/test")
         self.assertTrue(transport.breaker.open())
 
+    def test_only_the_hosted_server_is_reached_through_the_environment_proxy(self):
+        worker, server, proxy = FakeClaudeMem(), FakeClaudeMem(), FakeClaudeMem()
+        for fake in (worker, server, proxy):
+            self.addCleanup(fake.close)
+        transport = client_module.Transport(client_module.Config(worker.base, server.base, "key", "project"))
+        # urlopen builds its opener, proxies included, on first use and keeps it.
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": proxy.base, "http_proxy": proxy.base,
+                                          "NO_PROXY": "", "no_proxy": ""}), \
+                mock.patch.object(client_module.urllib.request, "_opener", None):
+            transport.worker("POST", "/api/sessions/init", {"prompt": "stays on this machine"})
+            self.assertEqual(proxy.requests, [])
+            self.assertEqual(worker.paths(), ["/api/sessions/init"])
+            transport.server("POST", "/v1/events", {})
+        self.assertEqual(proxy.paths(), [server.base + "/v1/events"])
+
     def test_a_client_error_does_not_open_the_breaker(self):
         # HTTPError subclasses OSError, so a 4xx used to count as a transport
         # failure: three bad requests silenced every later call for 30 seconds.
         transport = client_module.Transport(client_module.Config("http://localhost"))
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch.object(client_module.WORKER_OPENER, "open") as urlopen:
             urlopen.side_effect = urllib.error.HTTPError(
                 "http://localhost/test", 400, "Bad Request", {}, None)
             for _ in range(client_module.BREAKER_FAILURES * 2):
@@ -482,7 +515,7 @@ class FailSoftTest(unittest.TestCase):
 
     def test_a_server_error_still_counts_toward_the_breaker(self):
         transport = client_module.Transport(client_module.Config("http://localhost"))
-        with mock.patch("urllib.request.urlopen") as urlopen:
+        with mock.patch.object(client_module.WORKER_OPENER, "open") as urlopen:
             urlopen.side_effect = urllib.error.HTTPError(
                 "http://localhost/test", 503, "Service Unavailable", {}, None)
             for _ in range(client_module.BREAKER_FAILURES):
@@ -692,6 +725,20 @@ class CheckoutProjectTest(unittest.TestCase):
         os.makedirs(plain)
         self.assertEqual(client_module.checkout_project(plain), "notes")
 
+    def test_a_non_ascii_checkout_keeps_its_name_whatever_the_locale(self):
+        import subprocess
+        root = tempfile.mkdtemp(prefix="hermes-keys-")
+        self.addCleanup(remove_tree, root)
+        inside = os.path.join(root, "проект", "src")
+        os.makedirs(inside)
+        self.git("init", "-q", os.path.dirname(inside))
+        # Windows Python decodes with its code page there already; the C locale does the same elsewhere.
+        env = {**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
+        code = "import client, os; print(ascii(client.checkout_project(os.getcwd())))"
+        found = subprocess.run([sys.executable, "-B", "-c", code], cwd=inside, text=True, capture_output=True,
+                               env={**env, "PYTHONPATH": os.path.join(REPO, "hermes", "claude-mem")})
+        self.assertEqual(found.stdout.strip(), ascii("проект"), found.stderr)
+
     def test_a_cache_entry_expires_at_its_original_deadline(self):
         client_module._PROJECT_KEYS.clear()
         ttl = client_module._PROJECT_KEY_TTL_S
@@ -855,6 +902,22 @@ class ServerModeTest(unittest.TestCase):
         self.assertEqual(fake.paths(), ["/v1/sessions/start", "/v1/events",
                                         "/v1/sessions/srv-2/end"])
         self.assertNotIn("hunter2", json.dumps([r["body"] for r in fake.requests]))
+
+
+class ManifestTests(unittest.TestCase):
+    def test_catalog_validation_can_see_the_registered_hook(self):
+        # Hermes catalog validation reads provides_hooks. The older hooks key is
+        # not enough: a pin that only lists hooks fails admission.
+        manifest = os.path.join(REPO, "hermes", "claude-mem", "plugin.yaml")
+        with open(manifest, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("provides_hooks:\n  - post_tool_call", text)
+        readme = os.path.join(REPO, "hermes", "claude-mem", "README.md")
+        with open(readme, encoding="utf-8") as handle:
+            disclosure = handle.read()
+        self.assertIn("settings.json", disclosure)
+        self.assertIn("git rev-parse", disclosure)
+        self.assertIn("not set `memory.provider`", disclosure)
 
 
 if __name__ == "__main__":

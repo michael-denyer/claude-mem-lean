@@ -23,7 +23,6 @@ function makeDbManager(): DatabaseManager {
     getSessionStore: () => ({
       getPromptNumberFromUserPrompts: () => 1,
     }),
-    getChromaSync: () => undefined,
   } as unknown as DatabaseManager;
 }
 
@@ -95,7 +94,7 @@ describe('provider switch at the next message boundary (#4846)', () => {
     const finalizeSession = mock(() => Promise.resolve());
     let pendingAtStart: boolean | undefined;
 
-    await startGeneratorWithProvider(session, 'claude', 'observation', null, null, {
+    await startGeneratorWithProvider(session, 'claude', 'observation', null, {
       sessionManager: sm,
       // A fallback generator: answers one message, then SessionRoutes sees the
       // primary selected again and asks for the switch.

@@ -36,7 +36,6 @@ describe('observer disable preserves spent-batch identity', () => {
         getSessionById: () => ({ content_session_id: 'content-disabled', project: 'project', platform_source: 'claude',
           user_prompt: 'prompt', memory_session_id: 'memory-disabled' }),
         getSessionStore: () => ({ getPromptNumberFromUserPrompts: () => 1 }),
-        getChromaSync: () => undefined,
       };
       const manager = new SessionManager(db as never);
       const session = manager.initializeSession(71, 'prompt', 1);
@@ -82,7 +81,7 @@ describe('observer disable preserves spent-batch identity', () => {
           const finalizeSession = mock(async () => {});
           const resume = mock(async () => {});
           const discard = spyOn(manager, 'clearPendingForSession');
-          await startGeneratorWithProvider(session, 'openrouter', 'observation', null, null, {
+          await startGeneratorWithProvider(session, 'openrouter', 'observation', null, {
             sessionManager: manager, openRouterAgent: provider, workerService: {} as never,
             sdkAgent: {} as never, geminiAgent: {} as never,
             completionHandler: { finalizeSession } as never, ensureGeneratorRunning: resume,

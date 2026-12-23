@@ -30,7 +30,7 @@ describe('answered summaries do not buy inference to repair storage', () => {
         const store = new SessionStore(':memory:');
         cleanup.push(() => store.close());
         const db = { getSessionStore: () => store, getSessionById: (id: number) => store.getSessionById(id),
-          getChromaSync: () => null, getCloudSync: () => null } as unknown as DatabaseManager;
+          getCloudSync: () => null } as unknown as DatabaseManager;
         const manager = new SessionManager(db);
         const sid = store.createSDKSession('storage-failure', 'fixture-project', 'Inspect source');
         const session = manager.initializeSession(sid, 'Inspect source', 1);
@@ -68,7 +68,7 @@ describe('answered summaries do not buy inference to repair storage', () => {
             if (manager.getTotalQueueDepth() === 0) session.abortController.abort();
           } },
         } as unknown as GeneratorRunnerDependencies;
-        await startGeneratorWithProvider(session, 'gemini', 'observation', null, null, deps);
+        await startGeneratorWithProvider(session, 'gemini', 'observation', null, deps);
         await session.generatorPromise;
         expect(requests).toHaveLength(2);
         expect(requests[1]).toContain('Fresh summary');

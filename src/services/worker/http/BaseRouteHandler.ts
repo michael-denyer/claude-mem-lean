@@ -2,6 +2,7 @@
 import { Request, Response } from 'express';
 import { logger } from '../../../utils/logger.js';
 import { AppError } from '../../server/ErrorHandler.js';
+import { slowContextReadFields } from '../../context/ContextReadWorkerClient.js';
 import { normalizePlatformSource } from '../../../shared/platform-source.js';
 
 export abstract class BaseRouteHandler {
@@ -103,8 +104,13 @@ export abstract class BaseRouteHandler {
     // they log at WARN. Only true server faults (5xx, or any non-AppError, which
     // maps to 500) go through logger.failure.
     const isClientError = statusCode >= 400 && statusCode < 500;
+    // A read that was too slow is expected on a slow store (#7399). Search can
+    // wrap the reader's error, which is then the cause.
+    const slowRead = slowContextReadFields(error.cause ?? error);
     if (isClientError) {
       logger.warn('WORKER', context || 'Request rejected', { statusCode }, error);
+    } else if (slowRead) {
+      logger.warn('WORKER', context || 'Request failed: a context read was too slow', slowRead, error);
     } else {
       logger.failure('WORKER', context || 'Request failed', undefined, error);
     }

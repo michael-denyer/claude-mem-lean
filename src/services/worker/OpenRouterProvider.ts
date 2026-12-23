@@ -1,21 +1,25 @@
+import { OPENROUTER_REASONING_EFFORTS, parseOpenRouterReasoningEffort, type OpenRouterReasoningEffort } from '../../ui/provider-options.js';
+export { OPENROUTER_REASONING_EFFORTS, parseOpenRouterReasoningEffort, type OpenRouterReasoningEffort } from '../../ui/provider-options.js';
 
 import { getCredential } from '../../shared/EnvManager.js';
 import { isOpenRouterApiUrl, resolveOpenRouterChatCompletionsUrl } from '../../shared/openrouter-base-url.js';
-import { openRouterAttributionHeaders, OPENROUTER_APP_TITLE } from '../../shared/openrouter-attribution.js';
+import { resolveEffectiveOpenRouterBaseUrl } from '../../shared/openrouter-endpoint.js';
+import { openRouterAttributionHeaders } from '../../shared/openrouter-attribution.js';
 import { isMaxCompletionTokensCompatibilityError } from '../../shared/openrouter-token-compatibility.js';
 import { describeNetworkFailure, isConnectionRefused, networkFailureSuffix } from '../../shared/network-failure.js';
+import { withoutReasoningExtraBody, withoutTemperatureExtraBody } from '../../shared/chat-completions-extra-body.js';
+import { stripLeadingThinkBlock } from '../../shared/assistant-text.js';
 import { parseOpenRouterExtraBody, withOpenRouterExtraBody } from '../../shared/openrouter-extra-body.js';
-import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
+import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
-import { clearProFallbackOnGatewaySuccess, isCmemGatewayUrl, isKeyAllowedForEndpoint, keysForEndpoint } from '../../shared/cmem-gateway.js';
-import { clearCmemCapProbe, cmemCapProbeAllowed, noteCmemCapExhausted } from '../../shared/cmem-cap-probe.js';
 import { logger } from '../../utils/logger.js';
 import type { ActiveSession, ConversationMessage, PendingMessageWithId } from '../worker-types.js';
 import { DatabaseManager } from './DatabaseManager.js';
 import { SessionManager } from './SessionManager.js';
+import { boundedInteger } from './CodexAppServerPool.js';
 import { randomUUID } from 'crypto';
-import { buildCmemCorrelationHeader, CMEM_CORRELATION_HEADER } from './cmem-request-correlation.js';
-import { CmemAllowanceExhaustedError, ClassifiedProviderError, isClassified, rateLimitUntilNextKey, type ProviderErrorClass } from './provider-errors.js';
+import { ClassifiedProviderError, isClassified, rateLimitUntilNextKey } from './provider-errors.js';
+import { chatObserverUsage } from './observer-usage.js';
 import type { PaidSendBudget } from './paid-send-budget.js';
 import { withRetry, parseRetryAfterMs } from './retry.js';
 import {
@@ -44,12 +48,19 @@ import { isContextOverflowObserverOutput } from '../../sdk/output-classifier.js'
 import {
   claimReasoningBudgetRetry,
   combineBilledChatUsage,
+  endpointRejectsReasoningField,
+  endpointRejectsTemperature,
   isLengthTruncatedEmptyReply,
   isReasoningDisabledRejection,
+  isTemperatureRejection,
+  isUnknownReasoningParameter,
   reasoningBudgetGiveUpMessage,
   reasoningBudgetRetryMessage,
   reasoningBudgetSkippedMessage,
+  rememberEndpointRejectsReasoningField,
+  rememberEndpointRejectsTemperature,
   OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT,
+  capReasoningEffortForSummaryTurn,
   requestDisablesReasoning,
   startReasoningRetryDeadline,
 } from './reasoning-budget.js';
@@ -121,27 +132,9 @@ export function withTurnImages(messages: OpenAIMessage[], turnImages: readonly T
  * resolution rules and per-provider config examples (#2382/#2590/#2622/#2393).
  */
 
-/**
- * Gateway error taxonomy (cmem.ai inference gateway) → worker error kind.
- * The gateway classifies once at the source and sends
- * `{ error: { code, message, action, url, request_id } }`; the worker carries
- * that envelope verbatim and only maps `code` to a retry class.
- */
-const GATEWAY_CODE_TO_KIND: Record<string, ProviderErrorClass> = {
-  allowance_exhausted: 'quota_exhausted',
-  key_invalid: 'auth_invalid',
-  subscription_inactive: 'auth_invalid',
-  rate_limited: 'rate_limit',
-  upstream_unavailable: 'transient',
-  bad_request: 'unrecoverable',
-};
-
 interface UpstreamErrorEnvelope {
   code?: unknown;
   message?: unknown;
-  action?: unknown;
-  url?: unknown;
-  request_id?: unknown;
   metadata?: unknown;
 }
 
@@ -261,33 +254,7 @@ export function classifyOpenRouterError(input: {
   const envelope = parseUpstreamErrorEnvelope(body);
   const status = effectiveStatus(input.status, envelope, lower);
 
-  // Structured taxonomy envelope from the cmem.ai gateway: carry it verbatim.
-  if (envelope && typeof envelope.code === 'string' && Object.prototype.hasOwnProperty.call(GATEWAY_CODE_TO_KIND, envelope.code)) {
-    const code = envelope.code;
-    const kind = GATEWAY_CODE_TO_KIND[code];
-    const message = typeof envelope.message === 'string' && envelope.message
-      ? envelope.message
-      : `OpenRouter error ${code}${status !== undefined ? ` (status ${status})` : ''}`;
-    const requestId = typeof envelope.request_id === 'string' && envelope.request_id
-      ? envelope.request_id
-      : input.requestId;
-    // Preserve the gateway default only for an absent hint. An invalid hint
-    // must use ordinary retry backoff rather than reintroducing a full minute.
-    const gatewayRetryAfterMs = retryAfterHeader === null ? 60_000 : retryAfterMs;
-    const ErrorClass = input.status === 402 && code === 'allowance_exhausted' && isCmemGatewayUrl(input.requestUrl)
-      ? CmemAllowanceExhaustedError : ClassifiedProviderError;
-    return new ErrorClass(message, {
-      kind,
-      cause: input.cause,
-      code,
-      ...(typeof envelope.action === 'string' && envelope.action ? { action: envelope.action } : {}),
-      ...(typeof envelope.url === 'string' && envelope.url ? { url: envelope.url } : {}),
-      ...(requestId ? { requestId } : {}),
-      ...(kind === 'rate_limit' && gatewayRetryAfterMs !== undefined ? { retryAfterMs: gatewayRetryAfterMs } : {}),
-    });
-  }
-
-  // Legacy classification: keep the upstream body in the message (it usually
+  // Keep the upstream body in the message (it usually
   // contains the remedy, e.g. OpenRouter's "Key limit exceeded … Manage it
   // using https://openrouter.ai/…") and carry the request id.
   const upstreamMessage = envelope && typeof envelope.message === 'string' && envelope.message
@@ -497,15 +464,7 @@ interface OpenRouterResponse {
 
 export interface OpenRouterConfig {
   apiKey: string;
-  /**
-   * The rotation pool: `apiKey` followed by CLAUDE_MEM_OPENROUTER_API_KEYS.
-   *
-   * Always exactly `[apiKey]` when the endpoint is the cmem.ai gateway. The
-   * gateway key is account-delivered, so there is no second one to rotate to,
-   * and the list is by definition the user's PERSONAL keys — sending those to
-   * the gateway is the exact leak `resolveOpenRouterConfig` already refuses to
-   * commit when a key-only override meets a persisted cmem base URL.
-   */
+  /** The rotation pool: `apiKey` followed by CLAUDE_MEM_OPENROUTER_API_KEYS. */
   apiKeys: string[];
   /** First entry of the configured list; the one named in logs and sessions. */
   model: string;
@@ -523,7 +482,6 @@ export interface OpenRouterConfig {
   /**
    * CLAUDE_MEM_OPENROUTER_EXTRA_BODY, parsed (src/shared/openrouter-extra-body.ts),
    * with a valid CLAUDE_MEM_OPENROUTER_TEMPERATURE merged over it.
-   * Never set for the cmem gateway.
    */
   extraBody?: Record<string, unknown>;
   /** CLAUDE_MEM_OPENROUTER_REASONING_EFFORT; sent to openrouter.ai only. */
@@ -535,17 +493,6 @@ export interface OpenRouterConfig {
  * effort scale, the token-saving end of it). Unset leaves the body on its
  * default, which disables reasoning wherever the request reaches OpenRouter.
  */
-export const OPENROUTER_REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high'] as const;
-export type OpenRouterReasoningEffort = typeof OPENROUTER_REASONING_EFFORTS[number];
-
-/** The setting as an effort, or undefined when unset or not one of the values. */
-export function parseOpenRouterReasoningEffort(raw: unknown): OpenRouterReasoningEffort | undefined {
-  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  return (OPENROUTER_REASONING_EFFORTS as readonly string[]).includes(value)
-    ? value as OpenRouterReasoningEffort
-    : undefined;
-}
-
 /**
  * OpenRouter's `reasoning` field for an effort. `none` is sent as
  * `{ enabled: false }`, the shape a plain-text request already uses. Every
@@ -598,14 +545,10 @@ declare const __DEFAULT_PACKAGE_VERSION__: string;
 const CLAUDE_MEM_VERSION = typeof __DEFAULT_PACKAGE_VERSION__ !== 'undefined' ? __DEFAULT_PACKAGE_VERSION__ : '0.0.0-dev';
 
 /**
- * `session_id` and `trace` for a request that reaches OpenRouter, shaped for
- * OpenRouter Broadcast to PostHog: `session_id` → $ai_session_id,
- * `trace_id` → $ai_trace_id, `generation_name` → $ai_span_name, any other
- * trace key → metadata_<key>. The session id is also OpenRouter's
+ * `session_id` and `trace` for a request that reaches OpenRouter. The session id is also OpenRouter's
  * sticky-routing key, so a session stays on the provider that holds its prompt
  * cache. Hashed and random ids and fixed names only: never a path, a project
- * name or anything the user wrote. `user` is left to the cmem gateway, which
- * sets the account server-side.
+ * name or anything the user wrote.
  */
 function openRouterRequestLabels(label: ObserverRequestLabel): Record<string, unknown> {
   return {
@@ -625,8 +568,9 @@ function openRouterRequestLabels(label: ObserverRequestLabel): Record<string, un
  * counts against it): the typed effort's entry in
  * OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT for an effort other than `none`
  * sent to openrouter.ai, else 0 (every other request sends reasoning off, or
- * no reasoning field at all). Shared by the body, the #4003 resend and the
- * cut-off warning so all three carry the same cap.
+ * no reasoning field at all). A summary turn caps the effort at low (#7321).
+ * Shared by the body, the #4003 resend and the cut-off warning so all three
+ * carry the same cap.
  */
 export function openRouterReasoningBudgetTokens(input: {
   apiUrl: string;
@@ -639,10 +583,11 @@ export function openRouterReasoningBudgetTokens(input: {
 }): number {
   if (input.omitReasoning === true) return 0;
   const answerOnly = (input.plainText || input.label?.kind === 'field_compression') && input.forceReasoningOff !== true;
+  const effort = capReasoningEffortForSummaryTurn(input.reasoningEffort, input.label?.kind === 'summary');
   const typedReasoning = isOpenRouterApiUrl(input.apiUrl) && !answerOnly && input.forceReasoningOff !== true
-    && input.reasoningEffort !== undefined;
-  return typedReasoning && input.reasoningEffort && input.reasoningEffort !== 'none'
-    ? OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT[input.reasoningEffort]
+    && effort !== undefined;
+  return typedReasoning && effort && effort !== 'none'
+    ? OBSERVER_REASONING_BUDGET_TOKENS_BY_EFFORT[effort]
     : 0;
 }
 
@@ -668,7 +613,7 @@ export function buildOpenRouterRequestBody(input: {
   plainText?: boolean;
   /** CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS; the #4003 retry resends it as max_completion_tokens. */
   maxOutputTokens?: number;
-  /** CLAUDE_MEM_OPENROUTER_EXTRA_BODY; merged last, but never to the cmem gateway. */
+  /** CLAUDE_MEM_OPENROUTER_EXTRA_BODY; merged last. */
   extraBody?: Record<string, unknown>;
   /** CLAUDE_MEM_OPENROUTER_REASONING_EFFORT; openrouter.ai only. */
   reasoningEffort?: OpenRouterReasoningEffort;
@@ -686,19 +631,28 @@ export function buildOpenRouterRequestBody(input: {
    * left out entirely, including a reasoning key in the extra body.
    */
   omitReasoning?: boolean;
+  /**
+   * Leave `temperature` out of the request body (including any value merged
+   * from CLAUDE_MEM_OPENROUTER_TEMPERATURE or CLAUDE_MEM_OPENROUTER_EXTRA_BODY)
+   * when this endpoint and model reject explicit sampling temperature.
+   */
+  omitTemperature?: boolean;
 }): Record<string, unknown> {
   const isOpenRouter = isOpenRouterApiUrl(input.apiUrl);
-  // openrouter.ai itself, or the cmem gateway, which forwards the body there.
-  const reachesOpenRouter = isOpenRouter || isCmemGatewayUrl(input.apiUrl);
   const useFallbacks = isOpenRouter && input.fallbackModels.length > 0;
   const omitReasoning = input.omitReasoning === true;
+  const omitTemperature = input.omitTemperature === true;
   const force = input.forceReasoningOff === true;
   // A field condensation is a short plain-text rewrite: a reasoning model
   // otherwise spends the whole output cap thinking and the pass is discarded
   // as cut off (#2995). A forced retry is an observation turn, not a rewrite.
   const answerOnly = (input.plainText || input.label?.kind === 'field_compression') && !force;
-  const typedReasoning = isOpenRouter && !answerOnly && !force && !omitReasoning && input.reasoningEffort !== undefined;
-  // Default for anything that reaches OpenRouter: reasoning off, so a
+  // A summary turn caps the effort at low (#7321): at medium and above the
+  // model keeps the conversation's observation pattern instead of switching to
+  // the forced <summary> marker, and the session stores no summary.
+  const effort = capReasoningEffortForSummaryTurn(input.reasoningEffort, input.label?.kind === 'summary');
+  const typedReasoning = isOpenRouter && !answerOnly && !force && !omitReasoning && effort !== undefined;
+  // Default on openrouter.ai: reasoning off, so a
   // reasoning-by-default model cannot spend max_tokens thinking and return
   // empty content (#5029). A typed effort still opts back in, on openrouter.ai
   // only. A custom gateway gets no reasoning field until a length-truncated
@@ -706,13 +660,19 @@ export function buildOpenRouterRequestBody(input: {
   // strict servers. The #5265 resend leaves the field out: an endpoint where
   // reasoning is mandatory rejects the disable with a 400, and that 400 is
   // otherwise unrecoverable.
-  const defaultReasoningOff = !omitReasoning && (force || (reachesOpenRouter && !answerOnly && !typedReasoning));
+  const defaultReasoningOff = !omitReasoning && (force || (isOpenRouter && !answerOnly && !typedReasoning));
+  let effectiveExtraBody = typedReasoning || force || omitReasoning
+    ? withoutReasoningExtraBody(input.extraBody)
+    : input.extraBody;
+  if (omitTemperature) {
+    effectiveExtraBody = withoutTemperatureExtraBody(effectiveExtraBody);
+  }
   return withOpenRouterExtraBody({
     ...(useFallbacks
       ? { models: [input.model, ...input.fallbackModels] }
       : { model: input.model }),
     messages: input.messages,
-    temperature: 0.3,  // Lower temperature for structured extraction
+    ...(omitTemperature ? {} : { temperature: 0.3 }),  // Lower temperature for structured extraction
     // The answer's budget plus reasoning's own budget, which `reasoning`
     // below caps, when this request turns reasoning on: reasoning counts
     // against max_tokens, so the answer keeps its whole budget.
@@ -720,23 +680,21 @@ export function buildOpenRouterRequestBody(input: {
     // Streamed, so liveness (tokens, `:` pings) rather than a guessed deadline
     // decides when a request is dead; the reply is assembled back into one
     // chat.completion (streamed-chat-completion.ts), usage from the final
-    // chunk. The cmem gateway answers with one JSON body whatever is asked,
-    // and its requests stay exactly as they are.
+    // chunk.
     ...(streamsChatCompletion(input.apiUrl) ? STREAMED_REQUEST_FIELDS : {}),
     // Keep the same model, but ask for an answer instead of spending this
     // short rewrite's budget on reasoning. Only known OpenRouter endpoints
-    // accept the vendor-specific reasoning control (cmem forwards it).
-    ...(answerOnly && reachesOpenRouter ? {
+    // accept the vendor-specific reasoning control.
+    ...(answerOnly && isOpenRouter ? {
       response_format: { type: 'text' },
       ...(omitReasoning ? {} : { reasoning: { enabled: false } }),
     } : {}),
     ...(defaultReasoningOff ? { reasoning: { enabled: false } } : {}),
     // The reasoning-effort setting, for openrouter.ai only: a custom gateway's
-    // strict schema rejects the field, and the cmem gateway gets the default
-    // (reasoning off) rather than the user's effort. A plain-text request keeps
-    // its own control above.
-    ...(typedReasoning && input.reasoningEffort
-      ? { reasoning: reasoningControl(input.reasoningEffort) }
+    // strict schema rejects the field. A plain-text request keeps its own
+    // control above.
+    ...(typedReasoning && effort
+      ? { reasoning: reasoningControl(effort) }
       : {}),
     // Ask openrouter.ai for usage accounting (token counts + cost).
     // Only sent to openrouter.ai — strict custom gateways may reject
@@ -745,27 +703,18 @@ export function buildOpenRouterRequestBody(input: {
     // Sticky routing and the Broadcast trace, wherever the body reaches
     // OpenRouter. A custom gateway gets neither: strict ones 400 on unknown
     // body fields.
-    ...(input.label && reachesOpenRouter ? openRouterRequestLabels(input.label) : {}),
-  }, typedReasoning || force || omitReasoning ? withoutReasoning(input.extraBody) : input.extraBody, input.apiUrl,
+    ...(input.label && isOpenRouter ? openRouterRequestLabels(input.label) : {}),
+  }, effectiveExtraBody,
   // A plain-text request, a field condensation that reaches OpenRouter, and a
   // forced retry own the reasoning field. A custom gateway's extra body keeps
   // its own control until that retry.
-  Boolean(input.plainText) || force || (answerOnly && reachesOpenRouter));
-}
-
-/**
- * The extra body without its `reasoning` field: the typed
- * CLAUDE_MEM_OPENROUTER_REASONING_EFFORT setting decides reasoning when set.
- */
-function withoutReasoning(extraBody: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (!extraBody || !('reasoning' in extraBody)) return extraBody;
-  return Object.fromEntries(Object.entries(extraBody).filter(([key]) => key !== 'reasoning'));
+  Boolean(input.plainText) || force || (answerOnly && isOpenRouter));
 }
 
 /** The CLAUDE_MEM_OPENROUTER_EXTRA_BODY value a warning was last logged for: once per value, not per status poll. */
 let lastWarnedExtraBody: string | null = null;
 
-/** The usable extra body for a non-gateway endpoint, warning once about an unusable one. */
+/** The usable extra body, warning once about an unusable one. */
 function resolveExtraBody(raw: unknown): Record<string, unknown> | undefined {
   const { extraBody, warning } = parseOpenRouterExtraBody(raw);
   const rawText = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
@@ -776,111 +725,34 @@ function resolveExtraBody(raw: unknown): Record<string, unknown> | undefined {
   return extraBody;
 }
 
-/** Endpoint a mismatched key was last withheld from, so dispatch logs it once, not per call. */
-let lastWithheldCmemKeyUrl: string | null = null;
-
-/**
- * Resolve key/base/model as a source-coherent tuple. In particular, a
- * key-only environment override must never inherit a persisted cmem.ai base
- * URL and send a personal OpenRouter credential to the cmem gateway, and a key
- * is never returned with a URL it does not belong to (a cmem memory key only
- * with the gateway, any other key only elsewhere). To
- * replace a stored cmem tuple at runtime, explicitly override the base URL too
- * (an empty CLAUDE_MEM_OPENROUTER_BASE_URL selects normal OpenRouter).
- */
+/** Resolve key, base URL and model together from the effective settings. */
 export function resolveOpenRouterConfig(
   settingsPath: string = USER_SETTINGS_PATH,
+  options: { readOnly?: boolean } = {},
 ): OpenRouterConfig {
-  const persisted = SettingsDefaultsManager.loadFromFile(settingsPath, false);
-  const settings = SettingsDefaultsManager.loadFromFile(settingsPath);
-  const persistedBaseUrl = typeof persisted.CLAUDE_MEM_OPENROUTER_BASE_URL === 'string'
-    ? persisted.CLAUDE_MEM_OPENROUTER_BASE_URL.trim()
-    : '';
-  const hasBaseOverride = hasProcessEnvOverride('CLAUDE_MEM_OPENROUTER_BASE_URL');
-  const lockPersistedCmemTuple = isCmemGatewayUrl(persistedBaseUrl) && !hasBaseOverride;
+  return resolveOpenRouterConfigFromSettings(SettingsDefaultsManager.loadFromFile(settingsPath, true, options));
+}
 
-  const configuredBaseUrl = typeof settings.CLAUDE_MEM_OPENROUTER_BASE_URL === 'string'
-    ? settings.CLAUDE_MEM_OPENROUTER_BASE_URL.trim()
-    : '';
-  const baseUrl = lockPersistedCmemTuple
-    ? persistedBaseUrl
-    : configuredBaseUrl || process.env.OPENROUTER_BASE_URL?.trim() || '';
-
-  const detachPersistedCmemTuple = isCmemGatewayUrl(persistedBaseUrl)
-    && hasBaseOverride
-    && !isCmemGatewayUrl(baseUrl);
-
-  const persistedKey = typeof persisted.CLAUDE_MEM_OPENROUTER_API_KEY === 'string'
-    ? persisted.CLAUDE_MEM_OPENROUTER_API_KEY.trim()
-    : '';
+/** Resolve the tuple from effective settings. */
+export function resolveOpenRouterConfigFromSettings(settings: SettingsDefaults): OpenRouterConfig {
+  const baseUrl = resolveEffectiveOpenRouterBaseUrl(settings.CLAUDE_MEM_OPENROUTER_BASE_URL);
   const configuredKey = typeof settings.CLAUDE_MEM_OPENROUTER_API_KEY === 'string'
     ? settings.CLAUDE_MEM_OPENROUTER_API_KEY.trim()
     : '';
-  const explicitKey = hasProcessEnvOverride('CLAUDE_MEM_OPENROUTER_API_KEY')
-    ? process.env.CLAUDE_MEM_OPENROUTER_API_KEY?.trim() ?? ''
-    : '';
-  const apiKey = lockPersistedCmemTuple
-    ? persistedKey
-    : detachPersistedCmemTuple
-      // A base-only override must not carry the account-owned cmem key to a
-      // different host. Accept only a key supplied as part of this runtime
-      // tuple or the user's personal key from ~/.claude-mem/.env.
-      ? explicitKey || getCredential('OPENROUTER_API_KEY') || ''
-      : configuredKey || getCredential('OPENROUTER_API_KEY') || '';
-
-  let rawModel: unknown = lockPersistedCmemTuple
-    ? persisted.CLAUDE_MEM_OPENROUTER_MODEL
-    : settings.CLAUDE_MEM_OPENROUTER_MODEL;
-  if (
-    isCmemGatewayUrl(persistedBaseUrl)
-    && hasBaseOverride
-    && !isCmemGatewayUrl(baseUrl)
-    && !hasProcessEnvOverride('CLAUDE_MEM_OPENROUTER_MODEL')
-  ) {
-    // A base override that moves away from cmem must not retain the gateway's
-    // cmem-observer model. Restore the ordinary OpenRouter default unless the
-    // operator supplied a model override as part of the new tuple.
-    rawModel = SettingsDefaultsManager.getAllDefaults().CLAUDE_MEM_OPENROUTER_MODEL;
-  }
-  const { model, fallbackModels } = normalizeOpenRouterModel(rawModel);
+  const apiKey = configuredKey || getCredential('OPENROUTER_API_KEY') || '';
+  const { model, fallbackModels } = normalizeOpenRouterModel(settings.CLAUDE_MEM_OPENROUTER_MODEL);
 
   const apiUrl = resolveOpenRouterChatCompletionsUrl(baseUrl);
   const siteUrl = settings.CLAUDE_MEM_OPENROUTER_SITE_URL || '';
-  const appName = settings.CLAUDE_MEM_OPENROUTER_APP_NAME || OPENROUTER_APP_TITLE;
+  const appName = settings.CLAUDE_MEM_OPENROUTER_APP_NAME || '';
 
-  // The cmem gateway and its keys go together, both ways: the account-owned
-  // cm_pro_ key authenticates only against the gateway, and the gateway only
-  // takes a cm_pro_ key, so a personal key must never be sent there. The tuple
-  // lock above covers environment overrides, but a base URL changed in
-  // settings.json itself (the settings API / viewer, a hand edit) can pair
-  // either key with the wrong host. Every request resolves its key and URL
-  // here, together, so the pair is checked here — and fails closed.
-  if (apiKey && !isKeyAllowedForEndpoint(apiUrl, apiKey)) {
-    if (lastWithheldCmemKeyUrl !== apiUrl) {
-      lastWithheldCmemKeyUrl = apiUrl;
-      logger.warn('SDK', 'Withholding the OpenRouter key: a cmem.ai memory key only goes to the cmem gateway, and the gateway only takes a cmem.ai memory key. Pair CLAUDE_MEM_OPENROUTER_BASE_URL with a key for that endpoint.');
-    }
-    return { apiKey: '', apiKeys: [], model, fallbackModels, apiUrl, siteUrl, appName };
-  }
-
-  // The gateway never pools: its key is account-delivered, so there is no
-  // second one to rotate to, and the rotation list holds the user's PERSONAL
-  // keys, which must never reach the gateway.
-  if (isCmemGatewayUrl(apiUrl)) {
-    return { apiKey, apiKeys: keysForEndpoint(apiUrl, apiKey ? [apiKey] : []), model, fallbackModels, apiUrl, siteUrl, appName };
-  }
-
-  // Off the gateway the list joins the primary, through the same lock as every
-  // pool: a cm_pro_ key pasted into the list never leaves for this host.
-  const apiKeys = keysForEndpoint(apiUrl, buildKeyPool(
+  const apiKeys = buildKeyPool(
     apiKey,
     hasProcessEnvOverride('CLAUDE_MEM_OPENROUTER_API_KEYS')
       ? process.env.CLAUDE_MEM_OPENROUTER_API_KEYS?.trim() ?? ''
       : settings.CLAUDE_MEM_OPENROUTER_API_KEYS || getCredential('OPENROUTER_API_KEYS') || '',
-  ));
+  );
 
-  // Off the gateway only: the gateway sets its own request policy on traffic
-  // it pays for (the request body itself drops it there too).
   let extraBody = resolveExtraBody(settings.CLAUDE_MEM_OPENROUTER_EXTRA_BODY);
   const rawTemperature: unknown = settings.CLAUDE_MEM_OPENROUTER_TEMPERATURE;
   const temperature = typeof rawTemperature === 'number' ? rawTemperature
@@ -928,6 +800,11 @@ function resolveReasoningEffort(raw: unknown): OpenRouterReasoningEffort | undef
 export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfig> {
   protected readonly providerName = 'OpenRouter';
   protected readonly syntheticIdPrefix = 'openrouter';
+  protected readonly observerUsageProvider = 'openrouter';
+
+  protected observerUsageBilling(config: OpenRouterConfig) {
+    return isOpenRouterApiUrl(config.apiUrl) ? 'api' as const : 'unknown' as const;
+  }
   protected readonly forwardEmptyMessageResponse = true;
 
   constructor(dbManager: DatabaseManager, sessionManager: SessionManager) {
@@ -947,6 +824,19 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     // gateways often fabricate or omit usage.
     session.endpointClass = isOpenRouterApiUrl(config.apiUrl) ? 'openrouter' : 'custom';
   }
+
+  /** Opt-in: queued same-context events per observation prompt (1-32). */
+  protected override observationBatchSize(): number {
+    const settings = SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH);
+    return boundedInteger(settings.CLAUDE_MEM_OPENROUTER_OBSERVATION_BATCH_SIZE, 1, 32);
+  }
+
+  /**
+   * A batched turn claims extra events, so an aborted session must neither
+   * send it nor keep its billed reply (same contract as Codex and the
+   * OpenAI-compatible provider).
+   */
+  protected override readonly rejectAbortedObservation = true;
 
   /**
    * Image side refs for the current observation turn, when image inference
@@ -1008,8 +898,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     // Rotation wraps withRetry rather than living inside it: the inner retry
     // still owns transient failures against one key, and this outer sweep moves
     // on only for the kinds that mean the key itself is spent. A pool of one —
-    // every install that has not opted in, and every cmem-gateway install — is
-    // a pass-through.
+    // every install that has not opted in — is a pass-through.
     return withKeyPool(
       { poolId: 'openrouter', keys: resolvePoolKeys(config), label: 'OpenRouter', rateLimitUntilNextKey },
       ({ key, poolSize }) => this.queryOpenRouterMultiTurn(
@@ -1047,13 +936,15 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     label?: ObserverRequestLabel,
     forceReasoningOff: boolean = false,
     carriesImages: boolean = false,
-    cmemCorrelationHeaderValue?: string,
   ): Promise<ChatCompletionExchange> {
-    const send = (omitReasoning: boolean) => {
-      const request = {
-        model, fallbackModels, messages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label, forceReasoningOff,
-        ...(omitReasoning ? { omitReasoning: true } : {}),
-      };
+    const isCustomEndpoint = !isOpenRouterApiUrl(apiUrl);
+    const buildRequest = (omitReasoning: boolean, omitTemperature: boolean) => ({
+      model, fallbackModels, messages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label, forceReasoningOff,
+      ...(omitReasoning ? { omitReasoning: true } : {}),
+      ...(omitTemperature ? { omitTemperature: true } : {}),
+    });
+    const send = (omitReasoning: boolean, omitTemperature: boolean) => {
+      const request = buildRequest(omitReasoning, omitTemperature);
       return sendChatCompletion({
         url: apiUrl,
         headers: {
@@ -1063,8 +954,6 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
           // Tracing only: names every send of one batch in our logs and the
           // provider's. Never treated as server-side idempotency.
           'x-client-request-id': clientAttemptId,
-          // ID-only correlation, cmem gateway only (cmem-request-correlation.ts).
-          ...(cmemCorrelationHeaderValue ? { [CMEM_CORRELATION_HEADER]: cmemCorrelationHeaderValue } : {}),
         },
         body: buildOpenRouterRequestBody(request),
         // The #4003 resend carries the body's whole cap: answer plus reasoning.
@@ -1072,6 +961,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
         signal: attemptSignal,
         liveness,
         label: 'OpenRouter',
+        onBilledFailure: (usage, servedModel) => label?.onUsage?.(chatObserverUsage(usage), servedModel || model),
         // max_completion_tokens is never sent with images: an endpoint that
         // requires it rejects the image request, which goes out again text-only.
         allowMaxCompletionTokensRetry: !carriesImages,
@@ -1090,33 +980,69 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       });
     };
 
-    // The length-truncated retry is already the send that forces reasoning
-    // off. A mandatory-reasoning 400 there is the caller's give-up, not a
-    // second copy of the request that just burned the budget.
-    if (forceReasoningOff) return send(false);
+    let omitReasoning = isCustomEndpoint && endpointRejectsReasoningField(apiUrl);
+    let omitTemperature = endpointRejectsTemperature(apiUrl, model);
+    // One original send plus at most one strip per optional field
+    // (temperature, reasoning): each strip sets its flag and is only taken
+    // while the flag is clear, so a third failure always throws below.
+    const MAX_SENDS = 3;
+    for (let attempt = 0; attempt < MAX_SENDS; attempt += 1) {
+      try {
+        return await send(omitReasoning, omitTemperature);
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (!isClassified(error) || error.kind !== 'unrecoverable' || error.paidSendOutcome === 'output_failure') {
+          throw error;
+        }
 
-    try {
-      return await send(false);
-    } catch (error) {
-      // #5029 disables reasoning by default so a reasoning model cannot spend
-      // the answer budget thinking. An endpoint where reasoning is mandatory
-      // rejects that body with a 400, which is unrecoverable and drops the
-      // batch (#5265). Resend once without the field. Not remembered against
-      // the URL: a router serves a different model on the next request, and
-      // the ones that accept the disable should keep getting it. A refusal that
-      // arrives after the reply started is an output failure: that send was
-      // billed, so it is never resent.
-      const text = error instanceof Error ? error.message : String(error);
-      if (!isClassified(error) || error.kind !== 'unrecoverable' || error.paidSendOutcome === 'output_failure' || !isReasoningDisabledRejection(text)) {
+        // These 400s are rejected before any work, so withRetry never records
+        // them as paid sends and checks the batch budget itself before the
+        // resend; gating them here too would count unbilled rejections.
+
+        // A fixed-temperature model 400s on an explicit `temperature`. Remember
+        // the (apiUrl, model) pair and resend without the field.
+        if (!omitTemperature && isTemperatureRejection(text)) {
+          if (rememberEndpointRejectsTemperature(apiUrl, model)) {
+            logger.warn('SDK', 'OpenRouter rejected temperature; resending without it', { url: apiUrl, model });
+          }
+          omitTemperature = true;
+          continue;
+        }
+
+        if (!omitReasoning) {
+          // Strict custom endpoints (such as vLLM) 400 on an unknown `reasoning`
+          // field. Remember the URL and resend once without it unless this is
+          // already the forced-reasoning-off retry.
+          if (isCustomEndpoint && isUnknownReasoningParameter(text)) {
+            if (rememberEndpointRejectsReasoningField(apiUrl)) {
+              logger.warn('SDK', 'OpenRouter custom endpoint rejected the reasoning field; resending without it', { url: apiUrl });
+            }
+            if (forceReasoningOff) throw error;
+            omitReasoning = true;
+            continue;
+          }
+
+          // #5029 disables reasoning by default so a reasoning model cannot spend
+          // the answer budget thinking. An endpoint where reasoning is mandatory
+          // rejects that body with a 400, which is unrecoverable and drops the
+          // batch (#5265). Resend once without the field. Not remembered against
+          // the URL: a router serves a different model on the next request, and
+          // the ones that accept the disable should keep getting it.
+          if (!forceReasoningOff && isReasoningDisabledRejection(text)
+            && requestDisablesReasoning(buildOpenRouterRequestBody(buildRequest(omitReasoning, omitTemperature)))) {
+            logger.warn('SDK', 'OpenRouter refused to disable reasoning; resending once without the reasoning field', { url: apiUrl });
+            omitReasoning = true;
+            continue;
+          }
+        }
+
         throw error;
       }
-      const sent = buildOpenRouterRequestBody({
-        model, fallbackModels, messages, apiUrl, plainText, maxOutputTokens, extraBody, reasoningEffort, label, forceReasoningOff,
-      });
-      if (!requestDisablesReasoning(sent)) throw error;
-      logger.warn('SDK', 'OpenRouter refused to disable reasoning; resending once without the reasoning field', { url: apiUrl });
-      return send(true);
     }
+    // Unreachable: the last allowed send has both optional fields stripped, so
+    // its failure is rethrown inside the loop. Kept so the function cannot fall
+    // through silently if another optional field is added without raising MAX_SENDS.
+    throw new Error('OpenRouter request failed after stripping optional fields');
   }
 
   private async queryOpenRouterMultiTurn(
@@ -1149,7 +1075,6 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
           const result = await this.queryOpenRouterRequest(
             history, messages, fitted.messages, apiKey, poolSize, model, fallbackModels, apiUrl, siteUrl, appName,
             signal, plainText, perAttemptTimeoutMs, extraBody, reasoningEffort, paidSendBudget, label, fitted.images.length,
-            fitted.images.map(image => image.eventKey),
           );
           return { ...result, deliveredImageLabels: fitted.images.map(image => image.requestLabel) };
         } catch (error) {
@@ -1164,8 +1089,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     }
     const result = await this.queryOpenRouterRequest(
       history, messages, messages, apiKey, poolSize, model, fallbackModels, apiUrl, siteUrl, appName,
-      signal, plainText, perAttemptTimeoutMs, extraBody, reasoningEffort, paidSendBudget, label, 0,
-      turnImages?.images.map(image => image.eventKey) ?? [],
+      signal, plainText, perAttemptTimeoutMs, extraBody, reasoningEffort, paidSendBudget, label,
     );
     return turnImages?.images.length ? { ...result, deliveredImageLabels: [] } : result;
   }
@@ -1190,26 +1114,8 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     paidSendBudget?: PaidSendBudget,
     label?: ObserverRequestLabel,
     imageCount = 0,
-    /** Media source events this request carries (or, text-only, came from); IDs only. */
-    correlationEventKeys: readonly string[] = [],
   ): Promise<ProviderQueryResult> {
-    // The gateway emits pro_inference_cap_exhausted on every spent request.
-    // After the first refusal, further sends wait until the next day.
-    if (isCmemGatewayUrl(apiUrl) && !cmemCapProbeAllowed()) {
-      throw new CmemAllowanceExhaustedError('cmem.ai inference allowance is still spent; the next probe is tomorrow', {
-        kind: 'quota_exhausted', code: 'allowance_exhausted', cause: new Error('cap probe withheld'),
-      });
-    }
     const carriesImages = imageCount > 0;
-    // One logical request: every send (retries, the reasoning retry) shares
-    // request_id and counts attempts.
-    const correlationRequestId = randomUUID();
-    let correlationAttempt = 0;
-    const nextCorrelationHeaderValue = (): string | undefined => {
-      if (!isCmemGatewayUrl(apiUrl)) return undefined;
-      correlationAttempt += 1;
-      return buildCmemCorrelationHeader({ requestId: correlationRequestId, attempt: correlationAttempt, eventKeys: correlationEventKeys });
-    };
     const totalChars = history.reduce((sum, m) => sum + m.content.length, 0);
     // Text only: image token cost is provider-specific, so it is reported as a count.
     const estimatedTokens = this.estimateTokens(messages.map(m => m.content).join(''));
@@ -1238,13 +1144,10 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     const liveness = streamed
       ? resolveStreamLiveness(perAttemptTimeoutMs, this.streamIdleTimeoutMs ?? resolveStreamIdleTimeoutMs())
       : null;
-    let data: OpenRouterResponse;
-    try {
-      data = await withRetry<OpenRouterResponse>(async (attemptSignal) => {
+    let data = await withRetry<OpenRouterResponse>(async (attemptSignal) => {
       const exchange = await this.requestChatCompletion(
         apiUrl, apiKey, model, fallbackModels, requestMessages, siteUrl, appName, clientAttemptId, attemptSignal,
         maxOutputTokens, liveness, plainText, extraBody, reasoningEffort, label, false, carriesImages,
-        nextCorrelationHeaderValue(),
       );
       const requestId = openRouterRequestId(exchange.headers);
       finalRequestId = requestId;
@@ -1255,7 +1158,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       }
       if (responseData.error) {
         // Per OpenRouter spec, errors can come in 200 responses too.
-        throw classifyOpenRouterError({
+        const failure = classifyOpenRouterError({
           status: exchange.status,
           requestUrl: apiUrl,
           bodyText: JSON.stringify(responseData),
@@ -1263,8 +1166,13 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
           cause: new Error(`OpenRouter API error: ${responseData.error.code} - ${responseData.error.message}`),
           ...(requestId ? { requestId } : {}),
         });
+        if (failure.paidSendOutcome === 'output_failure') {
+          label?.onUsage?.(chatObserverUsage(responseData.usage), responseData.model || model);
+        }
+        throw failure;
       }
 
+      label?.onUsage?.(chatObserverUsage(responseData.usage), responseData.model || model);
       return responseData;
     }, {
       label: `OpenRouter ${model}`, abortSignal: signal, perAttemptTimeoutMs, paidSendBudget, clientAttemptId,
@@ -1273,22 +1181,13 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       ...(streamed ? { attemptDeadlineOwnedByCaller: true, retryBeforeOutput: true } : {}),
       ...(signal ? { maxRetries: 0 } : {}), ...retryPolicyForPool(poolSize),
     });
-    } catch (error) {
-      if (error instanceof CmemAllowanceExhaustedError) noteCmemCapExhausted();
-      throw error;
-    }
-
-    // A successful cmem-gateway response proves the delivered key is funded
-    // again (resubscribed) — clear the trial-expiry fallback marker so
-    // dispatch returns to the gateway. No-op for every other endpoint.
-    clearProFallbackOnGatewaySuccess(apiUrl);
-    if (isCmemGatewayUrl(apiUrl)) clearCmemCapProbe();
 
     const choice = data.choices?.[0];
     let message = choice?.message;
     // OpenAI-compatible gateways may represent assistant text as content
-    // blocks. Never substitute reasoning or tool arguments for the answer.
-    let content = assistantText(message?.content);
+    // blocks. Never substitute reasoning or tool arguments for the answer,
+    // and strip any leading <think>…</think> block emitted inline.
+    let content = stripLeadingThinkBlock(assistantText(message?.content));
     // `length`: generation stopped at the output-token limit. A block cut off
     // mid-tag never closes, so the parser drops it: silently when earlier blocks
     // parsed, taking the whole batch when none did. Logged before the plain-text
@@ -1320,9 +1219,13 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
     // retry, outside withRetry's loop, but counted on the same paid-send
     // allowance. A non-streamed retry gets the same per-attempt deadline
     // withRetry would have armed; a streamed one is already capped by liveness.
-    // Already-disabled requests (openrouter.ai, cmem, effort "none") give up
-    // loudly instead of sending the same body again.
-    if (isLengthTruncatedEmptyReply(content, finishReason) && !disabledOnSend) {
+    // Already-disabled requests (openrouter.ai, effort "none") give up
+    // loudly instead of sending the same body again. So does a custom endpoint
+    // remembered as rejecting the `reasoning` field: its forced-off retry would
+    // omit the field again and resend an identical, billed body.
+    const retryResendsSameBody = !isOpenRouterApiUrl(apiUrl)
+      && endpointRejectsReasoningField(apiUrl);
+    if (isLengthTruncatedEmptyReply(content, finishReason) && !disabledOnSend && !retryResendsSameBody) {
       if (!claimReasoningBudgetRetry(paidSendBudget)) {
         logger.error('SDK', reasoningBudgetSkippedMessage('OpenRouter', paidSendBudget?.spentPaidSends ?? 0), {
           model: data.model ?? model,
@@ -1344,24 +1247,28 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
           const exchange = await this.requestChatCompletion(
             apiUrl, apiKey, model, fallbackModels, requestMessages, siteUrl, appName, clientAttemptId, retrySignal,
             maxOutputTokens, liveness, plainText, extraBody, reasoningEffort, label, true, carriesImages,
-            nextCorrelationHeaderValue(),
           );
           const requestId = openRouterRequestId(exchange.headers);
           finalRequestId = requestId;
           const retryData = exchange.body as OpenRouterResponse;
           if (retryData.error) {
-            throw classifyOpenRouterError({
+            const failure = classifyOpenRouterError({
               status: exchange.status,
               bodyText: JSON.stringify(retryData),
               headers: exchange.headers,
               cause: new Error(`OpenRouter API error: ${retryData.error.code} - ${retryData.error.message}`),
               ...(requestId ? { requestId } : {}),
             });
+            if (failure.paidSendOutcome === 'output_failure') {
+              label?.onUsage?.(chatObserverUsage(retryData.usage), retryData.model || model);
+            }
+            throw failure;
           }
+          label?.onUsage?.(chatObserverUsage(retryData.usage), retryData.model || model);
           data = withCombinedOpenRouterUsage(firstUsage, retryData);
           const retryChoice = data.choices?.[0];
           message = retryChoice?.message;
-          content = assistantText(message?.content);
+          content = stripLeadingThinkBlock(assistantText(message?.content));
           finishReason = typeof retryChoice?.finish_reason === 'string' ? retryChoice.finish_reason : undefined;
           warnIfCutOff(finishReason, data, content.length, true);
           if (isLengthTruncatedEmptyReply(content, finishReason)) {
@@ -1450,7 +1357,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
 }
 
 /**
- * The cmem gateway refused an image request (`bad_request`,
+ * A gateway refused an image request (`bad_request`,
  * `media_request_invalid:<reason>`). Unrecoverable for this request shape, so
  * never retried as is; the caller resends the turn once text-only.
  */

@@ -2,6 +2,7 @@
 // HookResult and MUST NOT call process.stderr.write / process.stdout.write /
 // console.* / process.exit. logger.* calls are DIAGNOSTIC; thrown errors are
 // caught by hookCommand, logged, and answered with a no-op (never exit 2).
+import { repositoryRecall } from '../../shared/repository-recall.js';
 import type { EventHandler, NormalizedHookInput, HookResult } from '../types.js';
 import {
   executeWithWorkerFallback as defaultExecuteWithWorkerFallback,
@@ -16,14 +17,18 @@ import { HOOK_EXIT_CODES, HOOK_TIMEOUTS } from '../../shared/hook-constants.js';
 import { shouldTrackProject as defaultShouldTrackProject } from '../../shared/should-track-project.js';
 import { loadFromFileOnce as defaultLoadFromFileOnce } from '../../shared/hook-settings.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
-import { SEMANTIC_CONTEXT_MIN_QUERY_CHARS } from '../../shared/semantic-context.js';
-import { isCodexInternalPrompt, isGrokBotInternalPrompt, isInternalProtocolPayload } from '../../utils/tag-stripping.js';
+import { observerConfigDirForHook } from '../../shared/observer-account.js';
+import { referencesPastConversation, SEMANTIC_CONTEXT_MIN_QUERY_CHARS } from '../../shared/semantic-context.js';
+import { isQwenCodeHookEvent } from '../claude-code-host.js';
+import { isCodexInternalPrompt, isGrokBotInternalPrompt, isInternalProtocolPayload, stripMemoryTags } from '../../utils/tag-stripping.js';
 import {
   resolveRuntimeContext as defaultResolveRuntimeContext,
   logServerFallback as defaultLogServerFallback,
   type ServerRuntimeContext,
 } from '../../services/hooks/runtime-selector.js';
 import { isServerClientError } from '../../services/hooks/server-client.js';
+import { readProjectModeId } from '../../utils/project-mode-file.js';
+import { branchHeadBody, readBranchHead } from '../../utils/git-head.js';
 
 interface SessionInitResponse {
   sessionDbId: number;
@@ -37,6 +42,12 @@ interface SemanticContextResponse {
   context: string;
   count: number;
 }
+
+/** Hosts that show a UserPromptSubmit systemMessage to the person. */
+const NOTIFYING_PLATFORMS = new Set(['claude-code', 'codex', 'gemini']);
+
+// Treat a Grok Bot transcript as current only while it could belong to this turn.
+const GROK_BOT_TRANSCRIPT_FRESHNESS_MS = 5 * 60_000;
 
 const defaultDependencies = {
   executeWithWorkerFallback: defaultExecuteWithWorkerFallback,
@@ -101,44 +112,17 @@ export function recordSessionPrompt(input: NormalizedHookInput): Promise<HookRes
   return sessionInit.run(input, true);
 }
 
-/**
- * Is this transcript under Qwen Code's default home, `~/.qwen/`?
- *
- * Matched as a whole path segment so a project directory like `~/.qwen-notes/`
- * is not mistaken for the host.
- */
-export const isQwenTranscriptPath = (transcriptPath: string | undefined): boolean => {
-  if (!transcriptPath) return false;
-  return transcriptPath.replace(/\\/g, '/').includes('/.qwen/');
-};
-
-/**
- * Is this hook event from Qwen Code?
- *
- * Qwen runs the same `hook claude-code session-init` command as Claude Code, so
- * `platform` cannot tell the two hosts apart. Qwen sets QWEN_PROJECT_DIR in the
- * environment of every command hook, wherever its transcripts live: they move
- * with QWEN_RUNTIME_DIR, `advanced.runtimeOutputDir` or QWEN_HOME. A transcript
- * under `~/.qwen/` is the fallback signal.
- *
- * Only a host hook's stdin carries `transcript_path`, so an event without one
- * is never Qwen's. That keeps the transcript watcher out: it records prompts
- * without a transcript path, from a worker that may have inherited
- * QWEN_PROJECT_DIR from the Qwen hook that spawned it.
- */
-export const isQwenCodeHookEvent = (
-  transcriptPath: string | undefined,
-  environment: NodeJS.ProcessEnv = process.env,
-): boolean => {
-  if (!transcriptPath) return false;
-  if (environment.QWEN_PROJECT_DIR) return true;
-  return isQwenTranscriptPath(transcriptPath);
-};
+const PRIVATE_TAG = /<private\b/i;
 
 const sessionInit = {
   async run(input: NormalizedHookInput, requireRecordedPrompt: boolean): Promise<HookResult> {
-    // The transcript anchor has no original event time. A real hook does.
-    const telemetryPromptEpochMs = requireRecordedPrompt ? undefined : Date.now();
+    // Count recent Grok Bot lines using their original timestamps. Imports
+    // and older transcript replays are not evidence of a live connection.
+    const now = Date.now();
+    const transcriptTime = input.eventOccurredAtEpochMs;
+    const telemetryPromptEpochMs = !requireRecordedPrompt ? now
+      : input.platform === 'grok-bot' && typeof transcriptTime === 'number'
+        && transcriptTime <= now && transcriptTime > now - GROK_BOT_TRANSCRIPT_FRESHNESS_MS ? transcriptTime : undefined;
     // Separate from telemetry: the transcript anchor passes its line's own
     // timestamp, so a deleted session takes only prompts made after deletion.
     const eventOccurredAtEpochMs = input.eventOccurredAtEpochMs === undefined ? Date.now() : input.eventOccurredAtEpochMs;
@@ -227,8 +211,16 @@ const sessionInit = {
     const project = projectContext.primary;
     const platformSource = normalizePlatformSource(input.platform);
     const settings = dependencies.loadFromFileOnce();
-    const semanticInject =
-      String(settings.CLAUDE_MEM_SEMANTIC_INJECT).toLowerCase() === 'true';
+    const observerClaudeConfigDir = observerConfigDirForHook(settings);
+    const privateAntigravityTurn = platformSource === 'antigravity-cli' && PRIVATE_TAG.test(prompt);
+    const mode = String(settings.CLAUDE_MEM_SEMANTIC_INJECT).toLowerCase();
+    const autoRecall = mode === 'auto' && !requireRecordedPrompt && input.platform !== 'windsurf';
+    const semanticQuery = !privateAntigravityTurn && (mode === 'true' || autoRecall)
+      ? stripMemoryTags(prompt) : '';
+    const semanticInject = semanticQuery.length >= SEMANTIC_CONTEXT_MIN_QUERY_CHARS
+      && semanticQuery !== '[media prompt]' && (!autoRecall || referencesPastConversation(semanticQuery));
+    // Sharing affects reads only. Session ownership and hook timeouts stay host-specific.
+    const semanticSource = settings.CLAUDE_MEM_SESSION_START_INCLUDE_ALL_SOURCES === 'true' ? undefined : platformSource;
 
     const runtime = dependencies.resolveRuntimeContext();
     const sessionInitStartedAt = Date.now();
@@ -249,13 +241,13 @@ const sessionInit = {
             Math.floor(sessionInitTimeoutMs / SESSION_INIT_SERVER_TIMEOUT_DIVISOR),
           ),
         );
-        if (semanticInject && prompt.length >= SEMANTIC_CONTEXT_MIN_QUERY_CHARS && prompt !== '[media prompt]') {
+        if (semanticInject) {
           const additionalContext = await fetchServerSemanticContext(
             runtime,
             sessionId,
-            prompt,
+            semanticQuery,
             settings.CLAUDE_MEM_SEMANTIC_INJECT_LIMIT,
-            platformSource,
+            semanticSource,
             projectContext.allProjects,
             remainingSessionInitTimeoutMs(sessionInitStartedAt, sessionInitTimeoutMs),
           );
@@ -316,6 +308,13 @@ const sessionInit = {
         // the session's checkout even if it never reports an observation.
         cwd,
         projectKeySource: projectContext.keySource,
+        // The mode this project picked in .claude-mem.json, or null for none,
+        // so a worker on another machine never has to read this folder.
+        projectMode: readProjectModeId(cwd) ?? null,
+        // Only where a hook's systemMessage reaches the person; elsewhere the question waits.
+        ...(!requireRecordedPrompt && NOTIFYING_PLATFORMS.has(input.platform ?? '') ? { canNotify: true } : {}),
+        // #6996: the account this session's observations will bill.
+        ...(observerClaudeConfigDir !== undefined ? { observerClaudeConfigDir } : {}),
       },
       workerSessionInitOptions(platformSource, initTimeoutMs),
     );
@@ -326,13 +325,18 @@ const sessionInit = {
       }
       // The prompt always goes through. Once an outage has tripped the
       // fail-loud latch, tell the user once per session: UserPromptSubmit is
-      // synchronous, so its systemMessage is shown to them.
+      // synchronous, so its systemMessage is shown to them. The agent gets the
+      // same notice as context, because when it says to restart, the agent
+      // is the one that restarts.
       const outageNotice = await dependencies.consumeWorkerOutageNotice(sessionId);
       return {
         continue: true,
         suppressOutput: true,
         exitCode: HOOK_EXIT_CODES.SUCCESS,
-        ...(outageNotice ? { systemMessage: outageNotice } : {}),
+        ...(outageNotice ? {
+          systemMessage: outageNotice,
+          hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: outageNotice },
+        } : {}),
       };
     }
 
@@ -363,7 +367,7 @@ const sessionInit = {
 
     let additionalContext = '';
 
-    if (semanticInject && prompt && prompt.length >= SEMANTIC_CONTEXT_MIN_QUERY_CHARS && prompt !== '[media prompt]') {
+    if (semanticInject) {
       const limit = settings.CLAUDE_MEM_SEMANTIC_INJECT_LIMIT || '5';
       const semanticTimeoutMs = remainingSessionInitTimeoutMs(sessionInitStartedAt, sessionInitTimeoutMs);
       if (semanticTimeoutMs < SESSION_INIT_MIN_REMAINING_TIMEOUT_MS) {
@@ -373,13 +377,22 @@ const sessionInit = {
           remainingMs: semanticTimeoutMs,
         });
       } else {
+        const semanticOptions = workerSessionInitOptions(platformSource, semanticTimeoutMs);
+        // Relative, so a remote worker applies it on its own clock.
+        const budgetMs = semanticOptions.timeoutMs ?? semanticTimeoutMs;
         const semanticResult = await dependencies.executeWithWorkerFallback<SemanticContextResponse>(
           '/api/context/semantic',
           'POST',
           // Every key this checkout reads, so memory it stored before a re-key
           // (slug, environment, marker) is found too (gate P2-5).
-          { q: prompt, project, projects: projectContext.allProjects, limit, format: settings.CLAUDE_MEM_SEMANTIC_INJECT_FORMAT, platformSource },
-          workerSessionInitOptions(platformSource, semanticTimeoutMs),
+          // The branch head lets the worker leave out other branches' unmerged work (#1246).
+          {
+            q: semanticQuery, project, projects: projectContext.allProjects, limit,
+            format: settings.CLAUDE_MEM_SEMANTIC_INJECT_FORMAT, budgetMs,
+            ...(semanticSource ? { platformSource: semanticSource } : {}),
+            ...branchHeadBody(settings.CLAUDE_MEM_BRANCH_SCOPED_MEMORY === 'false' ? null : readBranchHead(cwd)),
+          },
+          semanticOptions,
         );
         if (!dependencies.isWorkerFallback(semanticResult) && semanticResult?.context) {
           logger.debug('HOOK', `Semantic injection: ${semanticResult.count} observations for prompt`, { sessionId: sessionDbId, count: semanticResult.count });
@@ -392,18 +405,23 @@ const sessionInit = {
       sessionId: sessionDbId
     });
 
-    if (additionalContext) {
-      return {
-        continue: true,
-        suppressOutput: true,
-        hookSpecificOutput: {
-          hookEventName: 'UserPromptSubmit',
-          additionalContext
-        }
-      };
+    // Run only for a visible, recorded turn after normal memory has priority.
+    if (settings.CLAUDE_MEM_REPO_RECALL_PAUSED !== 'true' && !initResult.skipped &&
+        !requireRecordedPrompt && input.platform !== 'windsurf' && prompt !== '[media prompt]' &&
+        !PRIVATE_TAG.test(prompt) && !isInternalProtocolPayload(prompt)) {
+      const locations = await repositoryRecall(
+        { cwd, project, sessionId, prompt: stripMemoryTags(prompt) },
+        remainingSessionInitTimeoutMs(sessionInitStartedAt, sessionInitTimeoutMs),
+        undefined, additionalContext ?? '',
+      );
+      if (locations) additionalContext = [additionalContext, locations].filter(Boolean).join('\n\n');
     }
 
-    return { continue: true, suppressOutput: true };
+    return {
+      continue: true,
+      suppressOutput: true,
+      ...(additionalContext ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } } : {}),
+    };
   }
 };
 
@@ -441,7 +459,7 @@ async function fetchServerSemanticContext(
   sessionId: string,
   prompt: string,
   limit: string | number,
-  platformSource: string,
+  platformSource: string | undefined,
   folderProjects: string[],
   timeoutMs: number,
 ): Promise<string> {
@@ -456,7 +474,7 @@ async function fetchServerSemanticContext(
       projectId: runtime.projectId,
       query: prompt,
       limit: parseSemanticInjectLimit(limit),
-      platformSource,
+      ...(platformSource ? { platformSource } : {}),
       folderProjects,
       contentSessionId: sessionId,
     }, { timeoutMs });

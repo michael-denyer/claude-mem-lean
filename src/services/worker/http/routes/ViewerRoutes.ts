@@ -4,11 +4,12 @@ import path from 'path';
 import { readFileSync, existsSync } from 'fs';
 import { logger } from '../../../../utils/logger.js';
 import { getPackageRoot } from '../../../../shared/paths.js';
-import type { ViewerSyncStatus } from '../../../../shared/viewer-sync-status.js';
+import { MEMORY_SEARCH_CAPABILITY } from '../../../../ui/memory-search-contract.js';
 import { SSEBroadcaster } from '../../SSEBroadcaster.js';
 import { DatabaseManager } from '../../DatabaseManager.js';
 import { SessionManager } from '../../SessionManager.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
+import { isForeignBrowserRead, isOwnViewerOrigin } from './SettingsRoutes.js';
 
 // Read on first request, not at import. Hook processes share this module but
 // never serve the viewer, so reading at import made every
@@ -77,7 +78,7 @@ export function sendUiMissingPage(res: Response, uiName: string): void {
 <main>
   <h1>${uiName} files are missing</h1>
   <p>The claude-mem worker cannot find its UI files. This usually happens when claude-mem updates while the worker keeps running.</p>
-  <p><a href="/restart">Restart the worker</a> to load the current install. If the page stays missing, run <code>npx claude-mem doctor</code>.</p>
+  <p><a href="/restart">Restart the worker</a> to load the current install. If the page stays missing, run <code>claude-mem status</code>.</p>
 </main>
 </body>
 </html>`);
@@ -94,7 +95,7 @@ export function sendUiMissingPage(res: Response, uiName: string): void {
  *   worker keeps answering through the whole graceful-shutdown window, far
  *   longer than the first poll, so "healthy" alone confirms the corpse.
  * - /api/readiness ok. A bound port is not a ready worker; the successor opens
- *   the database, bootstraps chroma and connects MCP after it starts listening.
+ *   the database, connects MCP after it starts listening.
  */
 const RESTART_PAGE_HTML = `<!doctype html>
 <html lang="en">
@@ -170,7 +171,7 @@ const RESTART_PAGE_HTML = `<!doctype html>
       if (typeof body.pid === 'number' && body.pid === outgoingPid) return false;
   
       // Binding the port is not being ready to observe: the successor opens the
-      // database, bootstraps chroma and connects MCP after it starts listening,
+      // database, connects MCP after it starts listening,
       // and readiness stays 503 through all of it. This is the same signal the
       // CLI restart path verifies. 404 means a worker too old to expose it.
       const readiness = await fetch('/api/readiness', { cache: 'no-store', signal, ...authInit });
@@ -203,7 +204,7 @@ const RESTART_PAGE_HTML = `<!doctype html>
     if (await waitForSuccessor(deadlineMs)) {
       status.textContent = 'Memory worker restarted. You can close this tab.';
     } else {
-      status.textContent = 'Still not answering. Run: npx claude-mem doctor';
+      status.textContent = 'Still not answering. Run: claude-mem status';
       button.disabled = false;
     }
   });
@@ -216,7 +217,7 @@ export class ViewerRoutes extends BaseRouteHandler {
     private sseBroadcaster: SSEBroadcaster,
     private dbManager: DatabaseManager,
     private sessionManager: SessionManager,
-    private getSyncStatus?: () => ViewerSyncStatus
+    private publicViewerUrl = ''
   ) {
     super();
   }
@@ -285,6 +286,15 @@ export class ViewerRoutes extends BaseRouteHandler {
   });
 
   private handleSSEStream = this.wrapHandler((req: Request, res: Response): void => {
+    // The feed carries the project catalog and live observation events, and it
+    // accepts any caller as loopback-trusted. A page other than the viewer's
+    // own must not subscribe: refuse a foreign browser read before the client
+    // is added, so nothing is emitted to it. Hooks and the MCP server send no
+    // browser headers and keep working, as does a same-origin EventSource.
+    if (isForeignBrowserRead(req, origin => isOwnViewerOrigin(req, origin, this.publicViewerUrl))) {
+      res.status(403).json({ error: 'The event stream is only available to the viewer\'s own page' });
+      return;
+    }
     try {
       this.dbManager.getSessionStore();
     } catch (initError: unknown) {
@@ -302,38 +312,29 @@ export class ViewerRoutes extends BaseRouteHandler {
     this.sseBroadcaster.addClient(res);
 
     const projectCatalog = this.dbManager.getSessionStore().getProjectCatalog();
-    // Live sync events report changes. A joining tab also needs the current state.
-    let sync: ViewerSyncStatus | undefined;
-    try {
-      sync = this.getSyncStatus?.();
-    } catch (error) {
-      logger.warn('HTTP', 'Failed to read initial viewer sync status', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
     this.sseBroadcaster.sendToClient(res, {
       type: 'initial_load',
-      sync,
+      capabilities: MEMORY_SEARCH_CAPABILITY,
       projects: projectCatalog.projects,
       sources: projectCatalog.sources,
       projectsBySource: projectCatalog.projectsBySource,
       timestamp: Date.now()
     });
 
-    void (async () => {
-      try {
-        const isProcessing = await this.sessionManager.isAnySessionProcessing();
-        const queueDepth = await this.sessionManager.getTotalActiveWork();
-        this.sseBroadcaster.sendToClient(res, {
-          type: 'processing_status',
-          isProcessing,
-          queueDepth
-        });
-      } catch (error) {
-        logger.warn('HTTP', 'Failed to broadcast initial processing status', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    })();
+    // Use the same synchronous queue-depth source as the live broadcaster.
+    // No await between subscription and snapshot: a later live status cannot
+    // be overwritten by an older asynchronous connection snapshot.
+    try {
+      const queueDepth = this.sessionManager.getTotalQueueDepth();
+      this.sseBroadcaster.sendToClient(res, {
+        type: 'processing_status',
+        isProcessing: queueDepth > 0,
+        queueDepth
+      });
+    } catch (error) {
+      logger.warn('HTTP', 'Failed to broadcast initial processing status', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   });
 }

@@ -5,10 +5,9 @@ import { SettingsDefaultsManager } from '../../../../src/shared/SettingsDefaults
 /**
  * #3454: `/api/sessions/init` used to start a generator with nothing queued,
  * which bought one INIT turn per user prompt — including prompts that never use
- * a tool — and could take the single cmem-gateway re-probe on the way in. The
- * start gate now runs first in ensureGeneratorRunningLocked, before provider
- * selection, so an empty queue never selects a provider (and so never claims a
- * gateway or quota probe) and never sends a request.
+ * a tool. The start gate now runs first in ensureGeneratorRunningLocked, before
+ * provider selection, so an empty queue never selects a provider (and so never
+ * claims a quota probe) and never sends a request.
  *
  * Provider selection is observed through the same mock.module seam as
  * session-routes-provider-switch.test.ts; the real module is re-installed in
@@ -22,7 +21,7 @@ mock.module('../../../../src/services/worker/provider-dispatch.js', () => ({
   ...realProviderDispatchSnapshot,
   selectProviderForGenerator: () => {
     providerSelections += 1;
-    return { provider: 'openrouter', gatewayProbeClaimId: null };
+    return { provider: 'openrouter' };
   },
   getSelectedProvider: () => 'openrouter',
 }));
@@ -129,7 +128,7 @@ describe('SessionRoutes.ensureGeneratorRunning — empty-queue start gate (#3454
 
     await harness.routes.ensureGeneratorRunning(harness.session.sessionDbId, 'init');
 
-    // No selection means no gateway re-probe or quota probe could be claimed.
+    // No selection means no quota probe could be claimed.
     expect(providerSelections).toBe(0);
     expect(harness.openRouterStartSession).not.toHaveBeenCalled();
     expect(harness.session.generatorPromise).toBeNull();

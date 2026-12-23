@@ -55,7 +55,6 @@ function createHarness(backlog: number, payloadChars = 200) {
       linkToolUsesToObservation: () => 0,
       markCommittedToolUses: () => {},
     }),
-    getChromaSync: () => null,
   };
   const sessionManager = new SessionManager(dbManager as never);
   const session = createSession();

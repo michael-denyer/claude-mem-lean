@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Provider and gateway words that claude-mem relays into model context: the
- * SessionStart fallback notice (cmem-gateway.ts) and the observer-health
- * banner (observer-health.ts). They come from an upstream error body, stored
- * in settings.json or observer-health.json, so they are untrusted. Each piece
+ * Provider words that claude-mem relays into model context through the
+ * observer-health banner (observer-health.ts). They come from an upstream error
+ * body, stored in observer-health.json, so they are untrusted. Each piece
  * is reduced to one plain, bounded line, and a link is relayed only when it
  * points at an approved destination.
  */
@@ -46,13 +45,12 @@ export function clipUtf16(text: string, maxUtf16Units: number): string {
 }
 
 /**
- * Where a relayed link may point: the cmem.ai site, OpenRouter (whose remedy
- * pages and model list claude-mem links to), and the claude-mem issue tracker
- * (plan 2026-08-16 §1.1).
+ * Where a relayed link may point: OpenRouter (whose remedy pages and model list
+ * claude-mem links to) and this fork's issue tracker.
  */
 function isApprovedDestination(url: URL): boolean {
-  if (url.hostname === 'cmem.ai' || url.hostname === 'openrouter.ai') return true;
-  return url.hostname === 'github.com' && /^\/thedotmack\/claude-mem\/issues(\/|$)/.test(url.pathname);
+  if (url.hostname === 'openrouter.ai') return true;
+  return url.hostname === 'github.com' && /^\/michael-denyer\/claude-mem-lean\/issues(\/|$)/.test(url.pathname);
 }
 
 /**

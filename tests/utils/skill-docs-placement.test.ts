@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { existsSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 
 const SKILLS_DIR = join(import.meta.dir, '../../plugin/skills');
@@ -14,42 +14,5 @@ describe('skill docs placement (#1651)', () => {
     expect(metadata.name).toBe('mem-search');
     expect(typeof metadata.description).toBe('string');
     expect(metadata.description).toContain('search, timeline, then selected get_observations');
-  });
-
-  it('smart-explore/SKILL.md contains Language Support section', () => {
-    const path = join(SKILLS_DIR, 'smart-explore/SKILL.md');
-    expect(existsSync(path)).toBe(true);
-    const content = readFileSync(path, 'utf-8');
-
-    expect(content).toContain('Language Support');
-    expect(content).toContain('tree-sitter');
-  });
-
-  it('smart-explore/SKILL.md lists bundled languages', () => {
-    const content = readFileSync(join(SKILLS_DIR, 'smart-explore/SKILL.md'), 'utf-8');
-
-    const expectedLanguages = [
-      'JavaScript',
-      'TypeScript',
-      'TSX / JSX',
-      'Python',
-      'Go',
-      'Rust',
-      'Ruby',
-      'Java',
-      'C',
-      'C++',
-    ];
-
-    for (const language of expectedLanguages) {
-      expect(content).toContain(language);
-    }
-
-    expect(content).toContain('Files with unrecognized extensions do not produce structured symbols');
-    expect(content).toContain('`smart_search` is not a general file-content');
-    expect(content).toContain('Use `rg` or another text-search tool');
-    expect(content).not.toContain('Files with unrecognized extensions are parsed as plain text');
-    expect(content).toContain('Custom tree-sitter grammars cannot currently be registered through `.claude-mem.json`');
-    expect(content).not.toContain('### Adding Custom Grammars');
   });
 });

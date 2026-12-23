@@ -1,3 +1,4 @@
+import { SHIPPED_SKILLS } from '../../src/shared/runtime-skills.js';
 import { describe, it, expect } from 'bun:test';
 import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, chmodSync, realpathSync } from 'fs';
 import { tmpdir } from 'os';
@@ -111,6 +112,59 @@ describe('Plugin Distribution - Devin', () => {
     expect(launch).toContain('${CLAUDE_CONFIG_DIR:-$HOME/.claude}');
   });
 
+  it.skipIf(process.platform === 'win32')('launches all Devin cloud hooks and MCP with PATH, custom, or default Bun', () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), 'claude-mem-devin-launch-'));
+    try {
+      const home = path.join(sandbox, 'home');
+      const config = path.join(sandbox, 'claude config');
+      const pathBin = path.join(sandbox, 'path-bin');
+      const noBunBin = path.join(sandbox, 'no-bun-bin');
+      const custom = path.join(sandbox, 'custom bun');
+      const defaultBin = path.join(home, '.bun', 'bin');
+      const customBin = path.join(custom, 'bin');
+      for (const dir of [pathBin, noBunBin, customBin, defaultBin]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      for (const dir of [pathBin, noBunBin]) {
+        writeFileSync(path.join(dir, 'sh'), '#!/bin/sh\nexec /bin/sh "$@"\n', { mode: 0o755 });
+      }
+      for (const dir of [pathBin, customBin, defaultBin]) {
+        writeFileSync(path.join(dir, 'bun'), '#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n', { mode: 0o755 });
+      }
+
+      const hooks = readJson('plugin/hooks.json');
+      const hookCommands = (Object.values(hooks) as any[][]).flatMap(rules =>
+        rules.flatMap(rule => rule.hooks.map((hook: any) => ({
+          command: '/bin/sh', args: ['-c', hook.command], script: 'worker-service.cjs',
+        }))),
+      );
+      const mcp = readJson('plugin/devin.mcp.json').mcpServers['claude-mem'];
+      const launches = [...hookCommands, { ...mcp, script: 'mcp-server.cjs' }];
+      const scenarios = [
+        { bin: pathBin, custom, expected: path.join(pathBin, 'bun') },
+        { bin: noBunBin, custom, expected: path.join(customBin, 'bun') },
+        { bin: noBunBin, custom: path.join(sandbox, 'missing'), expected: path.join(defaultBin, 'bun') },
+        { bin: noBunBin, custom: '', expected: path.join(defaultBin, 'bun') },
+      ];
+
+      for (const scenario of scenarios) {
+        for (const launch of launches) {
+          const result = spawnSync(launch.command, launch.args, {
+            env: { HOME: home, CLAUDE_CONFIG_DIR: config, PATH: scenario.bin, BUN_INSTALL: scenario.custom },
+            encoding: 'utf-8',
+            timeout: 5000,
+          });
+          expect(result.status, result.stderr).toBe(0);
+          const [bun, script] = result.stdout.trim().split('\n');
+          expect(bun).toBe(scenario.expected);
+          expect(script).toBe(path.join(config, 'plugins/marketplaces/michael-denyer/plugin/scripts', launch.script));
+        }
+      }
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  });
+
   it('routes every Devin lifecycle hook to the devin adapter of the installed worker', () => {
     const hooks = readJson('plugin/hooks.json');
     const commands: Record<string, string[]> = {};
@@ -213,7 +267,7 @@ describe('Plugin Distribution - Codex Marketplace', () => {
     expect(observation.timeout).toBe(5);
     expect(observation).not.toHaveProperty('async');
 
-    for (const event of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop', 'PostCompact', 'SubagentStart']) {
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SubagentStop', 'SessionEnd']) {
       expect(codexHooks.hooks[event][0].hooks[0]).not.toHaveProperty('async');
     }
   });
@@ -378,6 +432,9 @@ describe('Plugin Distribution - package.json Files Field', () => {
     const artifact = Array.isArray(packed) ? packed[0] : packed[readJson('package.json').name];
     const filePaths = new Set(artifact.files.map((file: { path: string }) => file.path));
 
+    const packedSkills = [...filePaths as Set<string>]
+      .filter(file => file.startsWith('plugin/skills/') && file.endsWith('/SKILL.md'));
+    expect(packedSkills.sort()).toEqual(SHIPPED_SKILLS.map(name => `plugin/skills/${name}/SKILL.md`).sort());
     expect(filePaths.has('dist/bug-report/index.js')).toBe(true);
     expect(filePaths.has('plugin/sqlite/SessionStore.js')).toBe(true);
     expect(filePaths.has('plugin/sqlite/observations/files.js')).toBe(true);
@@ -516,6 +573,8 @@ const RULE_A_EXPECTATIONS: Record<string, Record<string, RuleAExpectation>> = {
     'Stop.0.0': codexHookPair(['hook', 'codex', 'summarize']),
     'PostCompact.0.0': codexHookPair(['hook', 'codex', 'post-compact']),
     'SubagentStart.0.0': codexHookPair(['hook', 'codex', 'subagent-context']),
+    'SubagentStop.0.0': codexHookPair(['hook', 'codex', 'subagent-stop'], { timeout: 5 }),
+    'SessionEnd.0.0': codexHookPair(['hook', 'codex', 'session-end'], { timeout: 1 }),
   },
 };
 
@@ -524,7 +583,6 @@ const MCP_EXPECTED = buildShellCommand({
   // trailingCommand, so none is passed (see buildMcpNodeLauncher).
   host: 'mcp', requireFile: 'mcp-server.cjs',
   notFoundMessage: 'claude-mem: mcp server not found',
-  mcpExtraCandidates: ['$PWD/plugin', '$PWD'],
   mcpExtraCacheRoots: [
     '$HOME/.codex/plugins/cache/claude-mem-local/claude-mem',
     '$HOME/.codex/plugins/cache/thedotmack/claude-mem',

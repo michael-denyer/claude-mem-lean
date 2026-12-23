@@ -68,9 +68,6 @@ describe('--line-anchors', () => {
 
   it('turns the setting on in both arms, and leaves a default run\'s settings as they were', () => {
     expect(armSettings(arm)).not.toHaveProperty('CLAUDE_MEM_LINE_ANCHORS_ENABLED');
-    // Either way an eval worker never starts My Work's scheduled agent run on the real HOME.
-    expect(armSettings(arm)).toMatchObject({ CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH: 'false' });
-    expect(armSettings(arm, true)).toMatchObject({ CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH: 'false' });
     expect(armSettings(arm, true)).toMatchObject({ CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'true', CLAUDE_MEM_FILE_READ_GATE_ENABLED: 'true' });
     expect(armSettings({ ...arm, gateEnabled: false }, true)).toMatchObject({
       CLAUDE_MEM_LINE_ANCHORS_ENABLED: 'true', CLAUDE_MEM_FILE_READ_GATE_ENABLED: 'false',

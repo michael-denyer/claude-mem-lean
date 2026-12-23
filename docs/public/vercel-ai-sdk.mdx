@@ -9,8 +9,7 @@ connects to your existing local Claude-Mem worker, converts its memory tools to
 AI SDK tools, and calls their `execute` methods. It needs no model API key.
 
 This connection supports explicit saves and on-demand recall. It does not
-capture conversations or inject context automatically. CMEM Pro is not required
-for this local workflow.
+capture conversations or inject context automatically.
 
 ## Requirements
 
@@ -134,7 +133,7 @@ the client stopped waiting. Retry the same note to reuse its fingerprint.
 Install the test dependency from the checkout root with
 `npm install --prefix examples/vercel-ai-sdk`. The following Bash block runs from the root of a built source checkout with
 Bun available. It clears inherited `CLAUDE_MEM_*` settings only inside the
-subshell, including cloud-sync credentials and capture overrides, then creates
+subshell, including capture overrides, then creates
 a fresh local data directory and selects a free loopback port. It waits for
 readiness and stops only the worker it started. The temporary data and logs
 remain available for inspection. The test starts the existing bundled
@@ -144,7 +143,7 @@ hook configuration. No home-directory override is needed.
 ```bash
 (
   set -eu
-  # Keep inherited sync, capture and watcher settings out of this test worker.
+  # Keep inherited capture and watcher settings out of this test worker.
   for memory_test_setting in "${!CLAUDE_MEM_@}"; do
     unset "$memory_test_setting"
   done
@@ -153,19 +152,17 @@ hook configuration. No home-directory override is needed.
   export CLAUDE_MEM_WORKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   export CLAUDE_MEM_MCP_SERVER="$PWD/plugin/scripts/mcp-server.cjs"
   export CLAUDE_MEM_RUNTIME=worker CLAUDE_MEM_WORKER_AUTOSTART=false
-  export DO_NOT_TRACK=1 CLAUDE_MEM_TELEMETRY=false
-  export CLAUDE_MEM_CHROMA_ENABLED=false CLAUDE_MEM_TRANSCRIPTS_ENABLED=false
-  export CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH=false CLAUDE_MEM_AUTO_UPDATE=false
+  export DO_NOT_TRACK=1
+  export CLAUDE_MEM_SEARCH_BY_MEANING=false CLAUDE_MEM_TRANSCRIPTS_ENABLED=false
   export CLAUDE_MEM_MEDIA_CAPTURE_ENABLED=false CLAUDE_MEM_MEMORY_WATCH_ROOTS=""
   python3 - <<'PYSETTINGS'
 import json, os
 from pathlib import Path
 settings = {key: "false" for key in (
-    "CLAUDE_MEM_CHROMA_ENABLED", "CLAUDE_MEM_TRANSCRIPTS_ENABLED",
-    "CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH", "CLAUDE_MEM_AUTO_UPDATE",
+    "CLAUDE_MEM_SEARCH_BY_MEANING", "CLAUDE_MEM_TRANSCRIPTS_ENABLED",
     "CLAUDE_MEM_MEDIA_CAPTURE_ENABLED",
 )}
-settings.update(CLAUDE_MEM_CLOUD_SYNC_HUB_URL="", CLAUDE_MEM_MEMORY_WATCH_ROOTS="",
+settings.update(CLAUDE_MEM_MEMORY_WATCH_ROOTS="",
                 CLAUDE_MEM_WORKER_PORT=os.environ["CLAUDE_MEM_WORKER_PORT"])
 (Path(os.environ["CLAUDE_MEM_DATA_DIR"]) / "settings.json").write_text(json.dumps(settings))
 PYSETTINGS

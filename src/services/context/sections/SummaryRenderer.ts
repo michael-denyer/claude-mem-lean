@@ -1,5 +1,6 @@
 
 import type { ContextConfig, Observation, SessionSummary } from '../types.js';
+import { activeContextStrings } from '../context-modes.js';
 import { colors } from '../types.js';
 import * as Agent from '../formatters/AgentFormatter.js';
 import * as Human from '../formatters/HumanFormatter.js';
@@ -47,8 +48,9 @@ export function renderSummaryFields(
   } else {
     // Investigated, Learned, and Completed restate the timeline rows above;
     // Next Steps is the only field that points forward.
-    output.push(...Agent.renderAgentSummaryField('Next Steps', summary.next_steps));
-    output.push(...Agent.renderAgentSummaryField('Notes', summary.notes ?? null));
+    const strings = activeContextStrings();
+    output.push(...Agent.renderAgentSummaryField(strings.nextSteps, summary.next_steps));
+    output.push(...Agent.renderAgentSummaryField(strings.notes, summary.notes ?? null));
   }
 
   return output;

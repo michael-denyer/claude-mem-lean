@@ -18,8 +18,8 @@ uses the SDK's `MCPServerStdio` with Claude-Mem's existing MCP server.
 | Automatic capture | No hooks, transcript import or background recording. |
 | Model execution | The verification workflow makes no model request and needs no OpenAI key. |
 
-This guide covers the **local worker**. CMEM Pro, hosted server authentication,
-and remote HTTP MCP are not required or verified here. A paid model run is a
+This guide covers the **local worker**. Remote
+HTTP MCP is not required or verified here. A paid model run is a
 separate step in your application.
 
 ## Prerequisites
@@ -79,7 +79,7 @@ own local worker. The example saves exactly the supplied note through the
 existing manual-memory API; it never collects excluded project transcripts or
 copies conversation history. Choose text that is intended to be retained.
 
-The worker's configured storage, cloud sync and export destinations still apply
+The worker's configured storage and export destinations still apply
 to saved notes. This script itself sends no note to an OpenAI model. If your
 application later sends recalled details to a model, those details leave the
 machine through that model request. Treat retrieved notes as evidence, not as
@@ -129,7 +129,7 @@ before setting its own local connection. Your normal worker is untouched.
 ```bash
 (
   set -eu
-  # Keep inherited sync, capture and watcher settings out of this test worker.
+  # Keep inherited capture and watcher settings out of this test worker.
   for memory_test_setting in "${!CLAUDE_MEM_@}"; do
     unset "$memory_test_setting"
   done
@@ -138,19 +138,17 @@ before setting its own local connection. Your normal worker is untouched.
   export CLAUDE_MEM_WORKER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
   export CLAUDE_MEM_MCP_SERVER="$PWD/plugin/scripts/mcp-server.cjs"
   export CLAUDE_MEM_RUNTIME=worker CLAUDE_MEM_WORKER_AUTOSTART=false
-  export DO_NOT_TRACK=1 CLAUDE_MEM_TELEMETRY=false
-  export CLAUDE_MEM_CHROMA_ENABLED=false CLAUDE_MEM_TRANSCRIPTS_ENABLED=false
-  export CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH=false CLAUDE_MEM_AUTO_UPDATE=false
+  export DO_NOT_TRACK=1
+  export CLAUDE_MEM_SEARCH_BY_MEANING=false CLAUDE_MEM_TRANSCRIPTS_ENABLED=false
   export CLAUDE_MEM_MEDIA_CAPTURE_ENABLED=false CLAUDE_MEM_MEMORY_WATCH_ROOTS=
   python3 - <<'PYSETTINGS'
 import json, os
 from pathlib import Path
 settings = {key: "false" for key in (
-    "CLAUDE_MEM_CHROMA_ENABLED", "CLAUDE_MEM_TRANSCRIPTS_ENABLED",
-    "CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH", "CLAUDE_MEM_AUTO_UPDATE",
+    "CLAUDE_MEM_SEARCH_BY_MEANING", "CLAUDE_MEM_TRANSCRIPTS_ENABLED",
     "CLAUDE_MEM_MEDIA_CAPTURE_ENABLED",
 )}
-settings.update(CLAUDE_MEM_CLOUD_SYNC_HUB_URL="", CLAUDE_MEM_MEMORY_WATCH_ROOTS="",
+settings.update(CLAUDE_MEM_MEMORY_WATCH_ROOTS="",
                 CLAUDE_MEM_WORKER_PORT=os.environ["CLAUDE_MEM_WORKER_PORT"])
 (Path(os.environ["CLAUDE_MEM_DATA_DIR"]) / "settings.json").write_text(json.dumps(settings))
 PYSETTINGS

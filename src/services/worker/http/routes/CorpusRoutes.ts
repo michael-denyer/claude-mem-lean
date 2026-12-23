@@ -12,6 +12,7 @@ import { AppError } from '../../../server/ErrorHandler.js';
 import { isForeignLoopbackBrowserWrite } from './SettingsRoutes.js';
 import { resolveDateBound } from '../../../../shared/date-bounds.js';
 import { CORPUS_STREAM_ABSOLUTE_CAP_MS } from '../../../../servers/corpus-worker-stream.js';
+import { maxConcurrentAgents } from '../../../../shared/max-concurrent-agents.js';
 
 const stringArrayLike = z.preprocess((value) => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -89,6 +90,17 @@ const DEFAULT_CORPUS_REQUEST_DEADLINE_MS = CORPUS_STREAM_ABSOLUTE_CAP_MS;
 // Shared across route instances in the same worker; different names proceed.
 const activeCorpusOperations = new Set<string>();
 
+// Prime, query and reprime each start an agent session (the Claude Agent SDK,
+// or the selected API provider) that runs outside the observer's slot pool.
+// The per-name lock above does not bound them across names, so they are
+// counted here against the owner's CLAUDE_MEM_MAX_CONCURRENT_AGENTS. Builds
+// only filter saved observations and do not count. Shared across route
+// instances in the same worker, like activeCorpusOperations.
+let activeCorpusAgentCalls = 0;
+
+/** What a long corpus operation runs: an agent session, or a build that only filters saved observations. */
+type CorpusWorkKind = 'agent' | 'build';
+
 function corpusOperationKey(name: string): string {
   // Case sensitivity belongs to the volume: macOS and mounted filesystems
   // can resolve Alpha and alpha to one file too. Conservatively serialize
@@ -99,6 +111,8 @@ function corpusOperationKey(name: string): string {
 export interface CorpusRoutesOptions {
   sseHeartbeatIntervalMs?: number;
   requestDeadlineMs?: number;
+  /** Overrides CLAUDE_MEM_MAX_CONCURRENT_AGENTS as the ceiling on concurrent corpus agent calls (tests). */
+  maxConcurrentAgentCalls?: number;
 }
 
 function clientAcceptsEventStream(req: Request): boolean {
@@ -126,6 +140,7 @@ function writeSseEvent(res: Response, eventName: 'result' | 'error', data: Recor
 export class CorpusRoutes extends BaseRouteHandler {
   private readonly sseHeartbeatIntervalMs: number;
   private readonly requestDeadlineMs: number;
+  private readonly maxConcurrentAgentCallsOverride: number | undefined;
   private corpusBuildsInProgress = 0;
 
   constructor(
@@ -137,12 +152,12 @@ export class CorpusRoutes extends BaseRouteHandler {
     super();
     this.sseHeartbeatIntervalMs = options.sseHeartbeatIntervalMs ?? DEFAULT_CORPUS_SSE_HEARTBEAT_INTERVAL_MS;
     this.requestDeadlineMs = options.requestDeadlineMs ?? DEFAULT_CORPUS_REQUEST_DEADLINE_MS;
+    this.maxConcurrentAgentCallsOverride = options.maxConcurrentAgentCalls;
   }
 
   /**
-   * Corpus builds and rebuilds running now. Unlike prime, query and reprime,
-   * they are not handed the abort controller, so they keep running after
-   * their client leaves, when the server no longer counts them as requests.
+   * A cancelled build skips the write, but its search can still be running
+   * after the server stops counting the request.
    */
   corpusBuildsRunning(): number {
     return this.corpusBuildsInProgress;
@@ -192,6 +207,7 @@ export class CorpusRoutes extends BaseRouteHandler {
     req: Request,
     res: Response,
     name: string,
+    kind: CorpusWorkKind,
     work: (abortController: AbortController) => Promise<CorpusOutcome>
   ): Promise<void> {
     // Every mutating corpus route (build, rebuild, prime, query, reprime) runs
@@ -205,13 +221,20 @@ export class CorpusRoutes extends BaseRouteHandler {
     if (this.rejectBusyCorpus(res, name)) {
       return;
     }
+    if (kind === 'agent' && this.rejectAgentCallAtCapacity(res)) {
+      return;
+    }
     const key = corpusOperationKey(name);
     activeCorpusOperations.add(key);
+    if (kind === 'agent') activeCorpusAgentCalls++;
     // A client disconnect or the request deadline answers the caller at once,
-    // but that is not completion: a build ignores the abort and may still be
-    // writing. Release the corpus only when the work itself settles.
+    // but the underlying search or agent can still be running. Release the
+    // corpus only when the work itself settles.
     let workSettled: Promise<unknown> = Promise.resolve();
-    const releaseCorpus = (): void => { activeCorpusOperations.delete(key); };
+    const releaseCorpus = (): void => {
+      activeCorpusOperations.delete(key);
+      if (kind === 'agent') activeCorpusAgentCalls--;
+    };
     try {
       await this.runAdmittedCorpusWork(req, res, (abortController) => {
         const workPromise = work(abortController);
@@ -226,6 +249,23 @@ export class CorpusRoutes extends BaseRouteHandler {
   private rejectBusyCorpus(res: Response, name: string): boolean {
     if (!activeCorpusOperations.has(corpusOperationKey(name))) return false;
     res.status(409).json({ error: `Corpus "${name}" already has an operation in progress`, code: 'CORPUS_BUSY' });
+    return true;
+  }
+
+  /**
+   * Refuse a new agent call while CLAUDE_MEM_MAX_CONCURRENT_AGENTS of them are
+   * already running across all corpora, before any lock is taken. Each one is
+   * an agent process spending model tokens; without this, a caller fanning out
+   * over many corpus names starts any number of them at once.
+   */
+  private rejectAgentCallAtCapacity(res: Response): boolean {
+    const limit = this.maxConcurrentAgentCallsOverride ?? maxConcurrentAgents();
+    if (activeCorpusAgentCalls < limit) return false;
+    res.status(429).json({
+      error: `${activeCorpusAgentCalls} corpus agent calls are already running, the most CLAUDE_MEM_MAX_CONCURRENT_AGENTS (${limit}) allows. `
+        + 'Try again when one finishes, or raise CLAUDE_MEM_MAX_CONCURRENT_AGENTS in settings.',
+      code: 'CORPUS_CAPACITY',
+    });
     return true;
   }
 
@@ -360,15 +400,28 @@ export class CorpusRoutes extends BaseRouteHandler {
     // strategies, whose error handling turns it into a failed or unfiltered build.
     if (dateStart) resolveDateBound(dateStart, 'start');
     if (dateEnd) resolveDateBound(dateEnd, 'end');
-    return this.runLongCorpusWork(req, res, body.name, () => this.countCorpusBuild(() => this.buildCorpus(body, dateStart, dateEnd)));
+    return this.runLongCorpusWork(req, res, body.name, 'build', ({ signal }) =>
+      this.countCorpusBuild(() => this.buildCorpus(body, dateStart, dateEnd, signal)));
   });
 
   private async buildCorpus(
     body: z.infer<typeof buildCorpusSchema>,
     dateStart: string | undefined,
     dateEnd: string | undefined,
+    signal: AbortSignal,
   ): Promise<CorpusOutcome> {
     const { name, description, project, types, concepts, files, query, limit } = body;
+    // The worker holds the per-name operation lock through the final write.
+    if (this.corpusStore.exists(name)) {
+      return {
+        status: 409,
+        body: {
+          code: 'CORPUS_ALREADY_EXISTS',
+          error: `Corpus "${name}" already exists`,
+          fix: 'Use rebuild_corpus to refresh the corpus with its saved filter, or choose a new name.',
+        },
+      };
+    }
 
     const filter: CorpusFilter = {};
     if (project) filter.project = project;
@@ -381,7 +434,11 @@ export class CorpusRoutes extends BaseRouteHandler {
     if (limit !== undefined) filter.limit = limit;
 
     logger.info('SEARCH', 'Building corpus', { name, project, filterKeys: Object.keys(filter) });
-    const corpus = await this.corpusBuilder.build(name, description || '', filter);
+    // A search can finish after a timeout or disconnect. Keep its result
+    // in memory until we know the request can still commit it.
+    const corpus = await this.corpusBuilder.build(name, description || '', filter, { writeFile: false });
+    signal.throwIfAborted();
+    this.corpusStore.write(corpus);
 
     const { observations, ...metadata } = corpus;
     return { status: 200, body: metadata };
@@ -423,7 +480,7 @@ export class CorpusRoutes extends BaseRouteHandler {
   });
 
   private handleRebuildCorpus = this.wrapHandler((req: Request, res: Response) => {
-    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), () => this.countCorpusBuild(async () => {
+    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), 'build', ({ signal }) => this.countCorpusBuild(async () => {
       const name = this.toStringParam(req.params.name);
       const previousCorpus = this.corpusStore.read(name);
 
@@ -436,6 +493,7 @@ export class CorpusRoutes extends BaseRouteHandler {
       // never touches the stored file unless the caller confirms it with force, so a stale
       // or wrong filter cannot silently destroy user-created state.
       const corpus = await this.corpusBuilder.build(name, previousCorpus.description, previousCorpus.filter, { writeFile: false });
+      signal.throwIfAborted();
       const newCount = corpus.stats.observation_count;
 
       if (!force && this.isDestructiveShrink(previousCount, newCount)) {
@@ -466,7 +524,7 @@ export class CorpusRoutes extends BaseRouteHandler {
   }
 
   private handlePrimeCorpus = this.wrapHandler((req: Request, res: Response) => {
-    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), async (abortController) => {
+    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), 'agent', async (abortController) => {
       const name = this.toStringParam(req.params.name);
       const corpus = this.corpusStore.read(name);
 
@@ -479,7 +537,7 @@ export class CorpusRoutes extends BaseRouteHandler {
 
   private handleQueryCorpus = this.wrapHandler((req: Request, res: Response) => {
     const question = typeof req.body?.question === 'string' ? req.body.question : '';
-    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), async (abortController) => {
+    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), 'agent', async (abortController) => {
       const name = this.toStringParam(req.params.name);
       const corpus = this.corpusStore.read(name);
 
@@ -501,7 +559,7 @@ export class CorpusRoutes extends BaseRouteHandler {
   });
 
   private handleReprimeCorpus = this.wrapHandler((req: Request, res: Response) => {
-    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), async (abortController) => {
+    return this.runLongCorpusWork(req, res, this.toStringParam(req.params.name), 'agent', async (abortController) => {
       const name = this.toStringParam(req.params.name);
       const corpus = this.corpusStore.read(name);
 

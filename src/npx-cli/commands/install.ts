@@ -1,5 +1,4 @@
 import { ClaudeCodePlugin } from '../../shared/claude-code-plugin-identity.js';
-import { isCmemGatewayUrl } from '../../shared/cmem-gateway.js';
 import {
   buildAnthropicMaxLocalSettings,
   buildHostObserverSettings,
@@ -12,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { applyConfiguredSkillSelection, skillSelectionFailureMessage } from '../../shared/skill-selection.js';
 import { readProjectAttribution, replaceOwnedFiles } from '../../shared/owned-file-install.js';
 import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
@@ -22,7 +21,6 @@ import { getInstalledPluginPath } from '../../services/integrations/OpenCodeInst
 import { formatHostForUrl } from '../../shared/worker-utils.js';
 import {
   ensureBun,
-  ensureUv,
   installPluginDependencies,
   provisionTreeSitterCli,
   writeInstallMarker,
@@ -454,6 +452,23 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
       };
     }
 
+    case 'kiro': {
+      return {
+        title: 'Kiro: installing hooks + MCP',
+        task: async (message) => {
+          message('Loading Kiro installer…');
+          const { installKiroHooks } = await import('../../services/integrations/KiroHooksInstaller.js');
+          message('Installing Kiro hooks + MCP…');
+          const { result, output } = await bufferConsole(async () => installKiroHooks());
+          if (result !== 0) {
+            recordFailure('Kiro: hooks + MCP installation failed', output);
+            return `Kiro: hooks + MCP installation failed ${styleText('red', 'FAIL')}`;
+          }
+          return `Kiro: hooks + MCP installed ${styleText('green', 'OK')}`;
+        },
+      };
+    }
+
     case 'mcode': {
       return {
         title: 'MiniMax Code: installing hooks + MCP',
@@ -497,6 +512,23 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
             return `Muse Code: hooks + MCP installation failed ${styleText('red', 'FAIL')}`;
           }
           return `Muse Code: hooks + MCP installed ${styleText('green', 'OK')}`;
+        },
+      };
+    }
+
+    case 'atomcode': {
+      return {
+        title: 'AtomCode: installing hooks + MCP',
+        task: async (message) => {
+          message('Loading AtomCode installer…');
+          const { installAtomCode } = await import('../../services/integrations/AtomCodeHooksInstaller.js');
+          message('Installing AtomCode hooks + MCP…');
+          const { result, output } = await bufferConsole(async () => installAtomCode());
+          if (result !== 0) {
+            recordFailure('AtomCode: hooks + MCP installation failed', output);
+            return `AtomCode: hooks + MCP installation failed ${styleText('red', 'FAIL')}`;
+          }
+          return `AtomCode: hooks + MCP installed ${styleText('green', 'OK')}`;
         },
       };
     }
@@ -693,8 +725,10 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
     case 'copilot-cli':
     case 'copilot-vscode':
     case 'goose':
+    case 'junie':
     case 'roo-code':
     case 'warp':
+    case 'amp':
     case 'zed': {
       const allIDEs = detectInstalledIDEs();
       const ideInfo = allIDEs.find((i) => i.id === ideId);
@@ -1294,7 +1328,7 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
   const persistedSettings = readPersistedInstallerSettings();
 
   const useSubscriptionAuth = () => {
-    const wrote = mergeSettings(buildAnthropicMaxLocalSettings(persistedSettings));
+    const wrote = mergeSettings(buildAnthropicMaxLocalSettings());
     if (!wrote) {
       p.cancel('Could not save the local Anthropic Max configuration.');
       process.exit(1);
@@ -1317,7 +1351,6 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
   // With no --provider, memory runs on the user's own Anthropic plan. Every
   // other provider is an explicit --provider choice.
   const selectedProvider: ProviderId = options.provider ?? 'claude';
-  options.providerSource ??= 'default';
 
   if (selectedProvider === 'claude') {
     useSubscriptionAuth();
@@ -1365,12 +1398,7 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 
   const existingKey = getSetting(keyEnvName as keyof SettingsDefaults) as string | undefined;
-  const existingOpenRouterBaseUrl = selectedProvider === 'openrouter'
-    ? String(getSetting('CLAUDE_MEM_OPENROUTER_BASE_URL') ?? '')
-    : '';
-  const existingKeyIsCmem = selectedProvider === 'openrouter'
-    && isCmemGatewayUrl(existingOpenRouterBaseUrl);
-  if (existingKey && existingKey.trim().length > 0 && !existingKeyIsCmem) {
+  if (existingKey && existingKey.trim().length > 0) {
     const wrote = mergeSettings({ CLAUDE_MEM_PROVIDER: selectedProvider });
     if (wrote) log.info(`Saved provider=${selectedProvider} to ~/.claude-mem/settings.json`);
     return selectedProvider;
@@ -1514,11 +1542,11 @@ export interface InstallOptions {
    */
   provider?: 'claude' | 'codex' | 'gemini' | 'openrouter' | 'openai-compatible' | 'host';
   /**
-   * How `provider` was decided. `flag` for an explicit `--provider`, `default`
-   * when a run with no flag fell back to claude, `persisted` when an update or
-   * non-interactive run reused the provider already in settings.
+   * How `provider` was decided. `flag` for an explicit `--provider`, `persisted`
+   * when an update or non-interactive run reused the provider already in
+   * settings, unset when a run with no flag fell back to claude.
    */
-  providerSource?: 'flag' | 'default' | 'persisted';
+  providerSource?: 'flag' | 'persisted';
   model?: string;
   noAutoStart?: boolean;
   disableAutoMemory?: boolean;
@@ -1756,15 +1784,11 @@ function isPersistedProvider(value: unknown): value is ProviderId {
     || value === 'openrouter' || value === 'openai-compatible';
 }
 
-/** Match the worker's credential lookup, including the saved CMEM gateway tuple lock. */
-function missingProviderKey(provider: ProviderId, persisted: Record<string, unknown>): { keyName: string; cmemGateway: boolean } | null {
+/** Match the worker's credential lookup: the settings key a saved provider still needs, or null. */
+function missingProviderKey(provider: ProviderId, persisted: Record<string, unknown>): string | null {
   if (provider !== 'gemini' && provider !== 'openrouter') return null;
-  const keyName = provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
-  const cmemGateway = provider === 'openrouter'
-    && isCmemGatewayUrl(String(persisted.CLAUDE_MEM_OPENROUTER_BASE_URL ?? ''))
-    && !Object.prototype.hasOwnProperty.call(process.env, 'CLAUDE_MEM_OPENROUTER_BASE_URL');
-  const hasKey = cmemGateway ? holdsKey(persisted[keyName]) : hasPersonalProviderKey(provider, persisted);
-  return hasKey ? null : { keyName, cmemGateway };
+  if (hasPersonalProviderKey(provider, persisted)) return null;
+  return provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 }
 
 /** An update repairs only the missing credential; it never switches a saved provider on cancellation. */
@@ -1773,9 +1797,6 @@ async function completeUpdateProviderSetup(options: InstallOptions): Promise<voi
   const missing = missingProviderKey(options.provider, readPersistedInstallerSettings());
   if (!missing) return;
   if (!isInteractive) throw new Error('Provider credentials are missing. Run npx claude-mem update in an interactive terminal to finish setup.');
-  if (missing.cmemGateway) {
-    throw new Error('The saved cmem.ai gateway configuration has no key, and this build does not sign in to cmem.ai. Run npx claude-mem install --provider claude, or pick another provider.');
-  }
   log.info(`The configured ${options.provider} provider needs its missing API key to finish setup.`);
   const apiKey = await p.password({
     message: `Paste your ${options.provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key:`,
@@ -1785,8 +1806,8 @@ async function completeUpdateProviderSetup(options: InstallOptions): Promise<voi
   if (p.isCancel(apiKey) || !String(apiKey).trim()) {
     throw new Error('Provider setup cancelled. Your existing provider configuration was kept.');
   }
-  // Keep the endpoint, model, sync account and any custom provider settings.
-  if (!mergeSettings({ [missing.keyName]: String(apiKey).trim() })) {
+  // Keep the endpoint, model and any custom provider settings.
+  if (!mergeSettings({ [missing]: String(apiKey).trim() })) {
     throw new Error('Could not save the missing provider API key.');
   }
 }
@@ -1804,12 +1825,10 @@ export function validateNonInteractiveProvider(
     // so the missing flag now resolves instead of failing.
     //
     // A persisted provider wins: `npx claude-mem update` calls this path with no
-    // options, and defaulting an existing Pro (openrouter) config to claude would
-    // run useSubscriptionAuth() and wipe the Pro setup. A persisted personal
-    // provider still needs a non-empty key, or the install would report success
-    // with a worker that cannot talk to its provider. Unlike the explicit-flag
-    // check below, a cmem gateway URL is accepted here: a persisted Pro config
-    // keeps its memory key in CLAUDE_MEM_OPENROUTER_API_KEY by design.
+    // options, and defaulting an existing openrouter config to claude would run
+    // useSubscriptionAuth() and wipe it. A persisted personal provider still
+    // needs a non-empty key, or the install would report success with a worker
+    // that cannot talk to its provider.
     const persisted = readPersistedInstallerSettings();
     const persistedProvider = persisted.CLAUDE_MEM_PROVIDER;
     if (isPersistedProvider(persistedProvider)) {
@@ -1818,14 +1837,11 @@ export function validateNonInteractiveProvider(
       // no key at all, so there is nothing to validate before keeping them.
       const missing = missingProviderKey(persistedProvider, persisted);
       if (missing) {
-        const { keyName: persistedKeyName, cmemGateway: persistedCmemGateway } = missing;
         installerError(ErrorSeverity.ABORT, {
           component: 'provider-credentials',
           phase: 'non-interactive-validation',
-          cause: new Error(`The configured ${persistedProvider} provider has no API key saved${persistedCmemGateway ? '' : ' or exported'}, so a non-interactive run cannot keep it.`),
-          remediation: persistedCmemGateway
-            ? `Save ${persistedKeyName} in ~/.claude-mem/settings.json (the cmem gateway ignores an exported key), pass --provider claude to switch to your Anthropic plan, or run the installer in an interactive terminal.`
-            : `Save ${persistedKeyName} in ~/.claude-mem/settings.json or export it in the environment, pass --provider claude to switch to your Anthropic plan, or run the installer in an interactive terminal.`,
+          cause: new Error(`The configured ${persistedProvider} provider has no API key saved or exported, so a non-interactive run cannot keep it.`),
+          remediation: `Save ${missing} in ~/.claude-mem/settings.json or export it in the environment, pass --provider claude to switch to your Anthropic plan, or run the installer in an interactive terminal.`,
         }, summary);
       }
       options.provider = persistedProvider;
@@ -1834,7 +1850,6 @@ export function validateNonInteractiveProvider(
       return;
     }
     options.provider = 'claude';
-    options.providerSource = 'default';
     log.info('No --provider given on a non-interactive run: defaulting to your Anthropic plan (local memory).');
   }
 
@@ -1844,9 +1859,7 @@ export function validateNonInteractiveProvider(
     ? 'CLAUDE_MEM_GEMINI_API_KEY'
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
   const key = String(getSetting(keyName as keyof SettingsDefaults) ?? '').trim();
-  const configuredCmemKey = options.provider === 'openrouter'
-    && isCmemGatewayUrl(String(getSetting('CLAUDE_MEM_OPENROUTER_BASE_URL') ?? ''));
-  if (!key || configuredCmemKey) {
+  if (!key) {
     installerError(ErrorSeverity.ABORT, {
       component: 'provider-credentials',
       phase: 'non-interactive-validation',
@@ -2032,7 +2045,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   // Captured by the runtime-setup task below; reported on install_completed
   // so funnel dropoff can be sliced by toolchain versions.
   let installedBunVersion: string | undefined;
-  let installedUvVersion: string | undefined;
 
   if (isInteractive) {
     if (!options.update) await playBanner();
@@ -2180,10 +2192,9 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
       task: async (message) => {
         message('Checking Bun…');
         const { version: bunVersion } = await ensureBun(summary);
-        message('Checking uv…');
-        const { version: uvVersion } = await ensureUv(summary);
+        // Since v17.5 the built-in vector index no longer launches Chroma/uvx.
+        const uvVersion = 'not-required';
         installedBunVersion = bunVersion;
-        installedUvVersion = uvVersion;
         const cacheDir = pluginCacheDirectory(version);
         if (!isInstallCurrent(cacheDir, version)) {
           const { bunPath } = await ensureBun();
@@ -2209,7 +2220,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
         writeInstallMarker(join(marketplaceDirectory(), 'plugin'), version, bunVersion, uvVersion);
         message('Placing the claude-mem hook launcher on PATH…');
         const launcherStatus = placeHookLauncherOnPath(cacheDir, summary);
-        return `Runtime ready (Bun ${bunVersion}, uv ${uvVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
+        return `Runtime ready (Bun ${bunVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
       },
     },
   ];
@@ -2237,7 +2248,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
             marketplaceDirectory(),
             version,
             installedBunVersion ?? 'unknown',
-            installedUvVersion ?? 'unknown',
+            'not-required',
           );
         } finally {
           stopHeartbeat();
@@ -2291,7 +2302,6 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   // An update whose saved provider lost its key repairs only that credential.
   await completeUpdateProviderSetup(options);
   const selectedProvider = await promptProvider(options);
-  const cmemGatewayConfigured = isCmemGatewayUrl(String(getSetting('CLAUDE_MEM_OPENROUTER_BASE_URL') ?? ''));
   if (selectedProvider === 'claude') {
     await promptClaudeModel(options, isInteractive && !(options.update && options.providerSource === 'persisted'));
   }
@@ -2445,11 +2455,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
     `To watch them live, ${firstSuccessOpener}.`,
     ``,
     `Memory injection starts on your second session in a project.`,
-    cmemGatewayConfigured
-      ? `Memory stays in ${styleText('cyan', '~/.claude-mem')} on this machine. Observations are compressed through the cmem.ai gateway.`
-      : `Everything stays in ${styleText('cyan', '~/.claude-mem')} on this machine. claude-mem sends nothing to cmem.ai.`,
-    ``,
-    `${styleText('dim', `Optional: ${'/learn-codebase'} ingests a whole repo up front (~5 min)   ·   How it works: /how-it-works`)}`,
+    `Everything stays in ${styleText('cyan', '~/.claude-mem')} on this machine.`,
   ];
 
   if (isInteractive) {
@@ -2482,7 +2488,7 @@ async function runRepairCommandInner(summary: InstallSummary): Promise<void> {
   const cacheDir = pluginCacheDirectory(version);
   const marketplaceDir = marketplaceDirectory();
   let bunVersion = 'unknown';
-  let uvVersion = 'unknown';
+  const uvVersion = 'not-required';
 
   if (isInteractive) {
     p.intro(styleText(['bgCyan', 'black'], ' claude-mem repair '));
@@ -2498,9 +2504,6 @@ async function runRepairCommandInner(summary: InstallSummary): Promise<void> {
         message('Checking Bun…');
         const bun = await ensureBun(summary);
         bunVersion = bun.version;
-        message('Checking uv…');
-        const uv = await ensureUv(summary);
-        uvVersion = uv.version;
         // Repair must regenerate the cache if it was wiped (e.g. user ran
         // `rm -rf ~/.claude/plugins/cache`). Without this, bun install would
         // fail immediately with no package.json to install against.
@@ -2517,7 +2520,7 @@ async function runRepairCommandInner(summary: InstallSummary): Promise<void> {
         writeInstallMarker(cacheDir, version, bunVersion, uvVersion);
         message('Placing the claude-mem hook launcher on PATH…');
         const launcherStatus = placeHookLauncherOnPath(cacheDir, summary);
-        return `Runtime ready (Bun ${bunVersion}, uv ${uvVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
+        return `Runtime ready (Bun ${bunVersion}) ${styleText('green', 'OK')}\n  ${launcherStatus}`;
       },
     },
     {

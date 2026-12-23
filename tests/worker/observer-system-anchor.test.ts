@@ -12,6 +12,7 @@ import {
 import { processAgentResponse } from '../../src/services/worker/agents/ResponseProcessor.js';
 import type { OpenAIChatMessage } from '../../src/services/worker/OpenAICompatibleProvider.js';
 import { openObserverGeneration } from '../../src/services/worker/session/recycle-conversation.js';
+import { ModeManager } from '../../src/services/domain/ModeManager.js';
 import { logger } from '../../src/utils/logger.js';
 import type { ModeConfig } from '../../src/services/domain/types.js';
 import type { ActiveSession, ConversationMessage } from '../../src/services/worker-types.js';
@@ -144,7 +145,7 @@ describe('OpenRouter requests anchor the framing prompt as the system message', 
   });
 });
 
-// A provider prompt cache (OpenRouter, the cmem.ai gateway) hits only on a
+// A provider prompt cache (OpenRouter's, for example) hits only on a
 // byte-identical prefix. Whatever differs between sessions (project, date,
 // prior context, the continuation greeting) must follow the fixed observer
 // instructions, or no two sessions share a cached start.
@@ -373,6 +374,8 @@ describe('Gemini parity', () => {
 });
 
 describe('the drop log names a truncated reply', () => {
+  beforeEach(() => { ModeManager.getInstance().loadMode('code'); });
+
   function makeSession(): ActiveSession {
     return {
       sessionDbId: 3868,

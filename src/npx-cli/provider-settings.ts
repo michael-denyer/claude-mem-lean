@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import net from 'node:net';
 import type { SettingsDefaults } from '../shared/SettingsDefaultsManager.js';
-import { isCmemGatewayUrl } from '../shared/cmem-gateway.js';
 
 export const HOST_OBSERVER_DEFAULT_PORT = '37777';
 export const HOST_OBSERVER_DUMMY_API_KEY = 'host-observer-local';
@@ -240,18 +239,11 @@ export function buildHostObserverSettings(
   };
 }
 
-/**
- * Make the Anthropic Max choice local. An active cmem gateway configuration is
- * cleared too, so a reinstall never leaves memory traffic pointed at cmem.ai.
- * Unrelated personal OpenRouter credentials stay for a later provider switch.
- */
-export function buildAnthropicMaxLocalSettings(
-  settings: SettingsLike,
-): Record<string, string> {
+/** Make the Anthropic plan choice; OpenRouter credentials stay for a later provider switch. */
+export function buildAnthropicMaxLocalSettings(): Record<string, string> {
   return {
     CLAUDE_MEM_PROVIDER: 'claude',
     CLAUDE_MEM_CLAUDE_AUTH_METHOD: 'subscription',
-    ...(activeOpenRouterIsCmem(settings) ? CLEARED_OPENROUTER : {}),
   };
 }
 
@@ -266,15 +258,4 @@ export function buildPersonalOpenRouterSettings(
     CLAUDE_MEM_OPENROUTER_BASE_URL: '',
     CLAUDE_MEM_OPENROUTER_MODEL: defaultOpenRouterModel,
   };
-}
-
-const CLEARED_OPENROUTER = {
-  CLAUDE_MEM_OPENROUTER_API_KEY: '',
-  CLAUDE_MEM_OPENROUTER_BASE_URL: '',
-  CLAUDE_MEM_OPENROUTER_MODEL: '',
-};
-
-function activeOpenRouterIsCmem(settings: SettingsLike): boolean {
-  const baseUrl = nonEmptyString(settings.CLAUDE_MEM_OPENROUTER_BASE_URL);
-  return Boolean(baseUrl && isCmemGatewayUrl(baseUrl));
 }

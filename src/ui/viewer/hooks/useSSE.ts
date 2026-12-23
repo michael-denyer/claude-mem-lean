@@ -4,7 +4,6 @@ import { API_ENDPOINTS } from '../constants/api';
 import { TIMING } from '../constants/timing';
 import { itemDeletedTarget } from '../utils/feed-deletion';
 import { removeSessionRows, sessionDeletedTarget, sessionRefOf, type SessionRef } from '../utils/sessions';
-import { isSyncStatus, presentSync, type SyncStatusForDisplay } from '../utils/sync-presentation';
 import { retainLiveRow } from '../utils/live-cache';
 
 export interface MemoryChange { kinds?: string[]; projects?: string[]; reconnect?: boolean }
@@ -56,7 +55,7 @@ export function useSSE(handlers: StreamHandlers) {
   const [projects, setProjects] = useState<string[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
-  const [syncStatus, setSyncStatus] = useState(() => presentSync(null, null, performance.now()));
+  const [streamSupportsMemorySearch, setStreamSupportsMemorySearch] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const handlersRef = useRef(handlers);
@@ -122,27 +121,15 @@ export function useSSE(handlers: StreamHandlers) {
     let closed = false;
     let processingVersion = 0;
     let statusRequest: AbortController | null = null;
-    const syncEvidence: { value: SyncStatusForDisplay | null; receivedAt: number | null } = { value: null, receivedAt: null };
-    const refreshSync = () => {
-      const next = presentSync(syncEvidence.value, syncEvidence.receivedAt, performance.now());
-      setSyncStatus(previous => previous.state === next.state && previous.label === next.label && previous.detail === next.detail ? previous : next);
-    };
-    const acceptSync = (value: unknown) => {
-      if (!isSyncStatus(value) || (syncEvidence.value && JSON.stringify(value) === JSON.stringify(syncEvidence.value))) return;
-      syncEvidence.value = value;
-      syncEvidence.receivedAt = performance.now();
-      refreshSync();
-    };
-
-    // A quiet or disconnected stream can leave an old queue count on screen.
-    // Reconcile with the worker, but never overwrite a newer stream event.
+    // Recover on connection/lifecycle events. Queue mutations push status
+    // through SSE; a quiet connected stream does not need periodic reads.
+    // Never overwrite a newer stream event.
     const refreshProcessingStatus = async () => {
       if (closed || document.visibilityState === 'hidden' || statusRequest) return;
       const controller = new AbortController();
       statusRequest = controller;
       const version = processingVersion;
-      // 10 s bounds a hung request below the 15 s reconcile interval, so one
-      // stuck fetch cannot hold the single in-flight slot past the next tick.
+      // Bound a hung catch-up request so a future lifecycle event can recover.
       const timeout = setTimeout(() => controller.abort(), 10000);
       try {
         const response = await fetch('/api/processing-status', { cache: 'no-store', signal: controller.signal });
@@ -212,11 +199,7 @@ export function useSSE(handlers: StreamHandlers) {
             projectRequestRef.current?.abort();
             projectRequestRef.current = null;
             setProjects(data.projects || []);
-            acceptSync(data.sync);
-            break;
-
-          case 'sync_status':
-            acceptSync(data.sync);
+            setStreamSupportsMemorySearch(data.capabilities?.memorySearch === true);
             break;
 
           case 'data_changed': {
@@ -280,11 +263,6 @@ export function useSSE(handlers: StreamHandlers) {
 
     connect();
     void refreshProcessingStatus();
-    // 15 s matches the heartbeat cadence of the worker's other event stream
-    // (WorkViewRoutes sends one every 15 s): one cheap status read per beat
-    // while visible; hidden tabs skip it (see refreshProcessingStatus).
-    const statusInterval = setInterval(refreshProcessingStatus, 15000);
-    const syncClock = setInterval(refreshSync, 1000);
     window.addEventListener('focus', refreshProcessingStatus);
     document.addEventListener('visibilitychange', refreshProcessingStatus);
 
@@ -292,8 +270,6 @@ export function useSSE(handlers: StreamHandlers) {
       closed = true;
       mountedRef.current = false;
       projectRequestRef.current?.abort();
-      clearInterval(statusInterval);
-      clearInterval(syncClock);
       statusRequest?.abort();
       window.removeEventListener('focus', refreshProcessingStatus);
       document.removeEventListener('visibilitychange', refreshProcessingStatus);
@@ -313,7 +289,7 @@ export function useSSE(handlers: StreamHandlers) {
     projects,
     isProcessing,
     isConnected,
-    syncStatus,
+    streamSupportsMemorySearch,
     captureLiveVersion,
     clearLiveThrough,
     refreshProjects,

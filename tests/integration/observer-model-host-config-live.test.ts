@@ -192,7 +192,7 @@ function harness(opts: HarnessOptions = {}) {
   const store = new SessionStore(':memory:');
   stores.push(store);
   const sessionDbId = store.createSDKSession('host-observer-live', 'acme/api', 'anchored user turn');
-  const db = { getSessionStore: () => store, getChromaSync: () => null, getCloudSync: () => null } as never;
+  const db = { getSessionStore: () => store, getCloudSync: () => null } as never;
 
   // One queued observation carrying cwd, so runMessageLoop resolves the host
   // config via configForSession(session, { cwd }) and the wire model is real.
@@ -269,7 +269,7 @@ function harness(opts: HarnessOptions = {}) {
       ensureGeneratorRunning,
       maybeSelfHealStaleClaudeSpawn: () => false,
     } as unknown as GeneratorRunnerDependencies;
-    await startGeneratorWithProvider(session, 'openai-compatible', 'host-observer-live-test', null, null, deps);
+    await startGeneratorWithProvider(session, 'openai-compatible', 'host-observer-live-test', null, deps);
     // startGeneratorWithProvider assigns and detaches the promise; its catch
     // (which books the failure) and finally (which handles the exit) live on
     // that promise, so the test must await it.

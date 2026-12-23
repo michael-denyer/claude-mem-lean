@@ -368,7 +368,8 @@ describe('ModeManager user modes', () => {
 describe('chill combined with each bundled language', () => {
   const languages = readdirSync(path.join(projectRoot, 'plugin/modes'))
     .map(file => /^code--(.+)\.json$/.exec(file)?.[1])
-    .filter((id): id is string => id !== undefined && id !== 'chill')
+    // code--gstack is a recording mode like chill, not an output language.
+    .filter((id): id is string => id !== undefined && id !== 'chill' && id !== 'gstack')
     .sort();
 
   afterAll(() => {
@@ -397,30 +398,6 @@ describe('chill combined with each bundled language', () => {
 });
 
 describe('mode content validation', () => {
-  it('lets the installer inherit bundled code despite a stale user code.json', () => {
-    const dataDir = makeTempDir();
-    writeMode(dataDir, 'code', staleCodeMode());
-    const draftPath = writeMode(dataDir, 'code--installer-test', { name: 'Installer test' });
-    const result = spawnSync('node', [
-      path.join(projectRoot, 'plugin/skills/mode-creator/scripts/install-mode.mjs'),
-      '--mode', draftPath, '--dry-run',
-    ], {
-      cwd: projectRoot,
-      env: { ...process.env, CLAUDE_MEM_DATA_DIR: dataDir },
-      encoding: 'utf8',
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout).modeId).toBe('code--installer-test');
-  });
-
-  it('keeps the standalone installer prompt list in sync with the domain list', () => {
-    const installer = readFileSync(path.join(projectRoot, 'plugin/skills/mode-creator/scripts/install-mode.mjs'), 'utf8');
-    const requiredPrompts = installer.match(/const REQUIRED_PROMPTS = \[([\s\S]*?)\];/);
-    expect(requiredPrompts).not.toBeNull();
-    const installerKeys = [...requiredPrompts![1].matchAll(/'([^']+)'/g)].map(match => match[1]);
-    expect([...REQUIRED_PROMPT_KEYS].sort()).toEqual(installerKeys.sort());
-  });
-
   it('accepts the bundled mode and its intentionally empty format examples', () => {
     const mode = bundledMode();
     mode.prompts.format_examples = '';

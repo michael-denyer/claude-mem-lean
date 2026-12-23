@@ -7,13 +7,11 @@ import {
   transportResumeDelayMs,
   MAX_TRANSPORT_RESUME_BASE_DELAY_MS,
 } from '../../../../src/services/worker/SessionManager.js';
-import { MAX_UNATTENDED_GATEWAY_RESUMES } from '../../../../src/services/worker/session/response-pacer.js';
 import { handleGeneratorExit } from '../../../../src/services/worker/session/GeneratorExitHandler.js';
 import { startGeneratorWithProvider } from '../../../../src/services/worker/session/GeneratorRunner.js';
 import { ClassifiedProviderError } from '../../../../src/services/worker/provider-errors.js';
 import { resolveLlmTimeoutMs, withRetry } from '../../../../src/services/worker/retry.js';
 import { getQuotaCooldown, resetQuotaCooldownsForTesting } from '../../../../src/shared/quota-cooldown.js';
-import { clearProFallback } from '../../../../src/shared/cmem-gateway.js';
 import { getDependencyStatus, resetDependencyStatusesForTesting } from '../../../../src/shared/dependency-health.js';
 import * as realProviderDispatch from '../../../../src/services/worker/provider-dispatch.js';
 import * as realProcessRegistry from '../../../../src/supervisor/process-registry.js';
@@ -22,7 +20,7 @@ const providerDispatchSnapshot = { ...realProviderDispatch };
 const processRegistrySnapshot = { ...realProcessRegistry };
 mock.module('../../../../src/services/worker/provider-dispatch.js', () => ({
   ...providerDispatchSnapshot,
-  selectProviderForGenerator: () => ({ provider: 'openrouter', gatewayProbeClaimId: null }),
+  selectProviderForGenerator: () => ({ provider: 'openrouter' }),
   getSelectedProvider: () => 'openrouter',
 }));
 
@@ -219,288 +217,6 @@ describe('deadline-paused observer resumes without a new hook (#4204)', () => {
     expect(harness.buffer.getPendingCount(harness.session.sessionDbId)).toBe(0);
   });
 
-  describe('unattended resume cap on the cmem gateway (plan tokens)', () => {
-    const GATEWAY_ENV_KEYS = [
-      'CLAUDE_MEM_PROVIDER', 'CLAUDE_MEM_OPENROUTER_BASE_URL', 'CMEM_PRO_ORIGIN', 'CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER',
-    ] as const;
-    let savedEnv: Record<string, string | undefined>;
-
-    beforeEach(() => {
-      savedEnv = {};
-      for (const key of GATEWAY_ENV_KEYS) {
-        savedEnv[key] = process.env[key];
-        delete process.env[key];
-      }
-    });
-
-    afterEach(() => {
-      for (const key of GATEWAY_ENV_KEYS) {
-        if (savedEnv[key] === undefined) delete process.env[key];
-        else process.env[key] = savedEnv[key];
-      }
-    });
-
-    it('stops re-arming after the cap on the gateway; a hook-driven start still drains the work', async () => {
-      // Settings apply env overrides last, so this pins memory on the gateway.
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
-      const harness = makeHarness(MAX_UNATTENDED_GATEWAY_RESUMES + 1);
-      await harness.startInitial();
-
-      for (let index = 0; index < MAX_UNATTENDED_GATEWAY_RESUMES; index++) {
-        expect(scheduled).toHaveLength(index + 1);
-        await harness.fireResume(index);
-      }
-
-      // The initial run and every unattended probe hit the deadline; no
-      // further timer is armed, and the work stays buffered, not dropped.
-      expect(harness.stats().starts).toBe(MAX_UNATTENDED_GATEWAY_RESUMES + 1);
-      expect(scheduled).toHaveLength(MAX_UNATTENDED_GATEWAY_RESUMES);
-      expect(harness.buffer.getPendingCount(harness.session.sessionDbId)).toBe(1);
-      expect(harness.sessionManager.getSession(harness.session.sessionDbId)).toBe(harness.session);
-      expect(harness.stats().finalizeCalls).toBe(0);
-
-      // Real user activity (the next hook) still drains the buffer.
-      await harness.routes.ensureGeneratorRunning(harness.session.sessionDbId, 'observation');
-      await harness.session.generatorPromise;
-      expect(harness.stats().processedId).toBe(harness.messageId);
-      expect(harness.stats().confirmedCount).toBe(1);
-      expect(harness.buffer.getPendingCount(harness.session.sessionDbId)).toBe(0);
-    });
-
-    // One run that pauses the way an OpenAI-compatible provider does on a
-    // classified error: label the pause, abort, and rethrow.
-    async function runPausedGeneration(
-      harness: ReturnType<typeof makeHarness>,
-      abortReason: string,
-      error: ClassifiedProviderError,
-    ): Promise<void> {
-      await startGeneratorWithProvider(harness.session, 'openrouter', 'observation', null, null, {
-        sessionManager: harness.sessionManager,
-        sdkAgent: {} as any,
-        geminiAgent: {} as any,
-        openRouterAgent: {
-          startSession: async (current: ActiveSession) => {
-            current.abortReason = abortReason;
-            current.abortController.abort();
-            throw error;
-          },
-        } as any,
-        workerService: {} as any,
-        completionHandler: { finalizeSession: async () => {} } as any,
-        ensureGeneratorRunning: (id, source) => harness.routes.ensureGeneratorRunning(id, source),
-        maybeSelfHealStaleClaudeSpawn: () => false,
-      });
-      await harness.session.generatorPromise;
-    }
-
-    function cancelScheduledResume(session: ActiveSession): void {
-      clearTimeout(session.scheduledResumeTimer);
-      session.scheduledResumeTimer = undefined;
-    }
-
-    it('shares one budget between transport and rate-limit resumes; spent, the breaker takes over', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
-      const harness = makeHarness(MAX_UNATTENDED_GATEWAY_RESUMES + 5);
-      const rateLimited = () => new ClassifiedProviderError('Rate limited by the gateway', {
-        kind: 'rate_limit',
-        retryAfterMs: 60_000,
-      });
-      await harness.startInitial();
-      await harness.fireResume(0);
-      // Two unattended transport resumes are already scheduled...
-      expect(scheduled).toHaveLength(2);
-      expect(harness.session.consecutiveUnattendedGatewayResumes).toBe(2);
-
-      // ...so one Retry-After resume still fits the budget,
-      await runPausedGeneration(harness, 'rate_limit:rate_limit', rateLimited());
-      expect(harness.session.scheduledResumeTimer).toBeDefined();
-      expect(getQuotaCooldown('openrouter')).toBeNull();
-      cancelScheduledResume(harness.session);
-
-      // ...and the next does not: nothing is scheduled, and the breaker
-      // withholds requests instead, as when the rate-limit resumes run out.
-      await runPausedGeneration(harness, 'rate_limit:rate_limit', rateLimited());
-      expect(harness.session.scheduledResumeTimer).toBeUndefined();
-      expect(getQuotaCooldown('openrouter')?.window).toBe('rate_limit');
-      // Nothing buffered was dropped.
-      expect(harness.buffer.getPendingCount(harness.session.sessionDbId)).toBe(1);
-      expect(harness.stats().finalizeCalls).toBe(0);
-    });
-
-    it('a cmem allowance refusal discards the buffered work; the move to the Anthropic plan sends none of it', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
-      const harness = makeHarness(0);
-      const sessionDbId = harness.session.sessionDbId;
-      const allowanceSpent = () => new ClassifiedProviderError('Your memory allowance is used up', {
-        kind: 'quota_exhausted',
-        code: 'allowance_exhausted',
-      });
-      try {
-        await runPausedGeneration(harness, 'quota:quota_exhausted', allowanceSpent());
-        expect(harness.buffer.getPendingCount(sessionDbId)).toBe(0);
-        expect(harness.session.pausedReason).toBe('quota');
-        expect(harness.sessionManager.getSession(sessionDbId)).toBe(harness.session);
-
-        // Any unattended resume the fallback scheduled finds nothing to send.
-        await new Promise<void>(resolve => realSetTimeout(resolve, 5));
-        expect(harness.stats().starts).toBe(0);
-        expect(harness.sessionManager.getResumableSessionIds()).toEqual([]);
-
-        // The next captured event starts fresh work normally.
-        const freshId = harness.captureFreshWork();
-        await harness.routes.ensureGeneratorRunning(sessionDbId, 'observation');
-        await harness.session.generatorPromise;
-        expect(harness.stats().starts).toBe(1);
-        expect(harness.stats().processedId).toBe(freshId);
-      } finally {
-        cancelScheduledResume(harness.session);
-        clearProFallback();
-      }
-    });
-
-    it('keeps the periodic sweep off a session whose unattended gateway resumes are spent', () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
-      const harness = makeHarness(0);
-      const sessionDbId = harness.session.sessionDbId;
-      // A rate limit keeps its buffered work for the sweep; quota/auth discard it.
-      harness.session.pausedReason = 'rate_limit';
-      expect(harness.sessionManager.getResumableSessionIds()).toEqual([sessionDbId]);
-
-      harness.session.consecutiveUnattendedGatewayResumes = MAX_UNATTENDED_GATEWAY_RESUMES;
-      expect(harness.sessionManager.getResumableSessionIds()).toEqual([]);
-      // The operator's explicit retry is not unattended.
-      expect(harness.sessionManager.getResumableSessionIds(true)).toEqual([sessionDbId]);
-
-      // Off the gateway the budget does not apply.
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-      expect(harness.sessionManager.getResumableSessionIds()).toEqual([sessionDbId]);
-    });
-  });
-
-  describe('unattended resume cap with CLAUDE_MEM_PROVIDER_BY_SOURCE', () => {
-    const GATEWAY_URL = 'https://cmem.ai/api/inference/v1';
-    const ENV_KEYS = [
-      'CLAUDE_MEM_PROVIDER', 'CLAUDE_MEM_OPENROUTER_BASE_URL', 'CMEM_PRO_ORIGIN', 'CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER',
-      'CLAUDE_MEM_PROVIDER_BY_SOURCE', 'CLAUDE_MEM_OPENROUTER_API_KEY', 'CLAUDE_MEM_GEMINI_API_KEY',
-    ] as const;
-    let savedEnv: Record<string, string | undefined>;
-
-    beforeEach(() => {
-      savedEnv = {};
-      for (const key of ENV_KEYS) {
-        savedEnv[key] = process.env[key];
-        delete process.env[key];
-      }
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = GATEWAY_URL;
-      process.env.CLAUDE_MEM_OPENROUTER_API_KEY = 'cm_pro_test';
-      process.env.CLAUDE_MEM_GEMINI_API_KEY = '';
-      // Off, so a rate limit takes the Retry-After path rather than moving the work.
-      process.env.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER = 'off';
-    });
-
-    afterEach(() => {
-      for (const key of ENV_KEYS) {
-        if (savedEnv[key] === undefined) delete process.env[key];
-        else process.env[key] = savedEnv[key];
-      }
-    });
-
-    /** Whether each of the three unattended paths would resume a session whose budget is spent. */
-    async function spentSessionResumes(platformSource: string) {
-      const harness = makeHarness(0);
-      const sessionDbId = harness.session.sessionDbId;
-      harness.session.platformSource = platformSource;
-      harness.session.pausedReason = 'rate_limit';
-      harness.session.consecutiveUnattendedGatewayResumes = MAX_UNATTENDED_GATEWAY_RESUMES;
-      const sweep = harness.sessionManager.getResumableSessionIds().includes(sessionDbId);
-
-      harness.sessionManager.scheduleTransportResume(sessionDbId);
-      const transport = scheduled.length > 0;
-      harness.sessionManager.clearTransportResume(sessionDbId);
-
-      await startGeneratorWithProvider(harness.session, 'openrouter', 'observation', null, null, {
-        sessionManager: harness.sessionManager,
-        sdkAgent: {} as any,
-        geminiAgent: {} as any,
-        openRouterAgent: {
-          startSession: async (current: ActiveSession) => {
-            current.abortReason = 'rate_limit:rate_limit';
-            current.abortController.abort();
-            throw new ClassifiedProviderError('Rate limited', { kind: 'rate_limit', retryAfterMs: 60_000 });
-          },
-        } as any,
-        workerService: {} as any,
-        completionHandler: { finalizeSession: async () => {} } as any,
-        ensureGeneratorRunning: (id, source) => harness.routes.ensureGeneratorRunning(id, source),
-        maybeSelfHealStaleClaudeSpawn: () => false,
-      });
-      await harness.session.generatorPromise;
-      const rateLimit = harness.session.scheduledResumeTimer !== undefined;
-      clearTimeout(harness.session.scheduledResumeTimer);
-      harness.session.scheduledResumeTimer = undefined;
-      return { sweep, transport, rateLimit };
-    }
-
-    it.each([
-      {
-        name: 'caps unattended resumes when the gateway serves as the opt-in quota fallback',
-        provider: 'gemini', baseUrl: GATEWAY_URL, fallback: 'openrouter',
-        expected: { sweep: false, transport: false },
-      },
-      {
-        name: 'keeps resuming a user-owned OpenRouter key past the gateway cap',
-        provider: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', fallback: 'off',
-        expected: { sweep: true, transport: true, rateLimit: true },
-      },
-    ])('$name', async ({ provider, baseUrl, fallback, expected }) => {
-      process.env.CLAUDE_MEM_PROVIDER = provider;
-      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = baseUrl;
-      process.env.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER = fallback;
-      expect(await spentSessionResumes('claude')).toMatchObject(expected);
-    });
-
-    it('keeps resuming a session mapped off a global gateway, which never spends its budget', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_PROVIDER_BY_SOURCE = '{"codex":"codex"}';
-      expect(await spentSessionResumes('codex')).toEqual({ sweep: true, transport: true, rateLimit: true });
-    });
-
-    it('still caps the sessions that stay on the global gateway', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_PROVIDER_BY_SOURCE = '{"codex":"codex"}';
-      expect(await spentSessionResumes('claude')).toEqual({ sweep: false, transport: false, rateLimit: false });
-    });
-
-    it('caps a session mapped onto the gateway though the global provider is not on it', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'claude';
-      process.env.CLAUDE_MEM_PROVIDER_BY_SOURCE = '{"codex":"openrouter"}';
-      expect(await spentSessionResumes('codex')).toEqual({ sweep: false, transport: false, rateLimit: false });
-    });
-
-    it('does not cap a session the gateway cannot reach when only another source is mapped onto it', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'claude';
-      process.env.CLAUDE_MEM_PROVIDER_BY_SOURCE = '{"codex":"openrouter"}';
-      expect(await spentSessionResumes('claude')).toEqual({ sweep: true, transport: true, rateLimit: true });
-    });
-
-    it('caps a session whose mapped provider is not configured, because dispatch sends it to the global gateway', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'openrouter';
-      process.env.CLAUDE_MEM_PROVIDER_BY_SOURCE = '{"codex":"gemini"}';
-      expect(await spentSessionResumes('codex')).toEqual({ sweep: false, transport: false, rateLimit: false });
-    });
-
-    it('caps a mapped session whose quota fallback is the gateway', async () => {
-      process.env.CLAUDE_MEM_PROVIDER = 'claude';
-      process.env.CLAUDE_MEM_PROVIDER_BY_SOURCE = '{"codex":"codex"}';
-      process.env.CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER = 'openrouter';
-      expect(await spentSessionResumes('codex')).toMatchObject({ sweep: false, transport: false });
-    });
-  });
-
   describe('which pauses resume on the transport backoff', () => {
     function exitWith(reason: string) {
       const calls: string[] = [];
@@ -670,7 +386,7 @@ describe('deadline-paused observer resumes without a new hook (#4204)', () => {
     await harness.startInitial();
     let failSetup!: (error: Error) => void;
     const setupRun = new Promise<void>((_resolve, reject) => { failSetup = reject; });
-    await startGeneratorWithProvider(harness.session, 'claude', 'observation', null, null, {
+    await startGeneratorWithProvider(harness.session, 'claude', 'observation', null, {
       sessionManager: harness.sessionManager,
       sdkAgent: { startSession: () => setupRun } as any,
       geminiAgent: {} as any,

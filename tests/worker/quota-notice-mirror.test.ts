@@ -33,12 +33,10 @@ const ENV_KEYS = [
   'CLAUDE_MEM_OPENAI_COMPAT_MODEL',
   'CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION',
   'CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_HOST',
-  'CLAUDE_MEM_PRO_FALLBACK_AT',
   'CLAUDE_MEM_TIER_ROUTING_ENABLED',
   'CLAUDE_MEM_ENV_FILE',
   'CLAUDE_MEM_CLAUDE_CONFIG_DIR',
   'CLAUDE_CODE_OAUTH_TOKEN',
-  'CMEM_PRO_ORIGIN',
 ] as const;
 
 describe('quota notice from the persisted dispatch mirror', () => {
@@ -60,8 +58,8 @@ describe('quota notice from the persisted dispatch mirror', () => {
     Object.assign(process.env, {
       TZ: 'America/Los_Angeles',
       CLAUDE_MEM_PROVIDER: 'openrouter',
-      CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_0123456789abcdef01234567',
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
+      CLAUDE_MEM_OPENROUTER_API_KEY: 'sk-or-test-key',
+      CLAUDE_MEM_OPENROUTER_BASE_URL: '',
       CLAUDE_MEM_GEMINI_API_KEY: 'gemini-test-key',
       CLAUDE_MEM_TIER_ROUTING_ENABLED: 'false',
       CLAUDE_MEM_ENV_FILE: join(credentialDir, '.env'),
@@ -95,15 +93,15 @@ describe('quota notice from the persisted dispatch mirror', () => {
     rmSync(credentialDir, { recursive: true, force: true });
   });
 
-  it('reports the default Claude backup during the 8:15 PM cmem.ai outage, rounded up to 8:17 PM', () => {
+  it('reports the default Claude backup during the 8:15 PM OpenRouter outage, rounded up to 8:17 PM', () => {
     recordQuotaExhausted('openrouter', 'upstream 503', 'unavailable');
 
     const health = readObserverHealth()!;
     expect(getSelectedProvider()).toBe('claude');
     expect(health.quotaCooldown?.notice?.holds[0]).toMatchObject({
-      role: 'main', displayName: 'cmem.ai', reason: { kind: 'unavailable' },
+      role: 'main', displayName: 'OpenRouter', reason: { kind: 'unavailable' },
     });
-    expect(renderObserverQuotaCooldownNotice(health)).toBe("ℹ️ claude-mem is using your Claude plan to save memories because cmem.ai isn't available. It switches back on its own and tries cmem.ai again at 8:17 PM. Nothing to do. (To stop using your Claude plan as a backup, set CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER=off.)");
+    expect(renderObserverQuotaCooldownNotice(health)).toBe("ℹ️ claude-mem is using your Claude plan to save memories because OpenRouter isn't available. It switches back on its own and tries OpenRouter again at 8:17 PM. Nothing to do. (To stop using your Claude plan as a backup, set CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER=off.)");
   });
 
   it('offers the opt-out when the backup setting is absent, but not when Claude was explicitly chosen', () => {
@@ -116,7 +114,7 @@ describe('quota notice from the persisted dispatch mirror', () => {
     expect(renderObserverQuotaCooldownNotice(readObserverHealth()!)).not.toContain('CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER=off');
   });
 
-  it('stays silent when Claude is held at 99% of the weekly limit and cmem.ai is saving memories', () => {
+  it('stays silent when Claude is held at 99% of the weekly limit and OpenRouter is saving memories', () => {
     recordQuotaExhausted('claude', 'weekly reserve guard', 'seven_day', NOW, undefined, 'subscription', {
       kind: 'limit_guard', window: 'seven_day', usagePercent: 99, thresholdPercent: 93,
     });
@@ -126,27 +124,6 @@ describe('quota notice from the persisted dispatch mirror', () => {
     expect(health.quotaCooldown?.servingProvider).toBe('openrouter');
     expect(health.quotaCooldown?.notice?.holds[0]?.role).toBe('backup');
     expect(renderObserverQuotaCooldownNotice(health)).toBe('');
-  });
-
-  it('says saving stopped when cmem.ai switched to Claude via its trial-expiry fallback and Claude is then held', () => {
-    // Greptile P1 on #5134: only a backup hold exists here, but the backup is
-    // the provider doing the work, so a silent notice would hide the outage.
-    Object.assign(process.env, {
-      CLAUDE_MEM_PRO_FALLBACK_AT: new Date(NOW - 60_000).toISOString(),
-      CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER: 'gemini',
-      CLAUDE_MEM_GEMINI_API_KEY: '',
-    });
-    recordQuotaExhausted('claude', 'weekly reserve guard', 'seven_day', undefined, undefined, 'subscription', {
-      kind: 'limit_guard', window: 'seven_day', usagePercent: 99, thresholdPercent: 93,
-    });
-
-    const health = readObserverHealth()!;
-    expect(health.quotaCooldown?.servingProvider).toBeUndefined();
-    expect(health.quotaCooldown?.notice?.holds.map(hold => [hold.provider, hold.role])).toEqual([['claude', 'backup']]);
-    const notice = renderObserverQuotaCooldownNotice(health);
-    expect(notice.startsWith("⚠️ claude-mem has paused saving memories because you've used 99% of your weekly Claude limit")).toBe(true);
-    expect(notice).toContain("Activity during the pause isn't saved");
-    expect(observerHealthWarning()).toContain('⚠️ claude-mem has paused saving memories');
   });
 
   it('keeps the notice role-free when sessions route to different providers', () => {
@@ -173,7 +150,7 @@ describe('quota notice from the persisted dispatch mirror', () => {
     expect(health.quotaCooldown?.provider).toBe('claude');
     expect(health.quotaCooldown?.notice?.holds.map(hold => hold.role)).toEqual(['main', 'backup']);
     expect(health.quotaCooldown?.until).toBeGreaterThan(NOW + 90_000);
-    expect(renderObserverQuotaCooldownNotice(health)).toBe("⚠️ claude-mem has paused saving memories because cmem.ai isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:17 PM, when it tries again. You don't need to do anything, and restarting won't change it.\n" + MODEL_LINE);
+    expect(renderObserverQuotaCooldownNotice(health)).toBe("⚠️ claude-mem has paused saving memories because OpenRouter isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:17 PM, when it tries again. You don't need to do anything, and restarting won't change it.\n" + MODEL_LINE);
   });
 
   it('keeps a live Gemini notice visible when the longer Claude hold belongs to another account', () => {
@@ -212,7 +189,6 @@ describe('quota notice from the persisted dispatch mirror', () => {
   });
 
   it.each([
-    ['https://cmem.ai/api/inference/v1', 'cm_pro_0123456789abcdef01234567', 'cmem.ai'],
     ['https://openrouter.ai/api/v1', 'sk-or-test-key', 'OpenRouter'],
   ])('names %s when a non-Claude backup is serving', (baseUrl, apiKey, name) => {
     Object.assign(process.env, {

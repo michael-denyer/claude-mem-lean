@@ -14,10 +14,10 @@ Only the latest released version of `claude-mem` receives security updates. Plea
 If you discover a security vulnerability in claude-mem, please report it by:
 
 1. **DO NOT** create a public GitHub issue, pull request, or discussion
-2. Email **alex@cmem.ai** with details, OR use GitHub's "Report a vulnerability" button under the Security tab to open a private security advisory
+2. Open a private security advisory on [the upstream project](https://github.com/thedotmack/claude-mem/security/advisories/new), which this fork is built from
 3. Include steps to reproduce, impact assessment, affected version(s), and suggested fixes if possible
 
-**Scope:** This policy covers the `claude-mem` plugin and its bundled components (hooks, worker service, SQLite/Chroma sync, viewer UI, search/planning skills). Issues in upstream dependencies should be reported to those projects directly, but feel free to flag them to us as well.
+**Scope:** This policy covers the `claude-mem` plugin and its bundled components (hooks, worker service, SQLite storage and indexing, viewer UI, search/planning skills). Issues in upstream dependencies should be reported to those projects directly, but feel free to flag them to us as well.
 
 We take security seriously, will acknowledge valid reports within 48 hours, and aim to ship a fix in the next release.
 
@@ -62,10 +62,10 @@ All user-controlled inputs are validated using whitelists and strict patterns:
 
 Claude-mem includes dual-tag system for content privacy:
 
-- `<private>content</private>` - User-level privacy (prevents storage)
+- `<private>content</private>` - User-level privacy (keeps content out of automatic capture)
 - `<claude-mem-context>content</claude-mem-context>` - System-level tag (prevents recursive storage)
 
-Tags are stripped at the hook layer before data reaches worker/database.
+Automatic capture strips these tags at the hook layer before captured data reaches the worker or database. On the local worker (the default runtime), explicit saves keep the text as sent, including `<private>` blocks; the server runtime strips the tags from explicitly saved memory items.
 
 ## Security Audit History
 
@@ -150,24 +150,24 @@ We regularly audit dependencies for vulnerabilities:
 Claude-mem stores data locally in `~/.claude-mem/`:
 
 - **Database:** SQLite3 at `~/.claude-mem/claude-mem.db`
-- **Vector Store:** Chroma at `~/.claude-mem/chroma/`
+- **Vector index:** `search_vectors` in the local SQLite database
 - **Logs:** `~/.claude-mem/logs/`
 - **Settings:** `~/.claude-mem/settings.json`
 
 All claude-mem state files (database, vector store, logs, settings, supervisor and PID files) are written to the local user directory. Local storage does not mean that no data leaves the device:
 
-- **No telemetry or cloud sync:** This build sends no usage analytics or error reports, and syncs no memory to a claude-mem service. Prompts reach cmem.ai only if you set a provider's base URL to it.
+- **No telemetry or cloud sync:** This build sends no usage analytics or error reports, and syncs no memory anywhere.
 
 Claude-mem also invokes upstream model providers and optional integrations to do its work, so observation/transcript/prompt content can leave the machine through these channels:
 
 - **Claude Agent SDK** (default summarization/observation path): sends prompts and transcript context to Anthropic's API.
 - **Alternate providers** (`gemini`, `openrouter`): when configured, send the same context to those providers instead.
-- **`openai-compatible` provider**: when configured, sends the same context to whatever OpenAI-compatible endpoint `CLAUDE_MEM_OPENAI_COMPAT_PRESET` / `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL` names — a third-party host (NVIDIA NIM, DeepSeek, Groq, Together) or a server on your own machine (Ollama, LM Studio, vLLM). Unlike the OpenRouter path it sends no attribution headers, and it never reuses the OpenRouter or cmem.ai gateway credential.
-- **Chroma MCP / `chroma-mcp`**: when enabled, computes embeddings via the configured embedding backend, which may be a remote API depending on the user's chroma-mcp configuration.
+- **`openai-compatible` provider**: when configured, sends the same context to whatever OpenAI-compatible endpoint `CLAUDE_MEM_OPENAI_COMPAT_PRESET` / `CLAUDE_MEM_OPENAI_COMPAT_BASE_URL` names — a third-party host (NVIDIA NIM, DeepSeek, Groq, Together) or a server on your own machine (Ollama, LM Studio, vLLM). It never reuses the OpenRouter credential.
+- **Search model:** the worker downloads the model and embeds stored memories locally.
 - **OAuth / keychain reads**: claude-mem reads the Claude Code OAuth token from the platform-native credential store at spawn time. The token is injected into worker subprocesses but is not transmitted by claude-mem.
 - **GitHub releases / npm registry**: version-check and self-update flows fetch metadata from public registries.
 
-Review your provider/Chroma configuration in `~/.claude-mem/settings.json` and `~/.claude-mem/.env` before sending sensitive content. Use `<private>...</private>` tags to keep specific content out of the local store.
+Review your provider configuration in `~/.claude-mem/settings.json` and `~/.claude-mem/.env` before sending sensitive content. Use `<private>...</private>` tags to keep captured prompts, tool inputs and tool results out of the local store. On the local worker, explicit saves keep the text as sent; do not rely on the tags to redact a saved note.
 
 ## Permissions
 
@@ -199,8 +199,7 @@ Security patches are released as soon as possible after discovery. Users should:
 For security-related questions (non-vulnerabilities), please:
 
 1. Review code comments in security-critical files
-2. Open a GitHub Discussion (not an Issue) for general security questions
-3. For sensitive questions, email **alex@cmem.ai**
+2. Open a private security advisory on the upstream project
 
 ---
 

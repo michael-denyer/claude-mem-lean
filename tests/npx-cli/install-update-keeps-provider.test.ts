@@ -19,10 +19,10 @@ import { createInstallSummary, InstallAbortError } from '../../src/npx-cli/insta
 // R4-8: a rotation pool with the single key left empty (#3941, documented)
 // aborted the update.
 
-const ACCOUNT_SETTINGS = {
-  CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-  CLAUDE_MEM_OPENROUTER_API_KEY: 'cm_pro_0123456789abcdef01234567',
-  CLAUDE_MEM_OPENROUTER_MODEL: 'cmem-observer',
+const ENDPOINT_SETTINGS = {
+  CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://gateway.example/v1',
+  CLAUDE_MEM_OPENROUTER_API_KEY: 'saved-endpoint-key',
+  CLAUDE_MEM_OPENROUTER_MODEL: 'saved-model',
 };
 
 const ENV_KEYS = [
@@ -74,7 +74,7 @@ describe('npx claude-mem update keeps the configured provider', () => {
 
   it('keeps openai-compatible and leaves the account, gateway and sync settings untouched', async () => {
     const before = writeSettings({
-      ...ACCOUNT_SETTINGS,
+      ...ENDPOINT_SETTINGS,
       CLAUDE_MEM_PROVIDER: 'openai-compatible',
       CLAUDE_MEM_OPENAI_COMPAT_PRESET: 'nvidia-nim',
       CLAUDE_MEM_OPENAI_COMPAT_API_KEY: 'nvapi-test',
@@ -101,7 +101,7 @@ describe('npx claude-mem update keeps the configured provider', () => {
   });
 
   it('keeps a gateway account untouched', async () => {
-    const before = writeSettings({ ...ACCOUNT_SETTINGS, CLAUDE_MEM_PROVIDER: 'openrouter' });
+    const before = writeSettings({ ...ENDPOINT_SETTINGS, CLAUDE_MEM_PROVIDER: 'openrouter' });
 
     const { provider } = await runUpdateProviderStep();
 
@@ -110,7 +110,7 @@ describe('npx claude-mem update keeps the configured provider', () => {
   });
 
   it('keeps codex, which signs in with its own login', async () => {
-    writeSettings({ ...ACCOUNT_SETTINGS, CLAUDE_MEM_PROVIDER: 'codex' });
+    writeSettings({ ...ENDPOINT_SETTINGS, CLAUDE_MEM_PROVIDER: 'codex' });
     expect((await runUpdateProviderStep()).provider).toBe('codex');
   });
 
@@ -119,7 +119,7 @@ describe('npx claude-mem update keeps the configured provider', () => {
     ['openrouter', 'CLAUDE_MEM_OPENROUTER_API_KEYS'],
   ] as const) {
     it(`keeps ${provider} whose keys are all in the rotation pool`, async () => {
-      const before = writeSettings({ ...ACCOUNT_SETTINGS, CLAUDE_MEM_OPENROUTER_BASE_URL: '', CLAUDE_MEM_OPENROUTER_API_KEY: '', CLAUDE_MEM_PROVIDER: provider, [poolKey]: 'key-one\nkey-two' });
+      const before = writeSettings({ ...ENDPOINT_SETTINGS, CLAUDE_MEM_OPENROUTER_BASE_URL: '', CLAUDE_MEM_OPENROUTER_API_KEY: '', CLAUDE_MEM_PROVIDER: provider, [poolKey]: 'key-one\nkey-two' });
 
       const { provider: kept } = await runUpdateProviderStep();
 
@@ -149,20 +149,8 @@ describe('npx claude-mem update keeps the configured provider', () => {
     expect(readFileSync(USER_SETTINGS_PATH, 'utf-8')).toBe(before);
   });
 
-  it('holds the gateway to its saved key: an exported key or a pool does not count', async () => {
-    writeSettings({
-      ...ACCOUNT_SETTINGS,
-      CLAUDE_MEM_PROVIDER: 'openrouter',
-      CLAUDE_MEM_OPENROUTER_API_KEY: '',
-      CLAUDE_MEM_OPENROUTER_API_KEYS: 'sk-or-v1-personal',
-    });
-    process.env.CLAUDE_MEM_OPENROUTER_API_KEY = 'sk-or-v1-exported';
-
-    await expect(runUpdateProviderStep()).rejects.toBeInstanceOf(InstallAbortError);
-  });
-
-  it('counts an exported key once an exported base URL moves off the gateway', async () => {
-    writeSettings({ ...ACCOUNT_SETTINGS, CLAUDE_MEM_PROVIDER: 'openrouter', CLAUDE_MEM_OPENROUTER_API_KEY: '' });
+  it('counts an exported key beside an exported base URL', async () => {
+    writeSettings({ ...ENDPOINT_SETTINGS, CLAUDE_MEM_PROVIDER: 'openrouter', CLAUDE_MEM_OPENROUTER_API_KEY: '' });
     process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
     process.env.CLAUDE_MEM_OPENROUTER_API_KEY = 'sk-or-v1-exported';
 

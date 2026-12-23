@@ -25,13 +25,15 @@
  */
 import { ClaudeCodePlugin } from '../shared/claude-code-plugin-identity.js';
 import { spawn, type SpawnOptions } from 'child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'fs';
 import { homedir } from 'os';
-import { basename, dirname, join, resolve } from 'path';
+import { basename, join, relative, resolve, sep } from 'path';
 import { LAUNCHER_PROTOCOL } from './launcher-protocol.js';
+import { buildCmdWrapperInvocation } from './cmd-quote.js';
 import { bunVersionHonoursBunBeBun } from './bun-be-bun-support.js';
 import { findBun } from './bun-runtime.js';
 import { expandHome } from '../shared/expand-home.js';
+import { claudePluginToggleApplies } from '../shared/claude-plugin-toggle-scope.js';
 
 const IS_WINDOWS = process.platform === 'win32';
 const STDIN_COLLECTION_TIMEOUT_MS = 5000;
@@ -90,46 +92,60 @@ function compareCacheVersionNamesDescending(leftName: string, rightName: string)
   );
 }
 
-/** Version dirs under the plugin cache, highest first, skipping Claude Code's .orphaned_at-stamped dirs. */
+function isCacheVersionName(name: string): boolean {
+  return /^[0-9]/.test(name);
+}
+
+/** Rank candidates here. Validate them alongside the environment hints below. */
 function listCacheVersionRootsDescending(cacheDirectory: string): string[] {
   try {
     return readdirSync(cacheDirectory)
-      .filter((entryName) => {
-        const firstCharacter = entryName.charAt(0);
-        return firstCharacter >= '0' && firstCharacter <= '9';
-      })
-      .map((entryName) => join(cacheDirectory, entryName))
-      .filter((versionRoot) => {
-        try {
-          return statSync(versionRoot).isDirectory() && !existsSync(join(versionRoot, '.orphaned_at'));
-        } catch {
-          return false;
-        }
-      })
-      .sort((leftRoot, rightRoot) => compareCacheVersionNamesDescending(basename(leftRoot), basename(rightRoot)));
+      .filter(isCacheVersionName)
+      .sort(compareCacheVersionNamesDescending)
+      .map((entryName) => join(cacheDirectory, entryName));
   } catch {
     return [];
   }
 }
 
+// A long-lived host can keep pointing at a retired version. Apply the cache
+// marker to the version directory even when the hint names its plugin/ child.
+// The updater also parks staged and backup copies beside each installation.
+// A separate checkout outside those managed directories owns its own files.
+function isUnavailablePluginRoot(cache: string, marketplaces: string, root: string): boolean {
+  function check(cacheDir: string, marketDir: string, candidate: string): boolean {
+    const [version] = relative(cacheDir, candidate).split(sep, 1);
+    const [market] = relative(marketDir, candidate).split(sep, 1);
+    return /^\.cm-/i.test(version) || /^\.cm-/i.test(market)
+      || (isCacheVersionName(version) && existsSync(join(cacheDir, version, '.orphaned_at')));
+  }
+  function physicalPath(directory: string): string {
+    // Either managed directory can be absent on a development install.
+    try { return realpathSync(directory); } catch { return directory; }
+  }
+  // Even a live-looking version or plugin/ child may be a symlink or junction.
+  return check(cache, marketplaces, root)
+    || check(physicalPath(cache), physicalPath(marketplaces), physicalPath(root));
+}
+
 function resolvePluginRootForLauncher(): string | null {
   const claudeConfigDirectory = resolveClaudeConfigDirectory();
-  const candidateRoots: string[] = [];
-  for (const environmentRoot of [process.env.CLAUDE_PLUGIN_ROOT, process.env.PLUGIN_ROOT]) {
-    if (environmentRoot) candidateRoots.push(environmentRoot);
-  }
-  candidateRoots.push(
-    ...listCacheVersionRootsDescending(join(claudeConfigDirectory, 'plugins', 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name)),
-  );
-  candidateRoots.push(join(claudeConfigDirectory, 'plugins', 'marketplaces', ClaudeCodePlugin.Marketplace, 'plugin'));
+  const cacheDirectory = join(claudeConfigDirectory, 'plugins', 'cache', ClaudeCodePlugin.Marketplace, ClaudeCodePlugin.Name);
+  const marketplaces = join(claudeConfigDirectory, 'plugins', 'marketplaces');
+  const candidateRoots = [
+    process.env.CLAUDE_PLUGIN_ROOT,
+    process.env.PLUGIN_ROOT,
+    ...listCacheVersionRootsDescending(cacheDirectory),
+    join(marketplaces, ClaudeCodePlugin.Marketplace, 'plugin'),
+  ];
 
   for (const candidateRoot of candidateRoots) {
-    // Same normalization as the bash template's `_E` handling: trim a trailing
-    // separator, and step into `plugin/` when the candidate is a repo-shaped
-    // checkout (`<root>/plugin/scripts`) rather than the plugin dir itself.
-    const trimmedRoot = candidateRoot.replace(/[\\/]+$/, '') || candidateRoot;
-    const pluginRoot = existsSync(join(trimmedRoot, 'plugin', 'scripts')) ? join(trimmedRoot, 'plugin') : trimmedRoot;
-    if (existsSync(join(pluginRoot, 'scripts', 'worker-service.cjs'))) {
+    if (!candidateRoot) continue;
+    const root = candidateRoot.replace(/[\\/]+$/, '') || candidateRoot;
+    // Step into plugin/ for a repo-shaped checkout (<root>/plugin/scripts).
+    const pluginRoot = existsSync(join(root, 'plugin', 'scripts')) ? join(root, 'plugin') : root;
+    if (existsSync(join(pluginRoot, 'scripts', 'worker-service.cjs'))
+      && !isUnavailablePluginRoot(cacheDirectory, marketplaces, pluginRoot)) {
       return resolve(pluginRoot);
     }
   }
@@ -315,8 +331,8 @@ function neutralBunSpawnCwd(): string {
 }
 
 async function runThroughWorker(workerServiceArguments: string[]): Promise<never> {
-  if (isToolHookDisabledByEnvironment(workerServiceArguments) || isPluginDisabledInClaudeSettings()) {
-    if (isMessagesCommand) exitOnLauncherFailure('plugin is disabled');
+  if (isToolHookDisabledByEnvironment(workerServiceArguments)
+      || (claudePluginToggleApplies(workerServiceArguments) && isPluginDisabledInClaudeSettings())) {
     process.exit(0);
   }
 
@@ -366,14 +382,20 @@ async function runThroughWorker(workerServiceArguments: string[]): Promise<never
   let spawnArguments = workerArguments;
 
   // Only .cmd/.bat shims need cmd.exe; a resolved bun.exe must be spawned
-  // directly. Routing it through `shell: true` breaks when the environment
-  // grows past cmd.exe's ~8191-char per-variable limit (issue #3196).
+  // directly. `shell: true` used to escape an embedded `"` as `\"`, which
+  // cmd.exe does not treat as an escape, so an argument containing a double
+  // quote could close its quoting and run the rest as a command. Build the
+  // cmd.exe invocation with per-argument `""` quoting instead (#3196, #5219).
   const needsCmdShell = IS_WINDOWS && /\.(cmd|bat)$/i.test(bunRuntime.bunExecutablePath);
   if (needsCmdShell) {
-    const quote = (value: string) => `"${String(value).replace(/"/g, '\\"')}"`;
-    spawnOptions.shell = true;
-    spawnCommand = [bunRuntime.bunExecutablePath, ...workerArguments].map(quote).join(' ');
-    spawnArguments = [];
+    const invocation = buildCmdWrapperInvocation(
+      process.env.ComSpec ?? 'cmd.exe',
+      bunRuntime.bunExecutablePath,
+      workerArguments,
+    );
+    spawnCommand = invocation.command;
+    spawnArguments = invocation.args;
+    spawnOptions.windowsVerbatimArguments = invocation.windowsVerbatimArguments;
   }
 
   return new Promise<never>(() => {
@@ -423,7 +445,7 @@ async function main(): Promise<void> {
   // runtime ignored it, and spawning again would start an endless chain.
   // Exit 1 (never 2, which blocks in Claude Code); the parent fails open.
   if (process.env.BUN_BE_BUN === '1') {
-    process.stderr.write(`claude-mem: started with BUN_BE_BUN=1 but Bun ${process.versions.bun ?? 'unknown'} ignored it; not starting the worker again (upgrade Bun to 1.2.16+ and run \`npx claude-mem install\`)\n`);
+    process.stderr.write(`claude-mem: started with BUN_BE_BUN=1 but Bun ${process.versions.bun ?? 'unknown'} ignored it; not starting the worker again (upgrade Bun to 1.2.16+ and reinstall claude-mem)\n`);
     process.exit(1);
   }
 

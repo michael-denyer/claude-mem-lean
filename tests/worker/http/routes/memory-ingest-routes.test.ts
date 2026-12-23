@@ -26,7 +26,6 @@ beforeEach(async () => {
 
   const dbManager = {
     getSessionStore: () => ({}),
-    getChromaSync: () => null,
   };
   const app = express();
   app.use(express.json());

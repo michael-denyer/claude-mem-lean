@@ -1,9 +1,8 @@
 /**
  * One sanitizer for every writer that puts recalled observation text into a
  * host file an agent reads as instructions: the live Memory INDEX
- * (grok-bot-index-format.ts), the awareness pusher (GrokBotAwarenessPusher.ts),
- * the CCS Align middle cache (CcsAlignMiddleCache.ts) and the optional repo
- * daemon (scripts/grok-bot-session-inject.mjs).
+ * (grok-bot-index-format.ts), the awareness pusher (GrokBotAwarenessPusher.ts)
+ * and the optional repo daemon (scripts/grok-bot-session-inject.mjs).
  *
  * Observation titles, subtitles and facts are LLM-written from untrusted tool
  * output, so they are treated as data: invisible and direction-hijacking

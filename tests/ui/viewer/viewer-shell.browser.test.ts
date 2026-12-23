@@ -1,6 +1,5 @@
 import { expect, it } from 'bun:test';
-import { type ViewerSyncStatus } from '../../../src/shared/viewer-sync-status';
-import { FIND_WORK_PLACE, MEMORY_PLACE, MY_WORK_PLACES } from '../../../src/ui/app-places';
+import { MEMORY_PLACE } from '../../../src/ui/app-places';
 import { THEME_LABELS } from '../../../src/ui/viewer/components/ThemeToggle';
 import { THEME_PREFERENCES, type ThemePreference } from '../../../src/ui/viewer/hooks/useTheme';
 import {
@@ -28,20 +27,20 @@ const bundle = () => compileBrowserFixture(`
   fetch('/ready');
 `);
 
-function serve(script: string, sync?: ViewerSyncStatus) {
+function serve(script: string) {
   let markReady!: () => void;
   const ready = new Promise<void>(resolve => { markReady = resolve; });
   const base = Date.UTC(2026, 10, 15, 20, 0, 0);
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, fetch(request) {
     const url = new URL(request.url);
-    // The worker serves Memory at /viewer (and My Work at /); the server runtime serves Memory at /.
+    // The worker serves Memory at /viewer and at /.
     if (url.pathname === '/' || url.pathname === MEMORY_PLACE.address) return htmlResponse(readViewerTemplateHtml());
     if (url.pathname === '/viewer-bundle.js') return scriptResponse(script);
     if (url.pathname === '/ready') { markReady(); return new Response('ready'); }
     if (url.pathname === '/stream') return new Response(new ReadableStream({ start(controller) {
-      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'initial_load', projects: ['project-001'], sync })}\n\n`));
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'initial_load', projects: ['project-001'] })}\n\n`));
     } }), { headers: { 'Content-Type': 'text/event-stream' } });
-    if (url.pathname === '/api/settings') return Response.json({ CLAUDE_MEM_PRO_PLAN: 'none' });
+    if (url.pathname === '/api/settings') return Response.json({});
     const common = (id: number) => ({ id, project: 'project-001', platform_source: 'claude', content_session_id: 'session', memory_session_id: 'memory',
       created_at_epoch: base - id * 60_000, created_at: new Date(base - id * 60_000).toISOString() });
     if (url.pathname === '/api/observations') return Response.json({ items: Array.from({ length: 6 }, (_, i) => ({ ...common(i + 1), type: 'discovery',
@@ -53,8 +52,8 @@ function serve(script: string, sync?: ViewerSyncStatus) {
   return { server, ready };
 }
 
-async function openMemory(path: string, width: number, height: number, profile: string, sync?: ViewerSyncStatus) {
-  const { server, ready } = serve(bundle(), sync);
+async function openMemory(path: string, width: number, height: number, profile: string) {
+  const { server, ready } = serve(bundle());
   const url = new URL(path, server.url).href;
   const chrome = launchChrome(url, { remoteDebugging: true, profilePrefix: profile, extraFlags: [...UNTHROTTLED_TIMER_FLAGS, `--window-size=${width},${height}`] });
   await withTimeout(ready, 30_000, 'Memory did not become ready');
@@ -114,9 +113,6 @@ const BAR_FACTS = `(() => {
     // No sync state or queue count in the bar.
     expect(await page.evaluate(`!!document.querySelector('.header-sync, .queue-bubble, .header-sync-phone-dot')`)).toBe(false);
 
-    // The star count sits inside the closed menu, so GitHub is not asked for it while the page loads.
-    expect(await page.evaluate(`performance.getEntriesByType('resource').some(entry => entry.name.includes('api.github.com'))`)).toBe(false);
-
     // The "…" menu: menu role, opened from the keyboard, Settings first, Arrow/Home/End movement, Escape back to "…".
     await page.evaluate(`document.querySelector('.mem-bar .header-more').focus()`);
     await key(page, 'ArrowDown', 'ArrowDown', 40);
@@ -126,8 +122,9 @@ const BAR_FACTS = `(() => {
     expect(menu.role).toBe('menu');
     expect(menu.expanded).toBe('true');
     expect(menu.focused).toBe('Settings');
-    expect(menu.items.slice(0, 4)).toEqual(['Settings', 'Memory logs', 'Show welcome card', 'Documentation']);
-    expect(menu.items).toContain('Documentation');
+    expect(menu.items).toEqual(['Settings', 'Memory logs', 'Show welcome card', 'Documentation']);
+    // The page talks to its own worker and to nobody else, with the menu open too.
+    expect(await page.evaluate(`performance.getEntriesByType('resource').map(entry => new URL(entry.name).origin).filter(origin => origin !== location.origin)`)).toEqual([]);
     expect(await page.evaluate(`[...document.querySelectorAll('.header-menu [role="menuitemradio"]')].map(item => item.getAttribute('aria-checked') + ':' + item.textContent).slice(0, ${THEME_PREFERENCES.length})`))
       // Nothing saved, so the choice that follows the system is the checked one.
       .toEqual(THEME_PREFERENCES.map(choice => `${choice === FOLLOWS_SYSTEM}:${THEME_LABELS[choice]}`));
@@ -173,8 +170,6 @@ const BAR_FACTS = `(() => {
       expect(facts.bottom).toEqual([]);
       expect(facts.findWork).toBeNull();
       expect(facts.brand.words).toBe('claude-mem');
-      expect(await page.evaluate(`[...document.querySelectorAll('a')].filter(link => link.getClientRects().length)
-        .map(link => link.getAttribute('href')).filter(href => ${JSON.stringify(MY_WORK_PLACES.map(place => place.address).filter(address => address !== '/'))}.includes(href) || href === ${JSON.stringify(FIND_WORK_PLACE.address)})`)).toEqual([]);
       expect(facts.scrollsSideways).toBe(false);
       expect(facts.shortControls).toEqual([]);
     }

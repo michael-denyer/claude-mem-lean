@@ -22,7 +22,7 @@ import {
   markEndpointRefusesStreamingForTests,
   resetStreamingEndpointMemoryForTests,
 } from '../../src/services/worker/streamed-chat-completion.js';
-import { SettingsRoutes } from '../../src/services/worker/http/routes/SettingsRoutes.js';
+import { validateSettings } from '../../src/services/worker/http/routes/settings-validation.js';
 
 /**
  * A reasoning-by-default model spends max_tokens on reasoning and returns
@@ -130,12 +130,12 @@ type QueryResult = {
   tokensUsed?: number;
 };
 
-function queryCompat(url: string, budget?: PaidSendBudget, presetId = 'custom') {
+function queryCompat(url: string, budget?: PaidSendBudget, presetId = 'custom', model?: string) {
   return (new OpenAICompatProvider({} as never, {} as never) as unknown as {
     query(h: unknown[], c: unknown, signal?: AbortSignal, perAttemptTimeoutMs?: number, paidSendBudget?: PaidSendBudget): Promise<QueryResult>;
   }).query(
     [{ role: 'user', content: 'Observe this tool call and write one observation.' }],
-    compatConfig(url, presetId),
+    { ...compatConfig(url, presetId), ...(model ? { model } : {}) },
     undefined,
     undefined,
     budget,
@@ -227,6 +227,33 @@ describe('reasoning budget exhaustion', () => {
       expect(server.bodies.every(body => !('reasoning' in body))).toBe(true);
     } finally {
       await server.close();
+    }
+  });
+
+  it('uses only supported effort on direct MiniMax M4, including on an exhausted output budget', async () => {
+    const calls: Record<string, unknown>[] = [];
+    spies.push(spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)));
+      return new Response([
+        'data: {"choices":[{"delta":{"reasoning_content":"fixture"},"finish_reason":"length"}]}',
+        'data: [DONE]', '',
+      ].join('\n\n'), { headers: { 'Content-Type': 'text/event-stream' } });
+    }));
+    for (const preset of ['minimax', 'minimax-cn']) {
+      const url = resolveOpenAICompatPreset(preset).baseUrl + '/chat/completions';
+      for (const [mode, effort, expected] of [
+        ['off', '', 'low'], ['on', '', undefined], ['on', 'none', 'low'],
+        ...['low', 'medium', 'high', 'xhigh', 'max'].map(level => ['on', level, level]),
+      ]) {
+        settingsOverrides.CLAUDE_MEM_OPENAI_COMPAT_REASONING = mode!;
+        settingsOverrides.CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT = effort!;
+        calls.length = 0;
+        const result = await queryCompat(url, undefined, preset, 'MiniMax-M4');
+        expect(result.finishReason).toBe('length');
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.reasoning_effort).toBe(expected);
+        expect(calls[0]?.reasoning).toBeUndefined();
+      }
     }
   });
 
@@ -333,7 +360,7 @@ describe('reasoning budget exhaustion', () => {
     }
   });
 
-  it('openrouter.ai and the cmem gateway get the observation on the first request', async () => {
+  it('openrouter.ai gets the observation on the first request', async () => {
     const seen: Body[] = [];
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const body = JSON.parse(String((init as RequestInit).body)) as Body;
@@ -344,12 +371,10 @@ describe('reasoning budget exhaustion', () => {
     spies.push(fetchSpy);
     try {
       const openrouter = await queryOpenRouter('https://openrouter.ai/api/v1/chat/completions');
-      const cmem = await queryOpenRouter('https://cmem.ai/api/inference/v1/chat/completions', { model: 'cmem-observer' });
       expect(openrouter.content).toContain('Kept the answer');
-      expect(cmem.content).toContain('Kept the answer');
-      expect(seen).toHaveLength(2);
+      expect(seen).toHaveLength(1);
       expect(seen.every(reasoningDisabled)).toBe(true);
-      expect(seen.map(body => body.max_tokens)).toEqual([4096, 4096]);
+      expect(seen.map(body => body.max_tokens)).toEqual([4096]);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -602,13 +627,6 @@ describe('reasoning budget exhaustion', () => {
       expect(seen[1]?.temperature).toBe(0.1);
       expect(seen[1]?.max_tokens).toBe(seen[0]?.max_tokens);
       expect(warnSpy.mock.calls.some(call => String(call[1]).includes('without the reasoning field'))).toBe(true);
-
-      seen.length = 0;
-      const cmem = await queryOpenRouter('https://cmem.ai/api/inference/v1/chat/completions', { model: 'cmem-observer' });
-      expect(cmem.content).toContain('Kept the answer');
-      expect(seen).toHaveLength(2);
-      expect(reasoningDisabled(seen[0] ?? {})).toBe(true);
-      expect('reasoning' in (seen[1] ?? {})).toBe(false);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -725,15 +743,11 @@ describe('observer auth method', () => {
     expect(describeObserverAuthMethod('codex', defaults)).toBe('Codex CLI subscription');
     expect(describeObserverAuthMethod('gemini', defaults)).toBe('Gemini API key');
     expect(describeObserverAuthMethod('openrouter', defaults)).toBe('OpenRouter API key');
-    expect(describeObserverAuthMethod('openrouter', {
-      ...defaults,
-      CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1',
-    })).toBe('cmem.ai gateway');
     const previous = process.env.OPENROUTER_BASE_URL;
-    process.env.OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
+    process.env.OPENROUTER_BASE_URL = 'https://gateway.example/v1';
     try {
       expect(defaults.CLAUDE_MEM_OPENROUTER_BASE_URL).toBe('');
-      expect(describeObserverAuthMethod('openrouter', defaults)).toBe('cmem.ai gateway');
+      expect(describeObserverAuthMethod('openrouter', defaults)).toBe('Custom OpenRouter-compatible API key');
       expect(describeObserverAuthMethod('openrouter', {
         ...defaults,
         CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1',
@@ -741,6 +755,24 @@ describe('observer auth method', () => {
     } finally {
       if (previous === undefined) delete process.env.OPENROUTER_BASE_URL;
       else process.env.OPENROUTER_BASE_URL = previous;
+    }
+    expect(describeObserverAuthMethod('openrouter', {
+      ...defaults,
+      CLAUDE_MEM_OPENROUTER_BASE_URL: 'http://127.0.0.1:20128/v1',
+    })).toBe('Custom OpenRouter-compatible API key');
+    const previousOpenRouterBase = process.env.OPENROUTER_BASE_URL;
+    const previousClaudeMemBase = process.env.CLAUDE_MEM_OPENROUTER_BASE_URL;
+    process.env.OPENROUTER_BASE_URL = 'http://127.0.0.1:20128/v1';
+    delete process.env.CLAUDE_MEM_OPENROUTER_BASE_URL;
+    try {
+      expect(describeObserverAuthMethod('openrouter', defaults)).toBe('Custom OpenRouter-compatible API key');
+      process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = '';
+      expect(describeObserverAuthMethod('openrouter', defaults)).toBe('OpenRouter API key');
+    } finally {
+      if (previousOpenRouterBase === undefined) delete process.env.OPENROUTER_BASE_URL;
+      else process.env.OPENROUTER_BASE_URL = previousOpenRouterBase;
+      if (previousClaudeMemBase === undefined) delete process.env.CLAUDE_MEM_OPENROUTER_BASE_URL;
+      else process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = previousClaudeMemBase;
     }
     expect(describeObserverAuthMethod('openai-compatible', {
       ...defaults,
@@ -751,9 +783,7 @@ describe('observer auth method', () => {
 });
 
 describe('CLAUDE_MEM_OPENAI_COMPAT_REASONING validation', () => {
-  const validate = (value: string) => (new SettingsRoutes({} as never) as unknown as {
-    validateSettings(settings: unknown): { valid: boolean; error?: string };
-  }).validateSettings({ CLAUDE_MEM_OPENAI_COMPAT_REASONING: value });
+  const validate = (value: string) => validateSettings({ CLAUDE_MEM_OPENAI_COMPAT_REASONING: value });
 
   it('accepts off and on, including the aliases, and rejects anything else', () => {
     for (const value of ['', 'off', 'false', 'disabled', 'none', 'on', 'true', 'enabled']) {
@@ -761,18 +791,15 @@ describe('CLAUDE_MEM_OPENAI_COMPAT_REASONING validation', () => {
     }
     const rejected = validate('high');
     expect(rejected.valid).toBe(false);
-    expect(rejected.error).toContain('must be "off" (default) or "on"');
+    expect(rejected).toMatchObject({ error: expect.stringContaining('must be "off" (default) or "on"') });
   });
 });
 
 it('validates OpenAI-compatible effort separately from the legacy reasoning toggle', () => {
-  const routes = new SettingsRoutes({} as never) as unknown as {
-    validateSettings(settings: unknown): { valid: boolean };
-  };
   for (const value of ['', '  ', 'none', 'low', 'medium', 'high', 'xhigh', 'max', ' High ']) {
-    expect(routes.validateSettings({ CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: value }).valid).toBe(true);
+    expect(validateSettings({ CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: value }).valid).toBe(true);
   }
   for (const value of ['on', 'minimal', 2, null]) {
-    expect(routes.validateSettings({ CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: value }).valid).toBe(false);
+    expect(validateSettings({ CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT: value }).valid).toBe(false);
   }
 });
