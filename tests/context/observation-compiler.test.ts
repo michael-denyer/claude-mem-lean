@@ -677,6 +677,31 @@ describe('dedupeObservationsByTitle', () => {
     expect(dedupeObservationsByTitle(rows).map(o => o.id)).toEqual([26951, 26950, 26930]);
   });
 
+  it.each([
+    ['version', 'Release v1.2.4 published to the marketplace', 'Release v1.2.3 published to the marketplace'],
+    ['PR', 'PR #187 merged into main after review', 'PR #186 merged into main after review'],
+    ['phase', 'Migration phase 2 finished', 'Migration phase 1 finished'],
+  ])('keeps rows whose titles differ only in the %s number', (_what, newerTitle, olderTitle) => {
+    const rows = [
+      createTestObservation({ id: 2, title: newerTitle, created_at_epoch: t0 }),
+      createTestObservation({ id: 1, title: olderTitle, created_at_epoch: t0 - 1000 }),
+    ];
+
+    expect(dedupeObservationsByTitle(rows).map(o => o.id)).toEqual([2, 1]);
+  });
+
+  it.each([
+    ['Japanese', 'auth.ts のログイン失敗を修正', 'auth.ts にレート制限を追加'],
+    ['Chinese', 'SessionStore 迁移失败的根因', 'SessionStore 新增索引'],
+    ['Russian', 'Исправлена ошибка в Redis', 'Добавлен кеш Redis'],
+  ])('compares every word of a %s title, not only its Latin ones', (_language, newerTitle, olderTitle) => {
+    const newer = createTestObservation({ id: 3, title: newerTitle, created_at_epoch: t0 });
+    const repeat = createTestObservation({ id: 2, title: newerTitle, created_at_epoch: t0 - 1000 });
+    const older = createTestObservation({ id: 1, title: olderTitle, created_at_epoch: t0 - 2000 });
+
+    expect(dedupeObservationsByTitle([newer, repeat, older]).map(o => o.id)).toEqual([3, 1]);
+  });
+
   it('keeps both when the repeat is older than the window', () => {
     const newer = createTestObservation({ id: 2, title: 'Full test suite passes', created_at_epoch: t0 });
     const older = createTestObservation({ id: 1, title: 'Full test suite passes', created_at_epoch: t0 - HOUR - 1 });

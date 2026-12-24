@@ -468,7 +468,12 @@ export const DUPLICATE_TITLE_WINDOW_MS = 60 * 60 * 1000;
 export const DUPLICATE_TITLE_OVERLAP = 0.6;
 
 function titleWords(title: string | null): Set<string> {
-  return new Set((title ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  return new Set((title ?? '').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean));
+}
+
+function sameNumbers(a: Set<string>, b: Set<string>): boolean {
+  const numbers = (words: Set<string>) => [...words].filter(word => /\p{N}/u.test(word)).sort().join(' ');
+  return numbers(a) === numbers(b);
 }
 
 function wordOverlap(a: Set<string>, b: Set<string>): number {
@@ -486,8 +491,9 @@ function wordOverlap(a: Set<string>, b: Set<string>): number {
  * differing in one clause), and each repeat costs a row on every session
  * start. Titles count as repeats when they share DUPLICATE_TITLE_OVERLAP of
  * their words, so a scope label like "PR #186:" alone does not merge rows
- * about different changes. Keeps the first row seen, so pass newest-first
- * input, as the queries return it.
+ * about different changes. Titles that name different numbers (a version, a
+ * PR, a phase) are never repeats, however alike the other words are. Keeps the
+ * first row seen, so pass newest-first input, as the queries return it.
  */
 export function dedupeObservationsByTitle(
   observations: Observation[],
@@ -498,7 +504,9 @@ export function dedupeObservationsByTitle(
     const words = titleWords(obs.title);
     if (words.size === 0) return true;
     const repeat = kept.some(k =>
-      Math.abs(k.epoch - obs.created_at_epoch) <= windowMs && wordOverlap(k.words, words) >= DUPLICATE_TITLE_OVERLAP
+      Math.abs(k.epoch - obs.created_at_epoch) <= windowMs
+      && sameNumbers(k.words, words)
+      && wordOverlap(k.words, words) >= DUPLICATE_TITLE_OVERLAP
     );
     if (repeat) return false;
     kept.push({ words, epoch: obs.created_at_epoch });
