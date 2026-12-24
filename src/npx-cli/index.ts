@@ -28,72 +28,72 @@ function printHelp(): void {
 ${styleText('bold', 'claude-mem')} v${version} — your coding agent remembers between sessions
 
 ${styleText('bold', 'Install Commands')} (no Bun required):
-  ${styleText('cyan', 'npx claude-mem')}                     Interactive install
-  ${styleText('cyan', 'npx claude-mem install')}              Interactive install (also puts the claude-mem hook launcher on PATH)
-  ${styleText('cyan', 'npx claude-mem repo-index setup')}     Choose workspace folders for the local repository index
-  ${styleText('cyan', 'npx claude-mem install --ide <id>')}   Install for specific IDE
-  ${styleText('cyan', 'npx claude-mem install --ide dsh --dsh-profile <name>')}   Install DeepSeek Harness (default profile: web)
-  ${styleText('cyan', 'npx claude-mem install --provider claude|codex|gemini|openrouter|host')}   Set LLM provider explicitly. None of them needs a claude-mem account
-  ${styleText('cyan', 'npx claude-mem install --model <id>')}   Set Claude or Codex model (when provider=claude|codex)
-  ${styleText('cyan', 'npx claude-mem install --no-auto-start')}   Skip worker auto-start at the end
-  ${styleText('cyan', 'npx claude-mem install --disable-auto-memory')}   Explicitly disable Claude Code native auto-memory
-  ${styleText('cyan', 'npx claude-mem repair')}                Repair runtime (re-runs Bun setup and bun install in plugin cache)
-  ${styleText('cyan', 'npx claude-mem prune [--dry-run] [--keep <n>] [--npx]')}   Remove superseded plugin cache versions (default) or claude-mem npx cache entries with --npx (keeps newest 1 version + entries younger than 24 h)
-  ${styleText('cyan', 'npx claude-mem update')}               Update while keeping your setup; asks only for missing configuration
-  ${styleText('cyan', 'npx claude-mem uninstall')}            Remove plugin, configs and the hook launcher
-  ${styleText('cyan', 'npx claude-mem version')}              Print version
+  ${styleText('cyan', 'node dist/npx-cli/index.js')}                     Interactive install
+  ${styleText('cyan', 'node dist/npx-cli/index.js install')}              Interactive install (also puts the claude-mem hook launcher on PATH)
+  ${styleText('cyan', 'node dist/npx-cli/index.js repo-index setup')}     Choose workspace folders for the local repository index
+  ${styleText('cyan', 'node dist/npx-cli/index.js install --ide <id>')}   Install for specific IDE
+  ${styleText('cyan', 'node dist/npx-cli/index.js install --ide dsh --dsh-profile <name>')}   Install DeepSeek Harness (default profile: web)
+  ${styleText('cyan', 'node dist/npx-cli/index.js install --provider claude|codex|gemini|openrouter|host')}   Set LLM provider explicitly. None of them needs a claude-mem account
+  ${styleText('cyan', 'node dist/npx-cli/index.js install --model <id>')}   Set Claude or Codex model (when provider=claude|codex)
+  ${styleText('cyan', 'node dist/npx-cli/index.js install --no-auto-start')}   Skip worker auto-start at the end
+  ${styleText('cyan', 'node dist/npx-cli/index.js install --disable-auto-memory')}   Explicitly disable Claude Code native auto-memory
+  ${styleText('cyan', 'node dist/npx-cli/index.js repair')}                Repair runtime (re-runs Bun setup and bun install in plugin cache)
+  ${styleText('cyan', 'node dist/npx-cli/index.js prune [--dry-run] [--keep <n>] [--npx]')}   Remove superseded plugin cache versions (default) or claude-mem npx cache entries with --npx (keeps newest 1 version + entries younger than 24 h)
+  ${styleText('cyan', 'node dist/npx-cli/index.js update')}               Update while keeping your setup; asks only for missing configuration
+  ${styleText('cyan', 'node dist/npx-cli/index.js uninstall')}            Remove plugin, configs and the hook launcher
+  ${styleText('cyan', 'node dist/npx-cli/index.js version')}              Print version
 
 ${styleText('bold', 'Runtime Commands')} (requires Bun, delegates to installed plugin):
-  ${styleText('cyan', 'npx claude-mem start')}                Start worker service
-  ${styleText('cyan', 'npx claude-mem stop')}                 Stop worker service
-  ${styleText('cyan', 'npx claude-mem restart')}              Restart worker service
-  ${styleText('cyan', 'npx claude-mem status')}               Show worker status
-  ${styleText('cyan', 'npx claude-mem doctor')}               Diagnose install/runtime health (Bun, hook launcher, worker)
-  ${styleText('cyan', 'npx claude-mem codex')}                Launch Codex with the Claude-Mem banner
-  ${styleText('cyan', 'npx claude-mem codex desktop [path]')} Launch the Codex Desktop workspace
-  ${styleText('cyan', 'npx claude-mem connection <platform>')}  Check recent local capture receipts in the current project
-  ${styleText('cyan', 'npx claude-mem worker start|stop|restart|status')}    Worker compatibility aliases
-  ${styleText('cyan', 'npx claude-mem search <query>')}       Search observations
-  ${styleText('cyan', 'npx claude-mem mcp')}                    Start the stdio MCP server
-  ${styleText('cyan', 'npx claude-mem hook cursor <event>')}    Run Cursor hook forwarding
-  ${styleText('cyan', 'npx claude-mem adopt [--dry-run] [--branch <name>]')}    Stamp merged worktrees into parent project
-  ${styleText('cyan', 'npx claude-mem cleanup [--dry-run]')}    Run one-time v12.4.3 pollution cleanup (or preview counts)
-  ${styleText('cyan', 'npx claude-mem cleanup --chroma')}       Remove the old search index after confirmation (or use --yes)
-  ${styleText('cyan', 'npx claude-mem project merge <from> <into> [--dry-run]')}    Fold one project's memory into another (non-destructive)
-  ${styleText('cyan', 'npx claude-mem backup run|status|list')}   Manage local DB snapshots
-  ${styleText('cyan', 'npx claude-mem restore <file>')}       Restore the DB from a snapshot
-  ${styleText('cyan', 'npx claude-mem import chats --workspace | <file or folder> [--apply]')}    Preview or replay the last 30 days of chat history into dated observations
-  ${styleText('cyan', 'npx claude-mem work-state recover --from opencode [--apply]')}   Preview or recover lost work_state_write entries from a host SQLite DB
-  ${styleText('cyan', 'npx claude-mem observer backfill-titans [--apply]')}   Preview or fill historical conversation memories across projects. See --help for model and cost controls
-  ${styleText('cyan', 'npx claude-mem observer dream --project NAME --question TEXT [--dynamic] [--apply]')}   Preview matching transcript events or re-observe locally with Ollama. See --help for turn ranges and saving
-  ${styleText('cyan', 'npx claude-mem transcript watch [--config <path>]')}     Start transcript watcher
-  ${styleText('cyan', 'npx claude-mem memory ingest [--source <dir> | --all] [--dry-run] [--require-cwd]')}   Import Claude Code auto-memory notes as observations
-  ${styleText('cyan', 'npx claude-mem antigravity-cli install|status|uninstall')}   Manage Antigravity CLI hooks + MCP config
-  ${styleText('cyan', 'npx claude-mem kimi install|status|uninstall')}   Manage Kimi Code CLI hooks + MCP config
-  ${styleText('cyan', 'npx claude-mem hermes install --mcp-only --project-cwd <absolute-directory>')}   Connect Hermes MCP without selecting a memory provider
-  ${styleText('cyan', 'npx claude-mem hermes status')}   Inspect the selected Hermes profile, provider, and MCP registration
-  ${styleText('cyan', 'npx claude-mem hermes uninstall')}   Remove the owned Hermes integration; keep other settings and memories
-  ${styleText('cyan', 'npx claude-mem imessage mac chats')}   List the chats on this Mac; the Claude-Mem Messages app picks which ones to observe
-  ${styleText('cyan', 'npx claude-mem gbrain import [--apply] [--limit N | --all]')}   Preview, then send new or changed GBrain pages as observations in the gbrain project (one observer call per page)
-  ${styleText('cyan', 'npx claude-mem aider install|status|uninstall|sync')}   Manage Aider file-based context
-  ${styleText('cyan', 'npx claude-mem gemini install|status|uninstall')}   Manage Gemini CLI capture hooks
-  ${styleText('cyan', 'npx claude-mem devin install|status|uninstall')}   Manage Devin CLI / Devin Desktop hooks + MCP
-  ${styleText('cyan', 'npx claude-mem cursor install|status|uninstall')}  Manage automatic recall in the current Cursor checkout
-  ${styleText('cyan', 'npx claude-mem zcode install|status|uninstall')}   Manage ZCode hooks + MCP
-  ${styleText('cyan', 'npx claude-mem kiro install|status|uninstall')}   Manage Kiro IDE hooks + MCP
-  ${styleText('cyan', 'npx claude-mem mcode install|status|uninstall')}   Manage MiniMax Code hooks + MCP
-  ${styleText('cyan', 'npx claude-mem muse-code install|status|uninstall')}   Manage Muse Code hooks + MCP
-  ${styleText('cyan', 'npx claude-mem atomcode install|status|uninstall')}   Manage AtomCode hooks + MCP
-  ${styleText('cyan', 'npx claude-mem t3code status|uninstall [--settings <path>]')}   Inspect or disable T3 Code provider plugins
-  ${styleText('cyan', 'npx claude-mem pi install|status|uninstall')}   Manage the native Pi extension
-  ${styleText('cyan', 'npx claude-mem grok install|status|uninstall')}   Load recalled memory into Grok Build sessions (current folder)
+  ${styleText('cyan', 'node dist/npx-cli/index.js start')}                Start worker service
+  ${styleText('cyan', 'node dist/npx-cli/index.js stop')}                 Stop worker service
+  ${styleText('cyan', 'node dist/npx-cli/index.js restart')}              Restart worker service
+  ${styleText('cyan', 'node dist/npx-cli/index.js status')}               Show worker status
+  ${styleText('cyan', 'node dist/npx-cli/index.js doctor')}               Diagnose install/runtime health (Bun, hook launcher, worker)
+  ${styleText('cyan', 'node dist/npx-cli/index.js codex')}                Launch Codex with the Claude-Mem banner
+  ${styleText('cyan', 'node dist/npx-cli/index.js codex desktop [path]')} Launch the Codex Desktop workspace
+  ${styleText('cyan', 'node dist/npx-cli/index.js connection <platform>')}  Check recent local capture receipts in the current project
+  ${styleText('cyan', 'node dist/npx-cli/index.js worker start|stop|restart|status')}    Worker compatibility aliases
+  ${styleText('cyan', 'node dist/npx-cli/index.js search <query>')}       Search observations
+  ${styleText('cyan', 'node dist/npx-cli/index.js mcp')}                    Start the stdio MCP server
+  ${styleText('cyan', 'node dist/npx-cli/index.js hook cursor <event>')}    Run Cursor hook forwarding
+  ${styleText('cyan', 'node dist/npx-cli/index.js adopt [--dry-run] [--branch <name>]')}    Stamp merged worktrees into parent project
+  ${styleText('cyan', 'node dist/npx-cli/index.js cleanup [--dry-run]')}    Run one-time v12.4.3 pollution cleanup (or preview counts)
+  ${styleText('cyan', 'node dist/npx-cli/index.js cleanup --chroma')}       Remove the old search index after confirmation (or use --yes)
+  ${styleText('cyan', 'node dist/npx-cli/index.js project merge <from> <into> [--dry-run]')}    Fold one project's memory into another (non-destructive)
+  ${styleText('cyan', 'node dist/npx-cli/index.js backup run|status|list')}   Manage local DB snapshots
+  ${styleText('cyan', 'node dist/npx-cli/index.js restore <file>')}       Restore the DB from a snapshot
+  ${styleText('cyan', 'node dist/npx-cli/index.js import chats --workspace | <file or folder> [--apply]')}    Preview or replay the last 30 days of chat history into dated observations
+  ${styleText('cyan', 'node dist/npx-cli/index.js work-state recover --from opencode [--apply]')}   Preview or recover lost work_state_write entries from a host SQLite DB
+  ${styleText('cyan', 'node dist/npx-cli/index.js observer backfill-titans [--apply]')}   Preview or fill historical conversation memories across projects. See --help for model and cost controls
+  ${styleText('cyan', 'node dist/npx-cli/index.js observer dream --project NAME --question TEXT [--dynamic] [--apply]')}   Preview matching transcript events or re-observe locally with Ollama. See --help for turn ranges and saving
+  ${styleText('cyan', 'node dist/npx-cli/index.js transcript watch [--config <path>]')}     Start transcript watcher
+  ${styleText('cyan', 'node dist/npx-cli/index.js memory ingest [--source <dir> | --all] [--dry-run] [--require-cwd]')}   Import Claude Code auto-memory notes as observations
+  ${styleText('cyan', 'node dist/npx-cli/index.js antigravity-cli install|status|uninstall')}   Manage Antigravity CLI hooks + MCP config
+  ${styleText('cyan', 'node dist/npx-cli/index.js kimi install|status|uninstall')}   Manage Kimi Code CLI hooks + MCP config
+  ${styleText('cyan', 'node dist/npx-cli/index.js hermes install --mcp-only --project-cwd <absolute-directory>')}   Connect Hermes MCP without selecting a memory provider
+  ${styleText('cyan', 'node dist/npx-cli/index.js hermes status')}   Inspect the selected Hermes profile, provider, and MCP registration
+  ${styleText('cyan', 'node dist/npx-cli/index.js hermes uninstall')}   Remove the owned Hermes integration; keep other settings and memories
+  ${styleText('cyan', 'node dist/npx-cli/index.js imessage mac chats')}   List the chats on this Mac; the Claude-Mem Messages app picks which ones to observe
+  ${styleText('cyan', 'node dist/npx-cli/index.js gbrain import [--apply] [--limit N | --all]')}   Preview, then send new or changed GBrain pages as observations in the gbrain project (one observer call per page)
+  ${styleText('cyan', 'node dist/npx-cli/index.js aider install|status|uninstall|sync')}   Manage Aider file-based context
+  ${styleText('cyan', 'node dist/npx-cli/index.js gemini install|status|uninstall')}   Manage Gemini CLI capture hooks
+  ${styleText('cyan', 'node dist/npx-cli/index.js devin install|status|uninstall')}   Manage Devin CLI / Devin Desktop hooks + MCP
+  ${styleText('cyan', 'node dist/npx-cli/index.js cursor install|status|uninstall')}  Manage automatic recall in the current Cursor checkout
+  ${styleText('cyan', 'node dist/npx-cli/index.js zcode install|status|uninstall')}   Manage ZCode hooks + MCP
+  ${styleText('cyan', 'node dist/npx-cli/index.js kiro install|status|uninstall')}   Manage Kiro IDE hooks + MCP
+  ${styleText('cyan', 'node dist/npx-cli/index.js mcode install|status|uninstall')}   Manage MiniMax Code hooks + MCP
+  ${styleText('cyan', 'node dist/npx-cli/index.js muse-code install|status|uninstall')}   Manage Muse Code hooks + MCP
+  ${styleText('cyan', 'node dist/npx-cli/index.js atomcode install|status|uninstall')}   Manage AtomCode hooks + MCP
+  ${styleText('cyan', 'node dist/npx-cli/index.js t3code status|uninstall [--settings <path>]')}   Inspect or disable T3 Code provider plugins
+  ${styleText('cyan', 'node dist/npx-cli/index.js pi install|status|uninstall')}   Manage the native Pi extension
+  ${styleText('cyan', 'node dist/npx-cli/index.js grok install|status|uninstall')}   Load recalled memory into Grok Build sessions (current folder)
 
 ${styleText('bold', 'Claude Code Hooks')}:
   Each hook runs ${styleText('cyan', 'claude-mem hook claude-code <event>')} directly, with no shell.
   That ${styleText('cyan', 'claude-mem')} is a small launcher the installer places on PATH:
   ~/.local/bin (macOS/Linux) or %LOCALAPPDATA%\\claude-mem\\bin (Windows).
-  Hook error 'Executable not found in $PATH: "claude-mem"'? Run ${styleText('cyan', 'npx claude-mem install')},
-  restart your terminal or IDE, then check ${styleText('cyan', 'npx claude-mem doctor')}.
+  Hook error 'Executable not found in $PATH: "claude-mem"'? Run ${styleText('cyan', 'node dist/npx-cli/index.js install')},
+  restart your terminal or IDE, then check ${styleText('cyan', 'node dist/npx-cli/index.js doctor')}.
 
 ${styleText('bold', 'Agent IDs')} (for --ide):
   claude-code, cursor, grok-bot, opencode, omp, hermes, pi, dsh,
@@ -179,7 +179,7 @@ async function main(): Promise<void> {
         runWorkStateRecoverCommand(args.slice(2));
       } else {
         console.error(styleText('red', `Unknown work-state subcommand: ${subCommand ?? '(none)'}`));
-        console.error(`Usage: npx claude-mem work-state recover --from opencode [--apply]`);
+        console.error(`Usage: node dist/npx-cli/index.js work-state recover --from opencode [--apply]`);
         process.exit(1);
       }
       break;
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
         runHistoricalChatImportCommand(args.slice(2));
         break;
       }
-      console.error('Usage: npx claude-mem import chats --workspace | <file or folder> [--apply]');
+      console.error('Usage: node dist/npx-cli/index.js import chats --workspace | <file or folder> [--apply]');
       process.exit(1);
     }
     case '':
@@ -296,8 +296,8 @@ async function main(): Promise<void> {
       const options = { settingsPath: values.settings };
       if (args[1] === 'status') process.exit(t3CodeStatus(options));
       if (args[1] === 'uninstall') process.exit(uninstallT3Code(options));
-      console.error('Usage: npx claude-mem t3code status|uninstall [--settings <path>]');
-      console.error('Install with: npx claude-mem install --ide t3code');
+      console.error('Usage: node dist/npx-cli/index.js t3code status|uninstall [--settings <path>]');
+      console.error('Install with: node dist/npx-cli/index.js install --ide t3code');
       process.exit(1);
       break;
     }
@@ -308,7 +308,7 @@ async function main(): Promise<void> {
       const code = action === 'install' ? installPiExtension()
         : action === 'uninstall' ? uninstallPiExtension()
         : action === 'status' ? piExtensionStatus() : 1;
-      if (!['install', 'uninstall', 'status'].includes(action ?? '')) console.error('Usage: npx claude-mem pi install|status|uninstall');
+      if (!['install', 'uninstall', 'status'].includes(action ?? '')) console.error('Usage: node dist/npx-cli/index.js pi install|status|uninstall');
       process.exitCode = code;
       break;
     }
@@ -448,7 +448,7 @@ async function main(): Promise<void> {
         runTranscriptWatchCommand(args.slice(2));
       } else {
         console.error(styleText('red', `Unknown transcript subcommand: ${subCommand ?? '(none)'}`));
-        console.error(`Usage: npx claude-mem transcript watch [--config <path>]`);
+        console.error(`Usage: node dist/npx-cli/index.js transcript watch [--config <path>]`);
         process.exit(1);
       }
       break;
@@ -461,7 +461,7 @@ async function main(): Promise<void> {
         runMemoryIngestCommand(args.slice(2));
       } else {
         console.error(styleText('red', `Unknown memory subcommand: ${subCommand ?? '(none)'}`));
-        console.error(`Usage: npx claude-mem memory ingest [--source <dir> | --all] [--dry-run] [--require-cwd]`);
+        console.error(`Usage: node dist/npx-cli/index.js memory ingest [--source <dir> | --all] [--dry-run] [--require-cwd]`);
         process.exit(1);
       }
       break;
@@ -474,7 +474,7 @@ async function main(): Promise<void> {
         runObserverSubcommand(subCommand, args.slice(2));
       } else {
         console.error(styleText('red', `Unknown observer subcommand: ${subCommand ?? '(none)'}`));
-        console.error(`Usage: npx claude-mem observer <gaps|recover|dream|backfill-titans> ...`);
+        console.error(`Usage: node dist/npx-cli/index.js observer <gaps|recover|dream|backfill-titans> ...`);
         process.exit(1);
       }
       break;
@@ -482,7 +482,7 @@ async function main(): Promise<void> {
 
     default: {
       console.error(styleText('red', `Unknown command: ${command}`));
-      console.error(`Run ${styleText('bold', 'npx claude-mem --help')} for usage information.`);
+      console.error(`Run ${styleText('bold', 'node dist/npx-cli/index.js --help')} for usage information.`);
       process.exit(1);
     }
   }

@@ -4,6 +4,10 @@ description: Memory for AtomCode, AtomGit's terminal coding agent — hook-based
 icon: terminal
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 The AtomCode integration gives your AtomCode agent memory from Claude-Mem. It does four things:
@@ -25,15 +29,15 @@ AtomCode reads global hooks from the `hooks` key in `$ATOMCODE_HOME/hooks.json` 
 ## Installation
 
 ```bash
-npx claude-mem install --ide atomcode
+node dist/npx-cli/index.js install --ide atomcode
 ```
 
 Or manage the integration directly:
 
 ```bash
-npx claude-mem atomcode install
-npx claude-mem atomcode status
-npx claude-mem atomcode uninstall
+claude-mem atomcode install
+claude-mem atomcode status
+claude-mem atomcode uninstall
 ```
 
 The installer reads `hooks.json` and `mcp.json`, saves a backup next to each (`hooks.json.bak-YYYYMMDD`, once per day, readable only by you), and writes each new file in one step. If a file does not exist, the installer creates it. If a file is not valid JSON, or `hooks` or `mcpServers` is not an object, the installer stops and changes nothing.
@@ -44,7 +48,7 @@ Start a new AtomCode session so AtomCode reads the new hooks.
 
 ## Verify
 
-1. Run `npx claude-mem atomcode status`. It prints `AtomCode hooks: installed`. It prints `incomplete` when a hook or the `claude-mem` MCP server is missing, `not installed` when neither is there, and `unreadable config` when a file cannot be read. See [Troubleshooting](#troubleshooting).
+1. Run `claude-mem atomcode status`. It prints `AtomCode hooks: installed`. It prints `incomplete` when a hook or the `claude-mem` MCP server is missing, `not installed` when neither is there, and `unreadable config` when a file cannot be read. See [Troubleshooting](#troubleshooting).
 2. Run `atomcode hooks list` to see the hooks AtomCode loaded.
 3. Start a new AtomCode session in a project and ask the agent to run a command.
 4. Watch the observation arrive in the viewer.
@@ -53,7 +57,7 @@ Start a new AtomCode session so AtomCode reads the new hooks.
 
 - **Captured**: your prompts and each tool call's name and result, including failed calls.
 - **Where it goes**: the hooks send this to the Claude-Mem worker on your computer. The worker sends it to the observer you chose with `CLAUDE_MEM_PROVIDER` (by default Claude, through your Claude account) to write observations. Memory is stored in `~/.claude-mem/`.
-- **Opt out**: wrap text in [`<private>` tags](/usage/private-tags) to keep it out of memory, list tools in `CLAUDE_MEM_SKIP_TOOLS` to skip them, or run `npx claude-mem atomcode uninstall`.
+- **Opt out**: wrap text in [`<private>` tags](/usage/private-tags) to keep it out of memory, list tools in `CLAUDE_MEM_SKIP_TOOLS` to skip them, or run `claude-mem atomcode uninstall`.
 
 ## Event mapping
 
@@ -96,17 +100,17 @@ Every other tool keeps its AtomCode name. This includes the MCP tools (`mcp__<se
 
 ## Troubleshooting
 
-- **Hooks do not run**: run `npx claude-mem atomcode status` and `atomcode hooks list`, then start a new AtomCode session.
-- **Status says incomplete**: a hook or the `claude-mem` MCP server was removed. The status line names what is missing. Run `npx claude-mem atomcode install` again.
-- **Status says unreadable config, or install says a file is not plain JSON**: `hooks.json` or `mcp.json` has comments or is not valid JSON, or `hooks` or `mcpServers` is not an object. Fix the file, then run `npx claude-mem atomcode install`.
+- **Hooks do not run**: run `claude-mem atomcode status` and `atomcode hooks list`, then start a new AtomCode session.
+- **Status says incomplete**: a hook or the `claude-mem` MCP server was removed. The status line names what is missing. Run `claude-mem atomcode install` again.
+- **Status says unreadable config, or install says a file is not plain JSON**: `hooks.json` or `mcp.json` has comments or is not valid JSON, or `hooks` or `mcpServers` is not an object. Fix the file, then run `claude-mem atomcode install`.
 - **Files are somewhere else**: set `ATOMCODE_HOME` to the folder AtomCode uses before you run the installer.
-- **Bun not found**: the hooks run Bun by its absolute path. If you moved or reinstalled Bun, run `npx claude-mem atomcode install` again.
+- **Bun not found**: the hooks run Bun by its absolute path. If you moved or reinstalled Bun, run `claude-mem atomcode install` again.
 - **More detail**: Claude-Mem writes its logs to `~/.claude-mem/logs/`.
 
 ## Uninstall
 
 ```bash
-npx claude-mem atomcode uninstall
+claude-mem atomcode uninstall
 ```
 
-This removes only Claude-Mem's hooks from `hooks.json` and the `claude-mem` MCP server from `mcp.json`. Your other hooks and MCP servers stay. `npx claude-mem uninstall` does the same as part of a full uninstall. Your memory in `~/.claude-mem/` is not deleted.
+This removes only Claude-Mem's hooks from `hooks.json` and the `claude-mem` MCP server from `mcp.json`. Your other hooks and MCP servers stay. `node dist/npx-cli/index.js uninstall` does the same as part of a full uninstall. Your memory in `~/.claude-mem/` is not deleted.

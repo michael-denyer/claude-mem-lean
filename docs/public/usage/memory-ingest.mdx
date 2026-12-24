@@ -40,23 +40,23 @@ Always **dry-run first** — it's a zero-spend, DB-free scan + count:
 
 ```bash
 # Scan the current repo's memory dir and report what would be stored
-npx claude-mem memory ingest --dry-run
+claude-mem memory ingest --dry-run
 
 # Sweep every project under ~/.claude/projects/*/memory/
-npx claude-mem memory ingest --all --dry-run
+claude-mem memory ingest --all --dry-run
 ```
 
 Then run the real ingest:
 
 ```bash
 # Ingest the current repo's memory (default source = cwd)
-npx claude-mem memory ingest
+claude-mem memory ingest
 
 # Ingest from an explicit directory
-npx claude-mem memory ingest --source ~/.claude/projects/-home-you-code-app/memory
+claude-mem memory ingest --source ~/.claude/projects/-home-you-code-app/memory
 
 # Ingest everything
-npx claude-mem memory ingest --all
+claude-mem memory ingest --all
 ```
 
 ### Flags

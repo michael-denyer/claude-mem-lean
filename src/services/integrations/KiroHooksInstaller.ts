@@ -161,7 +161,7 @@ export function installKiroHooks(hooksPath: string = kiroHooksPath(), mcpPath: s
   console.log(`    Worker: ${workerPath}`);
   console.log('  Kiro runs hooks only in trusted workspaces (Workspaces: Manage Workspace Trust).');
   if (configureKiroMcp(mcpPath) !== 0) {
-    console.error('  Kiro hooks are installed, but the MCP server is not. Fix the problem above and run: npx claude-mem kiro install');
+    console.error('  Kiro hooks are installed, but the MCP server is not. Fix the problem above and run: claude-mem kiro install');
     return 1;
   }
   return 0;
@@ -202,7 +202,7 @@ export type KiroStatus = 'installed' | 'incomplete' | 'not-installed' | 'foreign
 
 export const KIRO_STATUS_LABELS: Record<KiroStatus, string> = {
   installed: 'installed',
-  incomplete: 'incomplete, run npx claude-mem kiro install',
+  incomplete: 'incomplete, run claude-mem kiro install',
   'not-installed': 'not installed',
   foreign: 'not installed, claude-mem.json was not written by claude-mem',
 };

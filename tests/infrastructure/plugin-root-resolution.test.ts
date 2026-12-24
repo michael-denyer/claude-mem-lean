@@ -268,11 +268,11 @@ describe('doctor plugin rows', () => {
     const row = pluginRootCheck({ root: '/x', version: '1.0.0', missingDependencies: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] });
     expect(row.status).toBe('fail');
     expect(row.detail).toContain('missing a, b, c, d, e, +2 more');
-    expect(row.detail).toContain('npx claude-mem repair');
+    expect(row.detail).toContain('node dist/npx-cli/index.js repair');
   });
 
   it('fails with the install hint when nothing is installed', () => {
-    expect(pluginRootCheck(null)).toMatchObject({ status: 'fail', detail: 'run `npx claude-mem install`' });
+    expect(pluginRootCheck(null)).toMatchObject({ status: 'fail', detail: 'run `node dist/npx-cli/index.js install`' });
   });
 
   it('warns, without failing doctor, when the marketplace manifest is missing', () => {

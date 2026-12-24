@@ -256,21 +256,21 @@ describe('installer reaction to a port that is not free', () => {
     const failure = workerShutdownFailure({ kind: 'worker-still-running', pid: 4242 }, PORT);
     expect(failure.severity).toBe(ErrorSeverity.ABORT);
     expect(failure.cause).toContain('PID 4242');
-    expect(failure.remediation).toContain('npx claude-mem stop');
+    expect(failure.remediation).toContain('claude-mem stop');
     expect(failure.remediation).toContain('4242');
   });
 
   it('only warns when the port was taken again after the worker stopped, and prints no kill command', () => {
     const failure = workerShutdownFailure({ kind: 'port-rebound', ownerPid: null }, PORT);
     expect(failure.severity).toBe(ErrorSeverity.WARN_CONTINUE);
-    expect(failure.remediation).toContain('npx claude-mem restart');
+    expect(failure.remediation).toContain('claude-mem restart');
     expect(failure.remediation).not.toMatch(/taskkill|\bkill\b/);
   });
 
   it('aborts without a kill command for a worker identified only by its HTTP answers', () => {
     const failure = workerShutdownFailure({ kind: 'worker-still-running', pid: null }, PORT);
     expect(failure.severity).toBe(ErrorSeverity.ABORT);
-    expect(failure.remediation).toContain('npx claude-mem stop');
+    expect(failure.remediation).toContain('claude-mem stop');
     expect(failure.remediation).not.toMatch(/taskkill|\bkill\b/);
   });
 
@@ -556,7 +556,7 @@ describe('installer stop — one request, waited out for as long as the worker m
     expect(error).toBeInstanceOf(InstallAbortError);
     expect((error as Error).message).toContain(`did not stop within ${WORKER_EXIT_WAIT_MS / 1000} seconds`);
     const remediation = (error as Error & { remediation: string }).remediation;
-    const ordered = ['npx claude-mem stop', 'npx claude-mem update', 'npx claude-mem start']
+    const ordered = ['claude-mem stop', 'node dist/npx-cli/index.js update', 'claude-mem start']
       .map((command) => remediation.indexOf(command));
     expect(ordered.every((index) => index >= 0)).toBe(true);
     expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
@@ -566,7 +566,7 @@ describe('installer stop — one request, waited out for as long as the worker m
     for (const pid of [4242, null] as const) {
       const failure = workerShutdownFailure({ kind: 'worker-still-running', pid }, PORT);
       expect(failure.cause).toContain(`${WORKER_EXIT_WAIT_MS / 1000} seconds`);
-      const ordered = ['npx claude-mem stop', 'npx claude-mem update', 'npx claude-mem start']
+      const ordered = ['claude-mem stop', 'node dist/npx-cli/index.js update', 'claude-mem start']
         .map((command) => failure.remediation.indexOf(command));
       expect(ordered.every((index) => index >= 0)).toBe(true);
       expect(ordered).toEqual([...ordered].sort((a, b) => a - b));

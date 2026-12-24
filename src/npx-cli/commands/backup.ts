@@ -8,7 +8,7 @@ import { styleText } from 'node:util';
 import { getWorkerBaseUrl, withWorkerAuth } from '../../shared/worker-utils.js';
 
 function printBackupUsage(): void {
-  console.error(`Usage: npx claude-mem backup [run|status|list]`);
+  console.error(`Usage: node dist/npx-cli/index.js backup [run|status|list]`);
 }
 
 // readOnly: the CLI never seeds settings.json.
@@ -28,7 +28,7 @@ export async function fetchWorkerBackupApi(pathname: string, init?: RequestInit)
     const cause = error instanceof Error ? (error as any).cause : undefined;
     if (cause?.code === 'ECONNREFUSED' || message.includes('ECONNREFUSED')) {
       console.error(styleText('red', 'Worker is not running.'));
-      console.error(`Start it with: ${styleText('bold', 'npx claude-mem start')}`);
+      console.error(`Start it with: ${styleText('bold', 'claude-mem start')}`);
       process.exit(1);
     }
     console.error(styleText('red', `Backup request failed: ${message}`));
@@ -137,7 +137,7 @@ async function runBackupList(): Promise<void> {
 
   if (snapshots.length === 0) {
     console.log('No snapshots yet.');
-    console.log(`Create one with: ${styleText('bold', 'npx claude-mem backup run')}`);
+    console.log(`Create one with: ${styleText('bold', 'node dist/npx-cli/index.js backup run')}`);
     return;
   }
 
@@ -145,7 +145,7 @@ async function runBackupList(): Promise<void> {
   for (const snapshot of snapshots) {
     console.log(`  ${snapshot.name}  ${styleText('dim', `${formatBytes(snapshot.bytes)}  ${formatTimestamp(snapshot.mtime)}`)}`);
   }
-  console.log(`\nRestore one with: ${styleText('bold', 'npx claude-mem restore <file>')}`);
+  console.log(`\nRestore one with: ${styleText('bold', 'node dist/npx-cli/index.js restore <file>')}`);
 }
 
 export async function runBackupCommand(argv: string[] = []): Promise<void> {

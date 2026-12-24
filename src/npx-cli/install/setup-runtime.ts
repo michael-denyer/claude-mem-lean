@@ -37,14 +37,14 @@ export const INSTALL_TIMEOUT_MS = (() => {
  */
 export function platformBunRemediation(): string {
   return IS_WINDOWS
-    ? 'Install Bun manually: `winget install Oven-sh.Bun` (or `powershell -c "irm https://bun.sh/install.ps1 | iex"`), then re-run `npx claude-mem install`.'
-    : 'Install Bun manually: `curl -fsSL https://bun.sh/install | bash` (or `brew install oven-sh/bun/bun`), then re-run `npx claude-mem install`.';
+    ? 'Install Bun manually: `winget install Oven-sh.Bun` (or `powershell -c "irm https://bun.sh/install.ps1 | iex"`), then re-run `node dist/npx-cli/index.js install`.'
+    : 'Install Bun manually: `curl -fsSL https://bun.sh/install | bash` (or `brew install oven-sh/bun/bun`), then re-run `node dist/npx-cli/index.js install`.';
 }
 
 export function platformUvRemediation(): string {
   return IS_WINDOWS
-    ? 'Install uv manually: `winget install astral-sh.uv` (or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`), then re-run `npx claude-mem install`.'
-    : 'Install uv manually: `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`), then re-run `npx claude-mem install`.';
+    ? 'Install uv manually: `winget install astral-sh.uv` (or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`), then re-run `node dist/npx-cli/index.js install`.'
+    : 'Install uv manually: `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`), then re-run `node dist/npx-cli/index.js install`.';
 }
 
 function userHasOptedOutOfVectorSearch(): boolean {
@@ -665,7 +665,7 @@ export async function ensureBun(summary?: InstallSummary): Promise<{ bunPath: st
       component: 'bun-version-probe',
       phase: 'setup-runtime',
       cause: new Error(`Bun ${version} at ${bunPath} is older than ${MINIMUM_BUN_VERSION_FOR_BUN_BE_BUN}, which the claude-mem installer and launcher need`),
-      remediation: 'Run `bun upgrade` (or update Bun with your version manager), then re-run `npx claude-mem install`.',
+      remediation: 'Run `bun upgrade` (or update Bun with your version manager), then re-run `node dist/npx-cli/index.js install`.',
     }, sum);
   }
   return { bunPath, version };
@@ -891,7 +891,7 @@ export async function provisionTreeSitterCli(
       cause,
       details: describeExecError(err, true).slice(0, 4000),
       ...(severity === ErrorSeverity.WARN_CONTINUE && classifyError(cause, matchContext).id !== 'tree-sitter-cli-cannot-run'
-        ? { remediation: 'smart_search and smart_outline stay disabled until the tree-sitter CLI is provisioned: run `npx claude-mem repair`.' }
+        ? { remediation: 'smart_search and smart_outline stay disabled until the tree-sitter CLI is provisioned: run `node dist/npx-cli/index.js repair`.' }
         : {}),
     }, summary);
     return false;

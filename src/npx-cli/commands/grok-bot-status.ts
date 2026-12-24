@@ -51,7 +51,7 @@ export async function reportGrokBotStatus(rest: string[]): Promise<number> {
 
   const resolvedPath = expandHomePath(configPath);
   if (!existsSync(resolvedPath)) {
-    console.log(`No Grok Bot transcript watch configured at ${resolvedPath}. Run: npx claude-mem install --ide grok-bot`);
+    console.log(`No Grok Bot transcript watch configured at ${resolvedPath}. Run: node dist/npx-cli/index.js install --ide grok-bot`);
     return 0;
   }
   let config;
@@ -63,7 +63,7 @@ export async function reportGrokBotStatus(rest: string[]): Promise<number> {
   }
   const watches = config.watches.filter(watch => watch.name === 'grok-bot');
   if (watches.length === 0) {
-    console.log(`No Grok Bot watches in ${resolvedPath}. Run: npx claude-mem install --ide grok-bot`);
+    console.log(`No Grok Bot watches in ${resolvedPath}. Run: node dist/npx-cli/index.js install --ide grok-bot`);
     return 0;
   }
 

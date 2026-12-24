@@ -1104,7 +1104,7 @@ describe.skipIf(!isPosixHost)('doctor hook launcher row', () => {
     const row = hookLauncherCheck(posixHost(makeScratchHome()));
     expect(row).toMatchObject({ name: 'Hook launcher', status: 'fail', required: true });
     expect(row.detail).toContain('Executable not found in $PATH: "claude-mem"');
-    expect(row.detail).toContain('npx claude-mem install');
+    expect(row.detail).toContain('node dist/npx-cli/index.js install');
   });
 
   it('reports where, the protocol and the --version round trip when current', () => {
@@ -1140,7 +1140,7 @@ describe.skipIf(!isPosixHost)('doctor hook launcher row', () => {
       expect(row.detail).toContain(`protocol ${LAUNCHER_PROTOCOL}`);
     } else {
       expect(row.detail).toContain('printed "13.41.0" instead of a protocol number');
-      expect(row.detail).toContain('npx claude-mem install');
+      expect(row.detail).toContain('node dist/npx-cli/index.js install');
     }
   });
 
@@ -1238,7 +1238,7 @@ describe.skipIf(process.platform !== 'win32')('doctor hook launcher row on Windo
     expect(row.detail).toContain(path.join(globalBinDirectory, 'claude-mem.cmd'));
     expect(row.detail).toContain('did not report a launcher protocol');
     expect(row.detail).toContain(`--version could not start: spawnSync ${path.join(globalBinDirectory, 'claude-mem.cmd')} EINVAL`);
-    expect(row.detail).toContain('npx claude-mem install');
+    expect(row.detail).toContain('node dist/npx-cli/index.js install');
   });
 });
 

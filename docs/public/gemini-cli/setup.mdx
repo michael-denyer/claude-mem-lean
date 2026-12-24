@@ -4,17 +4,21 @@ description: Capture Gemini CLI work and recall saved memories in later sessions
 icon: terminal
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Gemini CLI can record live prompt and tool events through Claude-Mem, then receive saved memory when a new session starts. This integration is separate from the Gemini model provider and the Antigravity CLI adapter.
 
-Using Antigravity CLI (`agy`) instead? It has its own setup: `npx claude-mem install --ide antigravity` (see [Antigravity CLI](/antigravity-cli/setup)).
+Using Antigravity CLI (`agy`) instead? It has its own setup: `node dist/npx-cli/index.js install --ide antigravity` (see [Antigravity CLI](/antigravity-cli/setup)).
 
 ## Connect
 
 Install Claude-Mem and Bun first. Configure the observer provider you want to use. Automatic observations and summaries use that provider and can spend its credits.
 
 ```bash
-npx claude-mem gemini install
-npx claude-mem gemini status
+claude-mem gemini install
+claude-mem gemini status
 ```
 
 Restart Gemini CLI after setup. The installer adds named hooks to `~/.gemini/settings.json` (or `$GEMINI_CLI_HOME/.gemini/settings.json` when `GEMINI_CLI_HOME` is set). It preserves other settings, hooks and MCP servers, and saves the original file as `settings.json.claude-mem.bak` before the first change. Repeated installation replaces only Claude-Mem's capture hooks. Install and uninstall also remove the `hook gemini-cli` and `hook antigravity-cli` entries that older Claude-Mem releases wrote to the same file, so tool calls are not captured twice; `status` reports any that are left.
@@ -43,10 +47,10 @@ The hook format is based on the [official Gemini CLI hook reference](https://gem
 
 ## Troubleshooting and disconnect
 
-If no memory appears, run `npx claude-mem gemini status`, check that the worker and selected observer provider are available, and check your privacy exclusions. A missing tool-call ID is a host limitation, not a setup error.
+If no memory appears, run `claude-mem gemini status`, check that the worker and selected observer provider are available, and check your privacy exclusions. A missing tool-call ID is a host limitation, not a setup error.
 
 ```bash
-npx claude-mem gemini uninstall
+claude-mem gemini uninstall
 ```
 
-Uninstall removes only the managed capture hooks. It preserves memories, MCP configuration and unrelated Gemini settings. `npx claude-mem uninstall` runs the same cleanup. To stop automatic observation and summary calls without removing hooks, set `CLAUDE_MEM_OBSERVER_ENABLED=false` in your Claude-Mem settings.
+Uninstall removes only the managed capture hooks. It preserves memories, MCP configuration and unrelated Gemini settings. `node dist/npx-cli/index.js uninstall` runs the same cleanup. To stop automatic observation and summary calls without removing hooks, set `CLAUDE_MEM_OBSERVER_ENABLED=false` in your Claude-Mem settings.

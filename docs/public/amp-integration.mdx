@@ -4,6 +4,10 @@ description: Persistent memory for Amp — MCP recall and explicit save through 
 icon: code
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 <Note>
@@ -76,20 +80,20 @@ Official references:
 ## Installation
 
 Prerequisites: the Amp CLI, claude-mem installed, and the claude-mem
-worker running (`npx claude-mem start`). No Amp account or paid plan is
+worker running (`claude-mem start`). No Amp account or paid plan is
 required for the local MCP entry itself; check Amp's documentation for
 your client's current requirements and versions.
 
 Run the interactive installer and let it auto-detect Amp:
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 Or install only the Amp integration:
 
 ```bash
-npx claude-mem install --ide amp
+node dist/npx-cli/index.js install --ide amp
 ```
 
 What the installer does:
@@ -150,7 +154,7 @@ Use absolute paths for the command and arguments.
    the `search` tool and quote the saved observation.
 4. To verify explicit save, say: "Save to memory: the project uses SQLite
    for local persistence." Then search for it from another agent or with
-   `npx claude-mem search "SQLite local persistence"`.
+   `node dist/npx-cli/index.js search "SQLite local persistence"`.
 
 How reliably the agent calls MCP tools varies by model. If it answers from
 its own knowledge instead of searching, name the server in the prompt
@@ -170,7 +174,7 @@ installer never writes these files for you.
   and excluded-project settings as every other claude-mem integration.
 - The installer writes only the `claude-mem` entry. It never reads or
   prints the contents of your settings file, which may contain secrets.
-- To disconnect, run `npx claude-mem uninstall`, or delete the
+- To disconnect, run `node dist/npx-cli/index.js uninstall`, or delete the
   `claude-mem` entry from `amp.mcpServers` by hand. Your memory is not
   deleted. All other settings and servers are preserved.
 - To block the server without removing it, Amp's `amp.mcpPermissions`
@@ -196,7 +200,7 @@ installer never writes these files for you.
 ## Uninstall
 
 ```bash
-npx claude-mem uninstall
+node dist/npx-cli/index.js uninstall
 ```
 
 The global uninstall removes the `claude-mem` entry from `amp.mcpServers`

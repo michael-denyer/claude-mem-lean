@@ -75,7 +75,7 @@ describe.skipIf(process.platform === 'win32')('npx doctor tree-sitter CLI row', 
     const row = await treeSitterCliCheck(root, join(root, 'empty-path'));
     expect(row).toMatchObject({ status: 'warn', required: false });
     expect(row.detail).toContain('missing at');
-    expect(row.detail).toContain('npx claude-mem repair');
+    expect(row.detail).toContain('node dist/npx-cli/index.js repair');
     expect(row.detail).toContain('on PATH');
   });
 
@@ -126,7 +126,7 @@ describe('npx doctor Bun runtime', () => {
     expect(result).toMatchObject({ status: 'warn', required: true });
     expect(result.detail).toContain('can keep growing on Bun older than 1.4.5');
     expect(result.detail).toContain('bun upgrade');
-    expect(result.detail).toContain('npx claude-mem restart');
+    expect(result.detail).toContain('claude-mem restart');
   });
 
   it('accepts Bun 1.4.5 on Windows and keeps the memory warning off other platforms', () => {
@@ -150,7 +150,7 @@ describe('npx doctor legacy shell alias', () => {
     expect(result.required).toBe(false);
     expect(result.detail).toContain('/home/u/.bashrc');
     expect(result.detail).toContain('/home/u/.zshrc');
-    expect(result.detail).toContain('npx claude-mem install');
+    expect(result.detail).toContain('node dist/npx-cli/index.js install');
   });
 
   // install leaves a multiline definition alone (deleting its first line would
@@ -160,7 +160,7 @@ describe('npx doctor legacy shell alias', () => {
     expect(result.status).toBe('warn');
     expect(result.detail).toContain('/home/u/.bashrc');
     expect(result.detail).toContain('by hand');
-    expect(result.detail).not.toContain('npx claude-mem install');
+    expect(result.detail).not.toContain('node dist/npx-cli/index.js install');
   });
 
   it('gives each file its own fix when only one alias spans multiple lines', () => {
@@ -168,7 +168,7 @@ describe('npx doctor legacy shell alias', () => {
       { filePath: '/home/u/.bashrc', spansMultipleLines: true },
       { filePath: '/home/u/.zshrc', spansMultipleLines: false },
     ]);
-    expect(result.detail).toContain('run `npx claude-mem install` to remove it from /home/u/.zshrc');
+    expect(result.detail).toContain('run `node dist/npx-cli/index.js install` to remove it from /home/u/.zshrc');
     expect(result.detail).toContain('remove it by hand from /home/u/.bashrc');
   });
 });
@@ -230,7 +230,7 @@ describe.skipIf(process.platform === 'win32')('npx doctor hook launcher', () => 
     expect(result.detail).toContain('invalid signature');
     expect(result.detail).toContain('macOS 27 will kill it');
     // The installer keeps a launcher that answers the current protocol, so it has to be moved first.
-    expect(result.detail).toContain('move it aside, then run `npx claude-mem install`');
+    expect(result.detail).toContain('move it aside, then run `node dist/npx-cli/index.js install`');
     expect(result.detail).not.toContain('bun upgrade');
   });
 
@@ -247,7 +247,7 @@ describe.skipIf(process.platform === 'win32')('npx doctor hook launcher', () => 
     const result = hookLauncherCheck(host(launcherDir, 'darwin'), runningCli, () => ({ status: 1, stderr: 'invalid signature' }), '1.4.1');
 
     expect(result.status).toBe('warn');
-    expect(result.detail).toContain('run `npx claude-mem install`');
+    expect(result.detail).toContain('run `node dist/npx-cli/index.js install`');
     expect(result.detail).not.toContain('move it aside');
   });
 
@@ -261,14 +261,14 @@ describe.skipIf(process.platform === 'win32')('npx doctor hook launcher', () => 
     expect(result).toMatchObject({ status: 'fail', required: true });
     expect(result.detail).toContain('killed by SIGKILL');
     expect(result.detail).toContain('code object is not signed at all');
-    expect(result.detail).toContain('run `npx claude-mem install`, which rebuilds it');
+    expect(result.detail).toContain('run `node dist/npx-cli/index.js install`, which rebuilds it');
     expect(result.detail).not.toContain('move it aside');
     expect(result.detail).not.toContain('bun upgrade');
 
     const withOldBun = hookLauncherCheck(host(launcherDir, 'darwin'), runningCli, verify, '1.3.12');
     expect(withOldBun.status).toBe('fail');
     expect(withOldBun.detail).toContain('run `bun upgrade` first (Bun 1.3.12');
-    expect(withOldBun.detail).toContain('then run `npx claude-mem install`, which rebuilds it');
+    expect(withOldBun.detail).toContain('then run `node dist/npx-cli/index.js install`, which rebuilds it');
   });
 
   // codesign missing or timed out proves nothing about the launcher, so it cannot fail a required check.

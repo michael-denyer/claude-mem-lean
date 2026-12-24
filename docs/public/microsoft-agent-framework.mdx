@@ -33,8 +33,8 @@ workflow edge and return their completed result with `yield_output`.
 First [install Claude-Mem](/installation) and start the local worker:
 
 ```bash
-npx claude-mem start
-npx claude-mem status
+claude-mem start
+claude-mem status
 ```
 
 Copy `examples/microsoft-agent-framework` from the repository into your local
@@ -51,7 +51,7 @@ Set the absolute path to your installed MCP script. For the default Claude
 Code marketplace installation on macOS or Linux:
 
 ```bash
-export CLAUDE_MEM_MCP_SERVER="$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs"
+export CLAUDE_MEM_MCP_SERVER="$HOME/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs"
 ```
 
 For another installation location, use its `plugin/scripts/mcp-server.cjs`.
@@ -126,7 +126,7 @@ retry queue or automatic capture is added.
 
 Invalid input, a stopped worker, a wrong project/ID or a timed-out request
 produces a nonzero CLI exit and no successful result. Check the worker with
-`npx claude-mem status`, confirm the script path, and match the worker's port
+`claude-mem status`, confirm the script path, and match the worker's port
 and data directory. A save timeout does not prove that the write failed: retry
 the same project, title and text to reuse the note identity.
 

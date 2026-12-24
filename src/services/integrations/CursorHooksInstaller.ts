@@ -421,9 +421,9 @@ export async function handleCursorContextCommand(action: string | undefined): Pr
         console.warn('Claude-Mem hooks are present at both user and project scope. A turn may be captured twice.');
       }
       if (!owned) {
-        console.log('Cursor project recall is not registered here, so new chats receive the timeline from the Cursor hooks. Run `npx claude-mem cursor install` to keep it in a project rule instead.');
+        console.log('Cursor project recall is not registered here, so new chats receive the timeline from the Cursor hooks. Run `node /path/to/claude-mem-lean/dist/npx-cli/index.js cursor install` to keep it in a project rule instead.');
       } else if (!existsSync(rule)) {
-        console.log('Cursor project recall is registered, but the context rule is missing. Run `npx claude-mem cursor install` to restore it.');
+        console.log('Cursor project recall is registered, but the context rule is missing. Run `node /path/to/claude-mem-lean/dist/npx-cli/index.js cursor install` to restore it.');
       } else {
         const pending = readFileSync(rule, 'utf8').includes(CURSOR_CONTEXT_PENDING);
         console.log(pending
@@ -461,7 +461,7 @@ export async function handleCursorContextCommand(action: string | undefined): Pr
       }
       return 0;
     default:
-      console.error('Usage: npx claude-mem cursor install|status|uninstall');
+      console.error('Usage: node /path/to/claude-mem-lean/dist/npx-cli/index.js cursor install|status|uninstall');
       return 1;
   }
 }

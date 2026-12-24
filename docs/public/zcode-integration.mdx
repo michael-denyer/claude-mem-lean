@@ -4,6 +4,10 @@ description: Memory for ZCode Desktop — hook-based observation recording, sess
 icon: terminal
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 The ZCode integration gives your ZCode agent the same memory as Claude Code. The next ZCode session starts where the last one left off. It does four things:
@@ -26,15 +30,15 @@ ZCode reads user hooks from `hooks.events` and MCP servers from `mcp.servers` in
 ## Installation
 
 ```bash
-npx claude-mem install --ide zcode
+node dist/npx-cli/index.js install --ide zcode
 ```
 
 Or manage the integration directly:
 
 ```bash
-npx claude-mem zcode install
-npx claude-mem zcode status
-npx claude-mem zcode uninstall
+claude-mem zcode install
+claude-mem zcode status
+claude-mem zcode uninstall
 ```
 
 The installer reads `~/.zcode/cli/config.json`, saves a backup next to it (`config.json.bak-YYYYMMDD`, once per day, readable only by you), and writes the new file in one step. If the file is not valid JSON, or `hooks`, `hooks.events`, `mcp` or `mcp.servers` is not an object, the installer stops and changes nothing.
@@ -43,7 +47,7 @@ You do not need to restart ZCode. Start a new ZCode session, or run `/reload`, s
 
 ## Verify
 
-1. Run `npx claude-mem zcode status`. It prints `ZCode hooks: installed`. It prints `disabled` when `hooks.enabled` is not `true`, and `incomplete` when a hook or the `claude-mem` MCP server is missing. See [Troubleshooting](#troubleshooting).
+1. Run `claude-mem zcode status`. It prints `ZCode hooks: installed`. It prints `disabled` when `hooks.enabled` is not `true`, and `incomplete` when a hook or the `claude-mem` MCP server is missing. See [Troubleshooting](#troubleshooting).
 2. Start a new ZCode session in a project and ask the agent to read a file.
 3. Watch the observation arrive in the viewer.
 4. In a new session, ask ZCode to search your memory. It uses the `mcp__claude-mem__*` tools.
@@ -52,7 +56,7 @@ You do not need to restart ZCode. Start a new ZCode session, or run `/reload`, s
 
 - **Captured**: your prompts, each tool call (name, input and result, including failed calls), and the last assistant message of each turn.
 - **Where it goes**: the hooks send this to the Claude-Mem worker on your computer. The worker sends it to the observer you chose with `CLAUDE_MEM_PROVIDER` (by default Claude, through your Claude account) to write observations and summaries. Memory is stored in `~/.claude-mem/`.
-- **Opt out**: wrap text in [`<private>` tags](/usage/private-tags) to keep it out of memory, list tools in `CLAUDE_MEM_SKIP_TOOLS` to skip them, or run `npx claude-mem zcode uninstall`.
+- **Opt out**: wrap text in [`<private>` tags](/usage/private-tags) to keep it out of memory, list tools in `CLAUDE_MEM_SKIP_TOOLS` to skip them, or run `claude-mem zcode uninstall`.
 
 ## Event mapping
 
@@ -78,15 +82,15 @@ Each hook is a `process` hook (the Bun runtime plus the worker script, with no s
 ## Troubleshooting
 
 - **Hooks do not run, or status says disabled**: check that `hooks.enabled` is `true` in `~/.zcode/cli/config.json`. A missing key means off. The installer keeps your `false` and prints a warning. Set it to `true`, then start a new session or run `/reload`.
-- **Status says incomplete**: a hook or the `claude-mem` MCP server was removed from `~/.zcode/cli/config.json`. The status line names what is missing. Run `npx claude-mem zcode install` again.
-- **Bun not found**: the hooks run Bun by its absolute path. If you moved or reinstalled Bun, run `npx claude-mem zcode install` again.
+- **Status says incomplete**: a hook or the `claude-mem` MCP server was removed from `~/.zcode/cli/config.json`. The status line names what is missing. Run `claude-mem zcode install` again.
+- **Bun not found**: the hooks run Bun by its absolute path. If you moved or reinstalled Bun, run `claude-mem zcode install` again.
 - **Changes do not load**: start a new ZCode session or run `/reload`.
 - **More detail**: ZCode writes its logs to `~/.zcode/v2/logs/`. Claude-Mem writes its logs to `~/.claude-mem/logs/`.
 
 ## Uninstall
 
 ```bash
-npx claude-mem zcode uninstall
+claude-mem zcode uninstall
 ```
 
-This removes only Claude-Mem's hooks and the `claude-mem` MCP server from `~/.zcode/cli/config.json`. Your other settings, hooks and MCP servers stay. `npx claude-mem uninstall` does the same as part of a full uninstall. Your memory in `~/.claude-mem/` is not deleted.
+This removes only Claude-Mem's hooks and the `claude-mem` MCP server from `~/.zcode/cli/config.json`. Your other settings, hooks and MCP servers stay. `node dist/npx-cli/index.js uninstall` does the same as part of a full uninstall. Your memory in `~/.claude-mem/` is not deleted.

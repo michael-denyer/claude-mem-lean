@@ -5,6 +5,10 @@ description: "How claude-mem intercepts file reads to save tokens using observat
 
 # File Read Gate
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## What It Is
 
 The File Read Gate stops Claude Code from reading a whole code file that claude-mem already has observations about. Claude gets the file's observation timeline instead, with directions to cheaper sources: `smart_outline` for the file's structure, `smart_unfold` for one symbol, `get_observations` for past work, and a Read with `offset` and `limit` for exact lines.
@@ -23,7 +27,7 @@ All of these must hold:
 - **The file is at least 32 KB.** Smaller files with history get the timeline as context and are never blocked. See [Size Thresholds](#size-thresholds).
 - **The file has observation history**, and it **has not been modified since the newest of those observations**.
 - **The Read would return the whole file.** Reads of part of a file always go through. See [Whole-File vs Targeted Reads](#whole-file-vs-targeted-reads).
-- **The tree-sitter CLI that powers `smart_outline` and `smart_unfold` is installed.** Without it, the Read goes through with the timeline as context, so Claude is never sent to a tool that can't parse the file. Claude Code's plugin install leaves this executable out, so the claude-mem worker downloads it from the tree-sitter GitHub releases in the background each time it starts without one. It only runs or installs a download whose SHA-256 matches the digest claude-mem pins for that tree-sitter version and platform. On a new install the gate turns on a few seconds into the first session. If the download can't reach GitHub, the worker log says so; run `npx claude-mem repair` once the network allows it.
+- **The tree-sitter CLI that powers `smart_outline` and `smart_unfold` is installed.** Without it, the Read goes through with the timeline as context, so Claude is never sent to a tool that can't parse the file. Claude Code's plugin install leaves this executable out, so the claude-mem worker downloads it from the tree-sitter GitHub releases in the background each time it starts without one. It only runs or installs a download whose SHA-256 matches the digest claude-mem pins for that tree-sitter version and platform. On a new install the gate turns on a few seconds into the first session. If the download can't reach GitHub, the worker log says so; run `node dist/npx-cli/index.js repair` once the network allows it.
 
 Code files the gate covers:
 

@@ -249,7 +249,7 @@ export type ZCodeStatus = 'installed' | 'disabled' | 'incomplete' | 'not-install
 export const ZCODE_STATUS_LABELS: Record<ZCodeStatus, string> = {
   installed: 'installed',
   disabled: 'disabled, hooks.enabled is not true so ZCode does not run them',
-  incomplete: 'incomplete, run npx claude-mem zcode install',
+  incomplete: 'incomplete, run claude-mem zcode install',
   'not-installed': 'not installed',
   unreadable: 'unreadable config',
 };

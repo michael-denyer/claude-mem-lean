@@ -1,15 +1,19 @@
 ---
 title: "Cursor Integration"
-description: "Persistent memory for Cursor — install with npx, no git clone"
+description: "Persistent memory for Cursor"
 ---
 
 # Cursor Integration
+
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
 
 Give Cursor a memory that lasts across chats. The installer wires Cursor hooks (small scripts Cursor runs when a session starts, a file is read, or a tool runs), starts the local worker (the program that stores notes), and uses your Anthropic plan unless you pick another provider.
 
 <CardGroup cols={2}>
   <Card title="One command" icon="terminal">
-    `npx claude-mem install` — do not clone the repo to install.
+    `node dist/npx-cli/index.js install --ide cursor`, from a built checkout.
   </Card>
   <Card title="Your own provider" icon="key">
     Memory notes are written with your Anthropic plan unless you pick Gemini or OpenRouter.
@@ -25,7 +29,7 @@ Give Cursor a memory that lasts across chats. The installer wires Cursor hooks (
 ## Install
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 When the installer lists your apps, pick **Cursor**. It then installs the runtime and asks for a memory provider. **Your Anthropic plan is pre-selected** and needs no sign-in.
@@ -33,27 +37,27 @@ When the installer lists your apps, pick **Cursor**. It then installs the runtim
 Other provider choices: your Gemini key, your OpenRouter key, or your Anthropic plan (`--provider claude`). Details: [Installation](/installation).
 
 <Warning>
-`npm install -g claude-mem` installs the library only. It does **not** register Cursor hooks or start the worker. Always use `npx claude-mem install`.
+`npm install -g claude-mem` installs the upstream package, not this fork. Always use `node dist/npx-cli/index.js install`.
 </Warning>
 
 Do not clone this repository to install. Clone is for people changing the code.
 
 ## Automatic recall
 
-Recall needs no setup. The installed hooks give each new chat the project's timeline once, when the chat starts. If your hooks come from an older install, the chat gets it with the first prompt instead; run `npx claude-mem install` again to move it to the start.
+Recall needs no setup. The installed hooks give each new chat the project's timeline once, when the chat starts. If your hooks come from an older install, the chat gets it with the first prompt instead; run `node dist/npx-cli/index.js install` again to move it to the start.
 
 ### Keep the timeline in a project rule instead
 
 If your Cursor version does not pass hook context to the agent, keep the timeline in a rule file. Run this in the checkout:
 
 ```bash
-npx claude-mem cursor install
-npx claude-mem cursor status
+node /path/to/claude-mem-lean/dist/npx-cli/index.js cursor install
+node /path/to/claude-mem-lean/dist/npx-cli/index.js cursor status
 ```
 
 This creates `.cursor/rules/claude-mem-context.mdc`, which Cursor adds to every chat, and refreshes it after each session summary. It adds no second set of capture hooks. While the rule holds the timeline, the hooks leave it out, so a chat never gets it twice. The rule lists recent work from all your agents. The hooks list Cursor's own work and add the saved facts of the latest observation.
 
-The status command shows whether the rule is present and when it was written. Keep the generated file out of source control because it contains project memory. Run `npx claude-mem cursor uninstall` in that checkout to remove the rule and go back to the hooks. Capture and saved memories stay.
+The status command shows whether the rule is present and when it was written. Keep the generated file out of source control because it contains project memory. Run `node /path/to/claude-mem-lean/dist/npx-cli/index.js cursor uninstall` in that checkout to remove the rule and go back to the hooks. Capture and saved memories stay.
 
 ## How it works
 
@@ -82,7 +86,7 @@ Never restart a healthy worker. The note queue sits in memory; a restart drops i
 ### Nothing is being stored
 
 - Confirm the worker is up. Do **not** restart it if it is already healthy.
-- Confirm you used `npx claude-mem install`, not a global `npm install`.
+- Confirm you used `node dist/npx-cli/index.js install`, not a global `npm install`.
 - Restart Cursor once after install.
 - Logs: `~/.claude-mem/logs/claude-mem-YYYY-MM-DD.log`
 

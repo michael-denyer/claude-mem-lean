@@ -4,6 +4,10 @@ description: "Save and recall project decisions with Strands' native MCP client"
 icon: "robot"
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Use Strands Agents' native `MCPClient` to explicitly save a useful project note
 and recall it in a later run. This example connects to Claude-Mem's existing
 local worker through its built MCP server; it adds no memory service or database.
@@ -27,7 +31,7 @@ model provider and credentials you already use with Strands.
 ## Connect and verify
 
 Install Claude-Mem using the [installation guide](/installation), start its
-worker, and check `npx claude-mem doctor`. Keep the worker's configured port and
+worker, and check `node dist/npx-cli/index.js doctor`. Keep the worker's configured port and
 provider settings. From a checkout of this repository:
 
 ```bash
@@ -141,7 +145,7 @@ detail retrieval. The MCP process starts from a directory with spaces. Eight
 harmless observations remain in that worker. This uses the real built MCP server,
 worker and SQLite; it verifies SDK/tool execution, not model-generated answers.
 
-If a command fails, check `npx claude-mem doctor`, the bundle path and worker
+If a command fails, check `node dist/npx-cli/index.js doctor`, the bundle path and worker
 data-directory/port settings. A stopped worker must produce a nonzero exit and
 no success JSON. Start it yourself before retrying; no pending inference is replayed.
 

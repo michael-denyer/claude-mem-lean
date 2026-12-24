@@ -4,6 +4,10 @@ description: Hermes Agent remembers its work with claude-mem and shares one memo
 icon: feather
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 claude-mem plugs into [Hermes Agent](https://hermes-agent.nousresearch.com) as a memory provider. Hermes records its prompts, tool calls and memory notes in claude-mem, and at the start of each turn it is handed the notes that match the prompt. A Hermes session and a Claude Code session in the same checkout read and write the same project memory.
@@ -13,7 +17,7 @@ For community Hermes One / Hermes Desktop, see the separate [Desktop MCP setup](
 ## Install
 
 ```bash
-npx claude-mem install --ide hermes
+node dist/npx-cli/index.js install --ide hermes
 ```
 
 The installer:
@@ -42,12 +46,12 @@ The installer keeps unrelated settings and comments. It refuses YAML shapes it c
 When the plugin is listed in the Hermes catalog, `hermes plugins install claude-mem` copies the reviewed commit into the Hermes plugin directory. That install does not select `memory.provider` and does not add the MCP search server. Until the listing is merged, use the installer above.
 
 <Info>
-Hermes runs one external memory provider at a time. If another one was selected, the installer says so and `npx claude-mem uninstall` puts it back. Hermes's built-in memory (`MEMORY.md` / `USER.md`) stays on; what it saves is also filed in claude-mem.
+Hermes runs one external memory provider at a time. If another one was selected, the installer says so and `node dist/npx-cli/index.js uninstall` puts it back. Hermes's built-in memory (`MEMORY.md` / `USER.md`) stays on; what it saves is also filed in claude-mem.
 </Info>
 
 ## How it works
 
-Run `npx claude-mem hermes status` with `HERMES_HOME` set to the profile your backend uses. It reports the profile and configuration paths, selected memory provider, provider files, and MCP registration. This inspects files on disk. Verify automatic capture and context in a fresh backend session.
+Run `node dist/npx-cli/index.js hermes status` with `HERMES_HOME` set to the profile your backend uses. It reports the profile and configuration paths, selected memory provider, provider files, and MCP registration. This inspects files on disk. Verify automatic capture and context in a fresh backend session.
 
 | Hermes event | claude-mem call | Purpose |
 | --- | --- | --- |
@@ -73,7 +77,7 @@ The MCP entry gives Hermes `dumb_search`, `search`, `timeline`, `get_observation
 ## Uninstall
 
 ```bash
-npx claude-mem uninstall
+node dist/npx-cli/index.js uninstall
 ```
 
 Removes the provider files, puts back the `memory.provider` you had before (unless you changed it since), and removes `mcp_servers.claude-mem` only if the installer added it and it has not been edited since.

@@ -134,7 +134,7 @@ async function connectLocalWorker(): Promise<GbrainWorkerClient> {
   try {
     await worker.ready();
   } catch (error) {
-    throw new WorkerUnavailableError(`The Claude-Mem worker is not reachable (${describe(error)}). Start it with: npx claude-mem start`);
+    throw new WorkerUnavailableError(`The Claude-Mem worker is not reachable (${describe(error)}). Start it with: claude-mem start`);
   }
   // One attempt per call. A reply with an error status is that request's
   // answer; a transport failure or timeout means the worker did not answer.

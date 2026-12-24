@@ -181,7 +181,7 @@ export function installHermesIntegration(options: HermesInstallOptions = {}): nu
   if (!mcpOnly && !source) {
     console.error('Could not find the Hermes plugin shipped with claude-mem.');
     console.error('  Expected at: <marketplace>/hermes/claude-mem/');
-    console.error('  Re-run `npx claude-mem install` to populate the marketplace,');
+    console.error('  Re-run `node dist/npx-cli/index.js install` to populate the marketplace,');
     console.error('  or set CLAUDE_MEM_DEV_HOOK_SOURCE=1 to resolve from the cwd (dev only).');
     return 1;
   }

@@ -4,6 +4,10 @@ description: Persistent memory for Zed — MCP recall and explicit save via Zed'
 icon: code
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 The Zed integration connects Zed's Agent Panel to claude-mem through Zed's
@@ -70,18 +74,18 @@ the key name first.
 
 Prerequisites: Zed 0.140.0 or later (MCP support since 0.140.0; latest
 release at time of writing: 1.28.1), claude-mem installed, and the
-claude-mem worker running (`npx claude-mem start`).
+claude-mem worker running (`claude-mem start`).
 
 Run the interactive installer and let it auto-detect Zed:
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 Or install only the Zed integration:
 
 ```bash
-npx claude-mem install --ide zed
+node dist/npx-cli/index.js install --ide zed
 ```
 
 What the installer does:
@@ -109,9 +113,9 @@ project override, copy the entry by hand and keep the path local-only.
 
 ### Manual setup
 
-If you prefer not to run the installer, add the entry yourself. Find the
-server path with `npx claude-mem` installed (`plugin/scripts/mcp-server.cjs`
-under the installed plugin), then add to `settings.json`:
+If you prefer not to run the installer, add the entry yourself. The server
+is `plugin/scripts/mcp-server.cjs` under the installed plugin. Add its absolute
+path to `settings.json`:
 
 ```json
 {
@@ -136,7 +140,7 @@ Use absolute paths: Zed does no substitution in `command` or `args`.
    observation.
 3. To verify explicit save, say: "Save to memory: the project uses SQLite
    for local persistence." Then search for it from another agent or with
-   `npx claude-mem search "SQLite local persistence"` — the note should
+   `node dist/npx-cli/index.js search "SQLite local persistence"` — the note should
    be there.
 
 How reliably the agent calls MCP tools varies by model (per Zed's own
@@ -178,7 +182,7 @@ installer never writes these files for you.
 ## Uninstall
 
 ```bash
-npx claude-mem uninstall
+node dist/npx-cli/index.js uninstall
 ```
 
 The global uninstall removes the `claude-mem` entry from `context_servers`

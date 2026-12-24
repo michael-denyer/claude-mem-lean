@@ -218,7 +218,7 @@ export type MuseCodeStatus = 'installed' | 'incomplete' | 'not-installed' | 'unr
 
 export const MUSE_CODE_STATUS_LABELS: Record<MuseCodeStatus, string> = {
   installed: 'installed',
-  incomplete: 'incomplete, run npx claude-mem muse-code install',
+  incomplete: 'incomplete, run claude-mem muse-code install',
   'not-installed': 'not installed',
   unreadable: 'unreadable settings',
 };

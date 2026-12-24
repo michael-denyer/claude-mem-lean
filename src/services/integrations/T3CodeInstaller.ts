@@ -326,7 +326,7 @@ export function uninstallT3Code(options: T3CodeOptions = {}): number {
     const removedIds = new Set(removalProviders.map(provider => provider.id));
     for (const provider of discoverT3CodeProviders(file, options.environment)) {
       if (removedIds.has(provider.id) || !pluginEnabled(provider, false)) continue;
-      console.log(`Claude-Mem stays enabled in ${provider.homePath}: T3 uses it as an unsaved default and it is shared with the CLI. Run npx claude-mem uninstall to turn it off.`);
+      console.log(`Claude-Mem stays enabled in ${provider.homePath}: T3 uses it as an unsaved default and it is shared with the CLI. Run node dist/npx-cli/index.js uninstall to turn it off.`);
     }
     return 0;
   } catch (error) {

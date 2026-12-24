@@ -190,7 +190,7 @@ export type MCodeStatus = 'installed' | 'incomplete' | 'disabled' | 'not-install
 
 export const MCODE_STATUS_LABELS: Record<MCodeStatus, string> = {
   installed: 'installed',
-  incomplete: 'incomplete, run npx claude-mem mcode install',
+  incomplete: 'incomplete, run claude-mem mcode install',
   disabled: 'disabled, "enabled" is not true so MiniMax Code does not run them',
   'not-installed': 'not installed',
   unreadable: 'unreadable config',

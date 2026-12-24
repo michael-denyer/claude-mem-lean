@@ -1,5 +1,7 @@
 # Claude-Mem Messages for Mac
 
+claude-mem-lean is not on npm. Commands that start with `node dist/npx-cli/index.js` run from a built checkout; the [README](../README.md#other-agents) shows how to make one.
+
 Take notes on the iMessage chats you pick, read from Messages on this Mac. Each chat has its own Claude-Mem project. Observing starts with new messages.
 
 ## Install and open the app
@@ -7,12 +9,12 @@ Take notes on the iMessage chats you pick, read from Messages on this Mac. Each 
 1. Install Claude-Mem and start its worker in Terminal.
 
    ```sh
-   npx claude-mem install
-   npx claude-mem start
+   node dist/npx-cli/index.js install
+   claude-mem start
    ```
 
-2. Download and unzip the release, move **Claude-Mem Messages.app** to Applications, and open it. The universal app supports macOS 14 and later on Apple silicon and Intel Macs. [Download Claude-Mem Messages for macOS](https://github.com/thedotmack/claude-mem/releases/latest/download/Claude-Mem-Messages.zip)
-3. The current release is ad-hoc signed. If macOS blocks first open, use **System Settings → Privacy & Security → Open Anyway** for the official download. [Apple's first-open instructions](https://support.apple.com/en-us/102445)
+2. [Build the app](#packaged-observer), move **Claude-Mem Messages.app** to Applications, and open it. The universal app supports macOS 14 and later on Apple silicon and Intel Macs. This fork does not publish a built app.
+3. The build is ad-hoc signed. If macOS blocks first open, use **System Settings → Privacy & Security → Open Anyway**. [Apple's first-open instructions](https://support.apple.com/en-us/102445)
 
 ## Messages on this Mac
 
@@ -98,12 +100,12 @@ Everything the app does is a `claude-mem` command, so it also works from
 Terminal (which then needs Full Disk Access itself):
 
 ```bash
-npx claude-mem imessage mac check                  # can it read Messages? is Claude-Mem up?
-npx claude-mem imessage mac chats --groups         # list group chats and their ids
-npx claude-mem imessage mac pick '<chat id>' --on --focus 'plans and money'
-npx claude-mem imessage mac pick --default-focus 'decisions and promises'
-npx claude-mem imessage mac observe                # listen until Ctrl-C
-npx claude-mem imessage mac observe --dry-run      # print what would be sent
+node dist/npx-cli/index.js imessage mac check                  # can it read Messages? is Claude-Mem up?
+node dist/npx-cli/index.js imessage mac chats --groups         # list group chats and their ids
+node dist/npx-cli/index.js imessage mac pick '<chat id>' --on --focus 'plans and money'
+node dist/npx-cli/index.js imessage mac pick --default-focus 'decisions and promises'
+node dist/npx-cli/index.js imessage mac observe                # listen until Ctrl-C
+node dist/npx-cli/index.js imessage mac observe --dry-run      # print what would be sent
 ```
 
 Your picks are saved in `~/.claude-mem/imessage-observer/mac.json`, readable

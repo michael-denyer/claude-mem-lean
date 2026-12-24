@@ -48,9 +48,9 @@ const AIDER_MEMORY_HEADER = '# claude-mem memory for Aider';
 const AIDER_PLACEHOLDER_CONTEXT = [
   '# Memory Context from Past Sessions',
   '',
-  '*No context yet. Complete your first session, then run `npx claude-mem aider sync` — context will appear here.*',
+  '*No context yet. Complete your first session, then run `claude-mem aider sync` — context will appear here.*',
   '',
-  'Use `npx claude-mem search <query>` for manual memory queries.',
+  'Use `node /path/to/claude-mem-lean/dist/npx-cli/index.js search <query>` for manual memory queries.',
 ].join('\n');
 
 const USAGE = 'Usage: claude-mem aider <install|uninstall|status|sync> [--cwd <dir>]   (acts on the project folder)';
@@ -581,7 +581,7 @@ export async function refreshAiderMemoryFile(
     return 1;
   }
   if (!context || !context.trim()) {
-    console.log('  No context yet — run `npx claude-mem aider sync` again after your first session.');
+    console.log('  No context yet — run `claude-mem aider sync` again after your first session.');
     return 0;
   }
   mkdirSync(dirname(memoryFilePath), { recursive: true });
@@ -630,7 +630,7 @@ export async function installAiderIntegration(
     // placeholder when the worker is not running; the user syncs later.
     const refreshed = await refreshAiderMemoryFile(options, fetchContext);
     if (refreshed !== 0) {
-      console.log(`  Worker not reachable — run \`npx claude-mem aider sync\` once it is running.`);
+      console.log(`  Worker not reachable — run \`claude-mem aider sync\` once it is running.`);
     }
   } catch (error) {
     console.error(`Failed to set up Aider memory file: ${error instanceof Error ? error.message : String(error)}`);
@@ -646,7 +646,7 @@ Memory:  ${memoryFilePath}
 Note: This is a file-based integration. Aider loads the memory file
 read-only into every session via .aider.conf.yml read:. There is no
 automatic capture — Aider exposes no hooks or MCP client — so refresh the
-file with \`npx claude-mem aider sync\` before a session, and save notes
+file with \`claude-mem aider sync\` before a session, and save notes
 with POST /api/memory/save (see docs).
 
 Next steps:
@@ -700,7 +700,7 @@ export function checkAiderStatus(options: AiderInstallOptions = {}): number {
     hasAiderReadEntry(readFileSync(configPath, 'utf-8'), AIDER_MEMORY_RELATIVE_PATH);
   if (installed) {
     console.log(`  Aider context: installed (${configPath})`);
-    console.log(`  Memory file: ${memoryFilePath}${existsSync(memoryFilePath) ? '' : ' (not yet created — run `npx claude-mem aider sync`)'}`);
+    console.log(`  Memory file: ${memoryFilePath}${existsSync(memoryFilePath) ? '' : ' (not yet created — run `claude-mem aider sync`)'}`);
     return 0;
   }
   console.log('  Aider context: not installed');

@@ -5,6 +5,10 @@ description: "Your coding agent forgets everything between sessions. Claude-Mem 
 
 # Claude-Mem
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 **Your coding agent forgets everything between sessions. Claude-Mem remembers for it.**
 
 Every new session, your agent starts from zero. It re-reads the same files, re-asks the same questions, and walks back into mistakes you already fixed together.
@@ -16,14 +20,14 @@ Claude-Mem runs a second agent beside it that takes notes while it works. The ne
 Install with a single command:
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 Or install from the plugin marketplace inside Claude Code:
 
 ```bash
-/plugin marketplace add thedotmack/claude-mem
-/plugin install claude-mem
+/plugin marketplace add michael-denyer/claude-mem-lean
+/plugin install claude-mem-lean@michael-denyer
 ```
 
 Restart Claude Code. Context from previous sessions will automatically appear in new sessions.
@@ -47,7 +51,7 @@ Restart Claude Code. Context from previous sessions will automatically appear in
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ Session Start → Inject context from last 10 sessions       │
+│ Session Start → Inject context from last 5 sessions        │
 └─────────────────────────────────────────────────────────────┘
                             ↓
 ┌─────────────────────────────────────────────────────────────┐
@@ -80,7 +84,7 @@ See [Architecture Overview](architecture/overview) for details.
 ## System Requirements
 
 - **Node.js**: 20.19 or later in the 20.x line, or 22.12 or later
-- **Bun** ≥ 1.2.16 (the hook launcher is compiled with Bun and that step needs it; `npx claude-mem install` installs Bun if it is missing). On macOS 27 the signed launcher needs 1.4.1 or newer.
+- **Bun** ≥ 1.2.16 (the hook launcher is compiled with Bun and that step needs it; `node dist/npx-cli/index.js install` installs Bun if it is missing). On macOS 27 the signed launcher needs 1.4.1 or newer.
 - **Claude Code** (or another supported IDE: Cursor, Windsurf, OpenCode, Codex CLI, Antigravity CLI)
 - **SQLite 3** — bundled via `bun:sqlite`
 

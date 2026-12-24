@@ -1,5 +1,7 @@
 # Claude-Mem for OMP (Oh My Pi)
 
+claude-mem-lean is not on npm. Commands that start with `node dist/npx-cli/index.js` run from a built checkout; the [README](../README.md#other-agents) shows how to make one.
+
 An [OMP](https://omp.sh) hook adapter that records OMP sessions into the same
 claude-mem store that Claude Code, Cursor, and OpenCode already write to —
 one shared memory across all your agents.
@@ -65,10 +67,10 @@ Behavioral notes (matching the OpenClaw adapter's conventions):
 
 ## Install
 
-Requires a running claude-mem worker (installed via `npx claude-mem install`).
+Requires a running claude-mem worker (installed via `node dist/npx-cli/index.js install`).
 
 ```bash
-npx claude-mem install --ide omp
+node dist/npx-cli/index.js install --ide omp
 ```
 
 This copies `omp/hooks/claude-mem.ts` to `~/.omp/agent/hooks/pre/claude-mem.ts`
@@ -94,7 +96,7 @@ cp omp/hooks/claude-mem.ts ~/.omp/agent/hooks/pre/claude-mem.ts
 ## Uninstall
 
 ```bash
-npx claude-mem uninstall   # removes the OMP hook along with all other integrations
+node dist/npx-cli/index.js uninstall   # removes the OMP hook along with all other integrations
 ```
 
 Or manually:
@@ -108,7 +110,7 @@ rm ~/.omp/agent/hooks/pre/claude-mem.ts
 Run a session in OMP, make at least one tool call, then:
 
 ```bash
-npx claude-mem search "your project"
+node dist/npx-cli/index.js search "your project"
 ```
 
 Observations from the OMP session appear alongside Claude Code / Cursor

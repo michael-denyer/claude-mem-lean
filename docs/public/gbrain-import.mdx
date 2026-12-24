@@ -3,6 +3,10 @@ title: "GBrain Import"
 description: "Turn your gbrain pages into claude-mem observations and search them with mem-search."
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 `claude-mem gbrain import` reads the pages in your [gbrain](https://github.com/garrytan/gbrain) brain and sends each new or changed page to the local claude-mem worker as one observation. The observer reads them in the **gbrain** mode, so the notes are about people, companies, projects, meetings, decisions, ideas and facts, and each one cites the page slug. They land in a `gbrain` project, next to your coding memory, and mem-search finds them.
 
 This is the other direction from [GBrain Export](/gbrain-export), which writes new claude-mem observations into gbrain. The two can run together: the import skips the pages the export wrote (see [Loop guard](#loop-guard)).
@@ -18,15 +22,15 @@ This is the other direction from [GBrain Export](/gbrain-export), which writes n
 Preview first. It lists your pages and counts what is new, changed and unchanged since the last import, and prints up to 10 of the slugs it would send next. It sends nothing to the worker and makes no model calls.
 
 ```bash
-npx claude-mem gbrain import
+node dist/npx-cli/index.js gbrain import
 ```
 
 Then send them:
 
 ```bash
-npx claude-mem gbrain import --apply              # at most 50 pages
-npx claude-mem gbrain import --apply --limit 200  # at most 200 pages
-npx claude-mem gbrain import --apply --all        # every new or changed page
+node dist/npx-cli/index.js gbrain import --apply              # at most 50 pages
+node dist/npx-cli/index.js gbrain import --apply --limit 200  # at most 200 pages
+node dist/npx-cli/index.js gbrain import --apply --all        # every new or changed page
 ```
 
 | Option | Description |
@@ -83,5 +87,5 @@ Then `timeline` and `get_observations` as usual. Each observation names its page
 
 - **`gbrain is not installed or cannot be started`** — install gbrain from https://github.com/garrytan/gbrain, or set `CLAUDE_MEM_GBRAIN_BIN` to the absolute path from `which gbrain`.
 - **`gbrain list failed: ...`** — the message is gbrain's own. Run `gbrain list --limit 1` in the same terminal to check the brain.
-- **`Stopped: The Claude-Mem worker is not reachable`** — start it with `npx claude-mem start` and run the import again.
+- **`Stopped: The Claude-Mem worker is not reachable`** — start it with `claude-mem start` and run the import again.
 - **Nothing found in search** — the observer may still be working, or it skipped the pages as empty. Check the `gbrain` project in the viewer.

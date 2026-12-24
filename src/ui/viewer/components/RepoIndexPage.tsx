@@ -428,12 +428,12 @@ export function RepoIndexPage({ draft }: RepoIndexPageProps) {
         ) : state && !state.enabled ? (
           <div className="repo-index-card">
             <p>{t('No local workspace is enrolled yet. Run the setup command below in a terminal to choose Git folders.')}</p>
-            <pre className="repo-index-code">npx claude-mem repo-index setup</pre>
+            <pre className="repo-index-code">node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup</pre>
           </div>
         ) : state?.upgradeRequired ? (
           <div className="repo-index-card">
             <p>{t('Your local repository index runtime needs a quick refresh to enable this page. Re-run the setup command in a terminal.')}</p>
-            <pre className="repo-index-code">npx claude-mem repo-index setup</pre>
+            <pre className="repo-index-code">node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup</pre>
           </div>
         ) : state ? (
           <>
@@ -492,7 +492,7 @@ export function RepoIndexPage({ draft }: RepoIndexPageProps) {
                       <p className="mem-meta">
                         {t('Your local repository index runtime needs a quick refresh to enable this page. Re-run the setup command in a terminal.')}
                       </p>
-                      <pre className="repo-index-code">npx claude-mem repo-index setup</pre>
+                      <pre className="repo-index-code">node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup</pre>
                     </>
                   ) : visibleCandidates.length === 0 ? (
                     <p className="mem-meta">

@@ -5,6 +5,10 @@ description: "System components and data flow in Claude-Mem"
 
 # Architecture Overview
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## System Components
 
 Claude-Mem operates as a Claude Code plugin with the following core components:
@@ -63,7 +67,7 @@ Uses 3-layer progressive disclosure: search → timeline → get_observations
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ 0. Install puts the claude-mem launcher on PATH                 │
-│    npx claude-mem install/update, or the startup SessionStart   │
+│    node dist/npx-cli/index.js install/update, or the startup SessionStart   │
 │    self-heal (ensure-launcher.cjs) for marketplace-only installs│
 └─────────────────────────────────────────────────────────────────┘
                               ↓
@@ -151,7 +155,7 @@ The plugin registers lifecycle hooks plus a Setup-phase `version-check.js`. Each
 - **Stop** → `hook claude-code summarize` (summary generation)
 - **SessionEnd** → `hook claude-code session-end`
 
-The runtime install (Bun, `bun install`, and compiling the launcher into `~/.local/bin` or `%LOCALAPPDATA%\claude-mem\bin`) is performed by `npx claude-mem install` / `npx claude-mem update` with a visible installer spinner. For plugin-marketplace installs, the startup self-heal places the launcher, and the Setup hook (on `claude --init` / `--maintenance`) runs `bun install` when the plugin's dependencies are missing.
+The runtime install (Bun, `bun install`, and compiling the launcher into `~/.local/bin` or `%LOCALAPPDATA%\claude-mem\bin`) is performed by `node dist/npx-cli/index.js install` / `node dist/npx-cli/index.js update` with a visible installer spinner. For plugin-marketplace installs, the startup self-heal places the launcher, and the Setup hook (on `claude --init` / `--maintenance`) runs `bun install` when the plugin's dependencies are missing.
 
 See [Plugin Hooks](/architecture/hooks) for detailed hook documentation.
 

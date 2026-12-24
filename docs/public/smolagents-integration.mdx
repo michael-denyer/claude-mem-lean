@@ -4,6 +4,10 @@ description: "Save and recall project notes through SmolAgents' existing MCP ada
 icon: "robot"
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 SmolAgents can explicitly save a useful project note in Claude-Mem and recall it
 in a later workflow. This example uses the MCP adapter already used by
 SmolAgents, native `Tool` objects and `ToolCallingAgent`. It adds no service or
@@ -34,7 +38,7 @@ in this verification. No SDK source patch is required with these pins.
 ## Connect and verify
 
 Install Claude-Mem using the [installation guide](/installation), start the worker
-and check `npx claude-mem doctor`. Keep your existing worker port, data directory
+and check `node dist/npx-cli/index.js doctor`. Keep your existing worker port, data directory
 and provider settings. From this repository's checkout:
 
 ```bash
@@ -155,7 +159,7 @@ also launches from a directory containing spaces. Eleven harmless observations
 remain in that worker. The actual built MCP server, worker and SQLite have been
 verified; model-generated answers have not.
 
-If verification fails, check `npx claude-mem doctor`, the MCP path and worker
+If verification fails, check `node dist/npx-cli/index.js doctor`, the MCP path and worker
 environment. For import errors, recreate the isolated environment from the pinned
 requirements instead of mixing this example with an MCP 2.x integration. Start a
 stopped worker yourself before retrying.

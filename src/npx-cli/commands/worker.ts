@@ -30,7 +30,7 @@ export function runWorkerAliasCommand(argv: string[] = []): void {
 
   if (!subCommand || !runWorkerLifecycleCommand(subCommand)) {
     console.error(styleText('red', `Unknown worker command: ${subCommand ?? '(none)'}`));
-    console.error('Usage: npx claude-mem worker start|stop|restart|status');
+    console.error('Usage: node dist/npx-cli/index.js worker start|stop|restart|status');
     process.exit(1);
   }
 }

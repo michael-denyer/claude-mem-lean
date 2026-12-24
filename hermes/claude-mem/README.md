@@ -1,5 +1,7 @@
 # claude-mem memory for Hermes Agent
 
+claude-mem-lean is not on npm. Commands that start with `node dist/npx-cli/index.js` run from a built checkout; the [README](../../README.md#other-agents) shows how to make one.
+
 A Hermes memory provider. Hermes and your other coding agents share one claude-mem
 memory per project.
 
@@ -26,7 +28,7 @@ memory per project.
 ## Install
 
 ```bash
-npx claude-mem install --ide hermes
+node dist/npx-cli/index.js install --ide hermes
 ```
 
 This copies the plugin to `$HERMES_HOME/plugins/claude-mem/` (default
@@ -47,7 +49,7 @@ The MCP entry gives Hermes claude-mem's search tools (`dumb_search`, `search`,
 `timeline`, `get_observations`, `save_memory`). An existing `mcp_servers.claude-mem`
 entry you wrote yourself is left alone.
 
-`npx claude-mem uninstall` removes the plugin files, puts back the memory provider
+`node dist/npx-cli/index.js uninstall` removes the plugin files, puts back the memory provider
 you had before, and removes the MCP entry only if the installer added it and it has not been edited since.
 
 ## Hermes catalog
@@ -62,7 +64,7 @@ memory:
   provider: claude-mem
 ```
 
-Until the listing is merged, install with `npx claude-mem install --ide hermes`.
+Until the listing is merged, install with `node dist/npx-cli/index.js install --ide hermes`.
 Hermes's built-in `MEMORY.md` and `USER.md` stay on either way. Notes Hermes saves
 there are also sent to claude-mem.
 

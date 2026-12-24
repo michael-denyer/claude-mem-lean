@@ -3,6 +3,10 @@ title: T3 Code Integration
 description: Native Claude-Mem hooks and MCP search for T3 Code's Codex and Claude Code providers.
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 T3 Code runs coding providers on its server's machine. Claude-Mem installs into those providers' native configuration homes, so their existing hooks capture prompts and tool results, generate summaries, and inject project context into future sessions. The same plugin supplies MCP memory search.
 
 ## Install
@@ -10,7 +14,7 @@ T3 Code runs coding providers on its server's machine. Claude-Mem installs into 
 Open T3 Code once and configure a **Codex** or **Claude Code** provider. On the machine running the T3 server, run:
 
 ```bash
-npx claude-mem@latest install --ide t3code
+node dist/npx-cli/index.js install --ide t3code
 ```
 
 `t3` and `t3-code` are aliases for `t3code`. The memory observer provider is a separate choice: use the main installer's provider selector or an explicit `--provider` flag as usual.
@@ -37,7 +41,7 @@ If T3 Code uses a custom home, export `T3CODE_HOME` before installing. For a spe
 
 ```bash
 CLAUDE_MEM_T3CODE_SETTINGS_PATH=/path/to/t3/userdata/settings.json \
-  npx claude-mem@latest install --ide t3code
+  node dist/npx-cli/index.js install --ide t3code
 ```
 
 Run on the remote server machine for a remote T3 environment, and inside WSL for a WSL-backed provider. Installing on the phone or browser's machine will not configure the remote provider.
@@ -45,14 +49,14 @@ Run on the remote server machine for a remote T3 environment, and inside WSL for
 ## Status and removal
 
 ```bash
-npx claude-mem t3code status
-npx claude-mem t3code status --settings /path/to/settings.json
-npx claude-mem t3code uninstall
+node dist/npx-cli/index.js t3code status
+node dist/npx-cli/index.js t3code status --settings /path/to/settings.json
+node dist/npx-cli/index.js t3code uninstall
 ```
 
 Status checks provider configuration, plugin enablement, marketplace registration, and runtime assets. It does not claim hook approval or successful capture: verify a new thread produces observations in the Claude-Mem viewer at `http://localhost:37777` on the server machine.
 
-Removal disables only Claude-Mem in the configured native homes, preserving other plugins and provider settings. This also disables Claude-Mem for standalone CLIs that share those homes. Homes T3 uses only as unsaved defaults are left on, and `t3code uninstall` names each one it leaves. Restart T3 Code after removal. The main `npx claude-mem uninstall` command also performs this cleanup; memory data is preserved.
+Removal disables only Claude-Mem in the configured native homes, preserving other plugins and provider settings. This also disables Claude-Mem for standalone CLIs that share those homes. Homes T3 uses only as unsaved defaults are left on, and `t3code uninstall` names each one it leaves. Restart T3 Code after removal. The main `node dist/npx-cli/index.js uninstall` command also performs this cleanup; memory data is preserved.
 
 ## Troubleshooting
 

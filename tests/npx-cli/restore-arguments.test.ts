@@ -40,7 +40,7 @@ it.each(cases)('handles $label before staging or restarting', ({ args, valid }) 
     if (valid) {
       expect(JSON.parse(readFileSync(marker, 'utf8')).snapshot).toBe(snapshot);
     } else {
-      expect(child.stderr).toContain('Usage: npx claude-mem restore <file>');
+      expect(child.stderr).toContain('Usage: node dist/npx-cli/index.js restore <file>');
       expect(readFileSync(marker, 'utf8')).toBe(previous);
     }
   } finally {

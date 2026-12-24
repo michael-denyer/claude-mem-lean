@@ -109,7 +109,7 @@ export function buildCodexUserHookGroups(
 function refuse(hooksPath: string, problem: string): never {
   throw new Error(
     `${hooksPath} ${problem}. claude-mem left the file untouched. `
-    + 'Fix or remove it, then run: npx claude-mem@latest install',
+    + 'Fix or remove it, then run: node dist/npx-cli/index.js install',
   );
 }
 

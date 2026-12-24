@@ -5,6 +5,10 @@ description: "Add persistent memory to Antigravity CLI with claude-mem"
 
 # Antigravity CLI Setup
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Claude-mem installs a native Antigravity plugin under `~/.gemini/config/plugins/claude-mem/`.
 It loads project history at session start, captures live turns and tools, and provides memory search through MCP.
 
@@ -18,7 +22,7 @@ It loads project history at session start, captures live turns and tools, and pr
 ### Step 1. Install claude-mem
 
 ```bash
-npx claude-mem install --ide antigravity
+node dist/npx-cli/index.js install --ide antigravity
 ```
 
 Automatic detection checks for `agy` on `PATH` or any of `~/.gemini/antigravity`,
@@ -107,8 +111,8 @@ Claude-mem needs an AI provider to extract observations from your sessions. Choo
 ### Step 3. Verify the installation
 
 ```bash
-npx claude-mem status
-npx claude-mem antigravity-cli status
+claude-mem status
+claude-mem antigravity-cli status
 agy plugin validate ~/.gemini/config/plugins/claude-mem --strict
 ```
 
@@ -144,24 +148,24 @@ a missed event is skipped and the transcript stays on disk.
 
 ### Hooks not firing
 
-Run `npx claude-mem antigravity-cli status`. If hooks are disabled, check the
+Run `claude-mem antigravity-cli status`. If hooks are disabled, check the
 plugin manager and the `enabled` setting under `claude-mem` in the plugin's
 `hooks.json`. Empty handler groups do not count as active hooks. Status lists
 any events active in both the native plugin and standalone hooks. To migrate
-older standalone registrations, rerun `npx claude-mem install --ide antigravity`
+older standalone registrations, rerun `node dist/npx-cli/index.js install --ide antigravity`
 and restart Antigravity.
 
 ### Worker not running
 
 ```bash
 # Check status
-npx claude-mem status
+claude-mem status
 
 # View logs
-npx claude-mem logs
+tail -n 50 ~/.claude-mem/logs/claude-mem-*.log
 
 # Restart worker
-npx claude-mem restart
+claude-mem restart
 ```
 
 ### No context appearing at session start
@@ -173,7 +177,7 @@ npx claude-mem restart
 ## Uninstalling
 
 ```bash
-npx claude-mem antigravity-cli uninstall
+claude-mem antigravity-cli uninstall
 ```
 
 Restart Antigravity after removal. The uninstaller removes generated plugin

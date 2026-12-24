@@ -1,5 +1,7 @@
 # Native harness integrations
 
+claude-mem-lean is not on npm. Commands that start with `node dist/npx-cli/index.js` run from a built checkout; the [README](../README.md#other-agents) shows how to make one.
+
 Memory provider selection and account sign-in follow the existing installer flow.
 
 ## OpenCode CLI release check
@@ -11,7 +13,7 @@ The check uses a temporary OpenCode profile, a local worker, two temporary Git r
 ## Pi
 
 ```sh
-npx claude-mem install --ide pi
+node dist/npx-cli/index.js install --ide pi
 ```
 
 Restart Pi. The installer places a self-contained extension at `~/.pi/agent/extensions/claude-mem/index.js`, with an ESM manifest and readable license notices. `PI_CODING_AGENT_DIR` overrides the agent directory. Installation and `pi status` confirm extension-file presence; they do not check the Pi version or verify automatic memory capture.
@@ -21,8 +23,8 @@ Pi 0.79.6 provides manual recall only. Automatic capture compatibility is source
 Pi provides Smart search by default through `mem_search`, `mem_timeline`, and `mem_get_observations`. Search for IDs, inspect a timeline, and fetch only the useful records. Context injection uses the worker's checkout resolver. Observations are labeled `pi`. Failed tool calls — including immediate schema validation failures emitted via `message_end` — are recorded as structured `{ is_error: true, error, validationIssues? }` observations with Pi's `Received arguments:` block stripped before storage. Setting `CLAUDE_MEM_PI_TOOL_HINT_ENABLED=true` (env or `settings.json`, default `false`) opts in to a one-shot allowlisted `<claude-mem-tool-hint>` block (≤ 400 chars) on the next turn after a validation failure.
 
 ```sh
-npx claude-mem pi status
-npx claude-mem pi uninstall
+node dist/npx-cli/index.js pi status
+node dist/npx-cli/index.js pi uninstall
 ```
 
 The installed extension keeps the contributor's MIT text in `LICENSE.txt`, the complete project Apache license and notice in `CLAUDE-MEM-LICENSE.txt` and `CLAUDE-MEM-NOTICE.txt`, and TypeBox's MIT license and version provenance in `TYPEBOX-LICENSE.txt` and `TYPEBOX-PROVENANCE.json`. Install preflights these package inputs, replaces only its seven owned files, and restores the previous files if replacement fails. Uninstall preserves unrelated files.
@@ -34,7 +36,7 @@ The recall design and text extraction build on [husniadil/pi-mem](https://github
 Install DSH and its package manager (`pnpm`) first, then:
 
 ```sh
-npx claude-mem install --ide dsh --dsh-profile web
+node dist/npx-cli/index.js install --ide dsh --dsh-profile web
 ```
 
 `web` is the default profile for DSH 0.2; start it with `dsh web`. Choose another profile with `--dsh-profile`, including an existing `tui` profile on an older host. The installer uses DSH's own `plugin --profile <name> add --workspace-root` command to install the bundled `@claude-mem/dsh` package in that profile's pnpm workspace. Restart DSH and start or restart the Claude-Mem worker. The plugin awaits DSH's `agent/created` event to inject checkout context before the first turn. Smart search follows `mem_search` → `mem_timeline` → selected `mem_get_observations`. It offers `mem_search`, `mem_timeline`, `mem_get_observations`, `mem_save`, and `mem_context`.
@@ -47,8 +49,8 @@ This integration adapts [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-
 
 ## Diagnostics and limits
 
-Use `npx claude-mem doctor` if the worker is unavailable. Pi and DSH honor persisted worker settings and environment overrides. A missing native bundle or failed DSH package-manager command is reported as an install failure. If the plugin installs but transcript setup is incomplete, the installer reports a warning with a retry command. Explicitly disabled transcript capture is preserved and reported.
+Use `node dist/npx-cli/index.js doctor` if the worker is unavailable. Pi and DSH honor persisted worker settings and environment overrides. A missing native bundle or failed DSH package-manager command is reported as an install failure. If the plugin installs but transcript setup is incomplete, the installer reports a warning with a retry command. Explicitly disabled transcript capture is preserved and reported.
 
-Full `npx claude-mem uninstall` removes the managed extension, DSH plugin from recorded profiles, and managed watch while retaining unrelated host settings.
+Full `node dist/npx-cli/index.js uninstall` removes the managed extension, DSH plugin from recorded profiles, and managed watch while retaining unrelated host settings.
 
 Source changes require `npm run build` before packing or installing from a checkout. Native bundles are produced by the release build and included in the npm package. The build preflights attribution before output writes, checks the exact supported TypeBox 1.1.24 package and full license, and bundles that same resolved entry. Update the dependency pin and full notice together for a later TypeBox version. Marketplace copies include the current root `LICENSE` and `NOTICE` pair.

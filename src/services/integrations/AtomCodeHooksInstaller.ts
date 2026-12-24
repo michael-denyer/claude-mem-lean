@@ -282,7 +282,7 @@ export type AtomCodeStatus = 'installed' | 'incomplete' | 'not-installed' | 'unr
 
 export const ATOMCODE_STATUS_LABELS: Record<AtomCodeStatus, string> = {
   installed: 'installed',
-  incomplete: 'incomplete, run npx claude-mem atomcode install',
+  incomplete: 'incomplete, run claude-mem atomcode install',
   'not-installed': 'not installed',
   unreadable: 'unreadable config',
 };

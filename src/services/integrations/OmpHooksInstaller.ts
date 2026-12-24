@@ -128,7 +128,7 @@ export async function installOmpHooks(): Promise<number> {
   if (!source) {
     console.error('Could not find the OMP hook bundle shipped with claude-mem.');
     console.error('  Expected at: <marketplace>/omp/hooks/claude-mem.ts');
-    console.error('  Re-run `npx claude-mem install` to populate the marketplace,');
+    console.error('  Re-run `node dist/npx-cli/index.js install` to populate the marketplace,');
     console.error('  or set CLAUDE_MEM_DEV_HOOK_SOURCE=1 to resolve from the cwd (dev only).');
     return 1;
   }
@@ -149,7 +149,7 @@ export async function installOmpHooks(): Promise<number> {
     if (!mcpServerPath) {
       console.error('The OMP hook is installed, but the recall tools are not: could not find mcp-server.cjs.');
       console.error(`   Expected at: ${path.join(MARKETPLACE_ROOT, 'plugin', 'scripts', 'mcp-server.cjs')}`);
-      console.error('   Run `npx claude-mem install --ide omp` again to restore it.');
+      console.error('   Run `node dist/npx-cli/index.js install --ide omp` again to restore it.');
       return 1;
     }
 

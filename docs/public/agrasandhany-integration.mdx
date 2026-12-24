@@ -52,7 +52,7 @@ never scanned.
   Python 3.11–3.13, and an LLM provider configured for Hindsight extraction
   (see its [configuration docs](https://github.com/yugandhar-maram/agrasandhany/blob/main/docs/configuration.md)).
 - A Claude-Mem source checkout with its dependencies installed, Bun 1.4.4 or
-  newer, and a running local worker (`npx claude-mem start`). Like the
+  newer, and a running local worker (`claude-mem start`). Like the
   Obsidian export, this repository script is not a command shipped inside the
   installed `claude-mem` package.
 
@@ -117,7 +117,7 @@ filesystem is agrasandhany's source of truth.
 ## Verify it end to end
 
 1. Start the worker for an isolated data directory
-   (`CLAUDE_MEM_DATA_DIR=/tmp/demo-data CLAUDE_MEM_WORKER_PORT=37771 npx claude-mem start`),
+   (`CLAUDE_MEM_DATA_DIR=/tmp/demo-data CLAUDE_MEM_WORKER_PORT=37771 claude-mem start`),
    save a note through `POST /api/memory/save`, and note its observation ID.
 2. Run the exporter against a registered vault folder.
 3. Sync the vault (`uv run agy sync run --vault <name>`) and wait for the

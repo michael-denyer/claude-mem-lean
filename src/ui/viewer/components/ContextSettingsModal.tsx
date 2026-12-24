@@ -662,7 +662,7 @@ export function SettingsPage({
                   {section === activeSection && <BackupStatusPanel />}
                 </Subsection>
                 <p className="toggle-description"><SettingsMessage message="Run {command} to restore a snapshot."
-                  values={{ command: <code>npx claude-mem restore &lt;file&gt;</code> }} /></p>
+                  values={{ command: <code>node /path/to/claude-mem-lean/dist/npx-cli/index.js restore &lt;file&gt;</code> }} /></p>
               </>}
             </>))}
           </div>}

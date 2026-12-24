@@ -189,7 +189,7 @@ export async function saveRepoIndexDecision(
   const cfg = enrollment(home);
   if (!cfg) return { ok: false, error: 'No local repository index is enrolled yet.' };
   if (!cfg.uiSupported) {
-    return { ok: false, error: 'Re-run `npx claude-mem repo-index setup` to upgrade the local runner first.' };
+    return { ok: false, error: 'Re-run `node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup` to upgrade the local runner first.' };
   }
   return new Promise((resolve) => {
     const fallback = { ok: false as const, error: 'Could not save decision right now.' };
@@ -291,7 +291,7 @@ export async function previewRepoIndexRecall(
   const cfg = enrollment(home);
   if (!cfg) return { ok: false, error: 'No local repository index is enrolled yet.' };
   if (!cfg.uiSupported) {
-    return { ok: false, error: 'Re-run `npx claude-mem repo-index setup` to upgrade the local runner first.' };
+    return { ok: false, error: 'Re-run `node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup` to upgrade the local runner first.' };
   }
   return new Promise((resolve) => {
     const fallback = { ok: false as const, error: 'Could not preview local recall right now.' };
@@ -350,13 +350,13 @@ export async function repositoryTrace(
   if (!cfg || !cfg.recall || repoRecallPausedOrDisabled()) {
     return {
       status: 'disabled',
-      text: 'Local repository trace is opt-in and currently disabled or paused. Run `npx claude-mem repo-index setup` with recall enabled to turn it on, or use built-in Read/Grep/Glob tools.',
+      text: 'Local repository trace is opt-in and currently disabled or paused. Run `node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup` with recall enabled to turn it on, or use built-in Read/Grep/Glob tools.',
     };
   }
   if (!cfg.traceSupported) {
     return {
       status: 'disabled',
-      text: 'Your local repo-index runtime needs an upgrade to support repo_index_trace. Re-run `npx claude-mem repo-index setup` (or `enable --recall`) to refresh the runner, or use built-in Read/Grep/Glob tools.',
+      text: 'Your local repo-index runtime needs an upgrade to support repo_index_trace. Re-run `node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup` (or `enable --recall`) to refresh the runner, or use built-in Read/Grep/Glob tools.',
     };
   }
   const query = typeof request.query === 'string' ? request.query.trim() : '';

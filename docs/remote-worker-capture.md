@@ -22,7 +22,7 @@ or the worker answers 403. A TLS proxy on the worker's own machine connects from
 loopback, so the worker treats every request through it as local, including
 `/api/admin/*`. Block those paths at the proxy.
 
-The URL applies to the hook commands, the MCP server and the `npx claude-mem`
+The URL applies to the hook commands, the MCP server and the CLI
 commands. The Hermes, OpenClaw and OpenCode integrations keep their own host and
 port settings and do not read it.
 

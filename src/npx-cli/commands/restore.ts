@@ -20,8 +20,8 @@ import { resolveSnapshotInside, stagePendingRestore } from '../../services/backu
 import { runRestartCommand } from './runtime.js';
 
 function printRestoreUsage(): void {
-  console.error('Usage: npx claude-mem restore <file>');
-  console.error('List snapshots with: npx claude-mem backup list');
+  console.error('Usage: node dist/npx-cli/index.js restore <file>');
+  console.error('List snapshots with: node dist/npx-cli/index.js backup list');
 }
 
 export function runRestoreCommand(argv: string[] = []): void {
@@ -45,12 +45,12 @@ export function runRestoreCommand(argv: string[] = []): void {
   }
   if (!existsSync(snapshotPath)) {
     console.error(styleText('red', `Snapshot not found: ${snapshotPath}`));
-    console.error(`List snapshots with: ${styleText('bold', 'npx claude-mem backup list')}`);
+    console.error(`List snapshots with: ${styleText('bold', 'node dist/npx-cli/index.js backup list')}`);
     process.exit(1);
   }
 
   stagePendingRestore(path.basename(snapshotPath));
   console.log(`Restore of ${path.basename(snapshotPath)} staged; restarting the worker to apply it.`);
-  console.log(`Then check the result with: ${styleText('bold', 'npx claude-mem backup status')}`);
+  console.log(`Then check the result with: ${styleText('bold', 'node dist/npx-cli/index.js backup status')}`);
   runRestartCommand();
 }

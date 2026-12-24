@@ -4,6 +4,10 @@ description: Persistent memory for Devin CLI, Devin Desktop, Devin cloud session
 icon: terminal
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 The Devin integration gives claude-mem persistent memory to agents running in Devin CLI, which Devin Desktop also uses. It handles four things:
@@ -20,15 +24,15 @@ Devin reads user-level hooks from the `"hooks"` key of `~/.config/devin/config.j
 ## Installation
 
 ```bash
-npx claude-mem install --ide devin
+node dist/npx-cli/index.js install --ide devin
 ```
 
 Or manage the hooks directly:
 
 ```bash
-npx claude-mem devin install
-npx claude-mem devin status
-npx claude-mem devin uninstall
+claude-mem devin install
+claude-mem devin status
+claude-mem devin uninstall
 ```
 
 Start a new Devin session afterwards and run `/hooks` to confirm the claude-mem hooks loaded, and `/mcp` or `devin mcp list` to see the `claude-mem` server.
@@ -47,7 +51,7 @@ Cloud sessions run on a fresh VM each time, and a Devin Bot runs its conversatio
 In Devin, open **Customize → Plugins → Add plugin → From repository** at the organization scope and add the `plugin` folder of this repository:
 
 ```text
-https://github.com/thedotmack/claude-mem/tree/main/plugin
+https://github.com/michael-denyer/claude-mem-lean/tree/main/plugin
 ```
 
 `plugin/.devin-plugin/plugin.json` makes Devin load the folder as a Devin plugin: hooks from `plugin/hooks.json`, MCP from `plugin/devin.mcp.json` only, and every skill in `plugin/skills`. Organization plugins reach every session in the organization, including each Devin Bot and the child sessions it starts.
@@ -62,7 +66,9 @@ initialize: |
   nvm install 22
   nvm alias default 22
   # --ide claude-code only selects where the runtime files go; Claude Code is not installed.
-  CI=1 npx -y claude-mem@latest install --ide claude-code --provider claude --no-auto-start </dev/null
+  git clone https://github.com/michael-denyer/claude-mem-lean.git ~/claude-mem-lean
+  cd ~/claude-mem-lean && npm install && npm run build
+  CI=1 node dist/npx-cli/index.js install --ide claude-code --provider claude --no-auto-start </dev/null
 ```
 
 The worker is not started during the build. The observer uses the Claude account logged in on the VM. Memory is stored on each session's VM and does not carry over to the next session.
@@ -75,7 +81,7 @@ Start a new session. Within a minute of startup:
 - `grep "hook devin\|PostToolUse" ~/.claude-mem/logs/*.log` shows Devin tool calls arriving, such as `PostToolUse: Bash(...)` for `exec`.
 - The `claude-mem` MCP server is listed among the session's MCP servers.
 
-Cloud sessions do not fire `SessionEnd`; the `Stop` hook writes each session's summary. Do not also run `npx claude-mem devin install` on cloud VMs: the plugin already provides the hooks and MCP server.
+Cloud sessions do not fire `SessionEnd`; the `Stop` hook writes each session's summary. Do not also run `claude-mem devin install` on cloud VMs: the plugin already provides the hooks and MCP server.
 
 ## Event Mapping
 

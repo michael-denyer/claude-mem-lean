@@ -36,6 +36,18 @@ const REMOVED_FOLDERS = [
   'src/services/teambrain', 'src/services/telemetry', 'src/services/top-of-mind', 'src/ui/my-work',
 ];
 
+const UPSTREAM_COMMANDS = [
+  'npx (-y )?claude-mem', '"-y", ?"claude-mem"', 'npm (install|i) -g claude-mem',
+  'plugin marketplace add (https://github\\.com/)?thedotmack/', 'plugin install claude-mem([^-]|$)',
+  'git clone https://github\\.com/thedotmack/', 'marketplaces/thedotmack',
+];
+
+// Messages, commands and pages that tell someone what to run.
+const INSTRUCTIONS = [
+  'src', 'plugin/scripts/*.js', 'plugin/skills', 'integrations', 'omp', 'hermes', 'examples', 'docs', '.github',
+  'README.md', ':!docs/CHANGELOG.md',
+];
+
 function shippedFiles(): string[] {
   const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...SHIPPED], {
     cwd: REPO_ROOT,
@@ -60,12 +72,16 @@ describe('local only', () => {
     expect(hits).toEqual([]);
   });
 
-  // `npx claude-mem` downloads upstream's package, which still has the hosted
-  // service. The opt-in repo-index commands exist only in the installer.
-  it('never sends a person or an agent to the npm package at run time', () => {
-    const run = spawnSync('git', ['grep', '-n', 'npx claude-mem', '--', 'src/shared', 'src/cli', 'src/launcher', 'src/integrations', 'src/services', 'plugin/scripts/*.js', ':!src/services/integrations'], { cwd: REPO_ROOT, encoding: 'utf-8' });
-    expect(run.status, run.stderr).toBe(0);
-    const messages = run.stdout.split('\n').filter(line => line !== '' && !/^[^:]+:\d+:\s*(?:\*|\/\/|\/\*)/.test(line) && !line.includes('repo-index'));
+  // Upstream's package and marketplace still have the hosted service. This fork
+  // is not on npm, so its commands are `claude-mem` (the launcher on PATH) and
+  // `node dist/npx-cli/index.js` in a built checkout. Source comments, and a
+  // line that says "upstream" to explain this, may name the package.
+  it('never sends a person or an agent to the upstream package or marketplace', () => {
+    const run = spawnSync('git', ['grep', '-nE', UPSTREAM_COMMANDS.join('|'), '--', ...INSTRUCTIONS], { cwd: REPO_ROOT, encoding: 'utf-8' });
+    expect(run.status, run.stderr).toBeLessThan(2);
+    const messages = run.stdout.split('\n').filter(line => line !== ''
+      && !/^[^:]+\.(?:tsx?|m?js|py|sh):\d+:\s*(?:\*|\/\/|\/\*|#)/.test(line)
+      && !/upstream/i.test(line));
     expect(messages).toEqual([]);
   });
 
