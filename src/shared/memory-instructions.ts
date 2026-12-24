@@ -73,10 +73,9 @@ export function mcpServerInstructions(options: {
   memoryInstructionsEnabled: boolean;
   repoIndexEnabled?: boolean;
 }): string {
-  const workStateRule = [
-    options.language === 'zh' ? chineseWorkStateRule : WORK_STATE_RULE,
-    options.deliverablesCaptureEnabled ? (options.language === 'zh' ? chineseDeliverablesCopyRule : DELIVERABLES_COPY_RULE) : '',
-  ].filter(Boolean).join('\n');
+  const baseWorkStateRule = options.language === 'zh' ? chineseWorkStateRule : WORK_STATE_RULE;
+  const deliverablesCopyRule = options.language === 'zh' ? chineseDeliverablesCopyRule : DELIVERABLES_COPY_RULE;
+  const workStateRule = options.deliverablesCaptureEnabled ? `${baseWorkStateRule}\n${deliverablesCopyRule}` : baseWorkStateRule;
   const memoryInstructions = options.language === 'zh' ? chineseMemoryInstructions : MEMORY_PLUGIN_INSTRUCTIONS;
   const repoIndexRule = options.language === 'zh' ? chineseRepoIndexTraceRule : REPO_INDEX_TRACE_RULE;
   return [
