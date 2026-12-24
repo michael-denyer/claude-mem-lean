@@ -995,6 +995,21 @@ describe('npx doctor Host model row', () => {
 describe('resolveDoctorOpenRouterCheckState', () => {
   const noCred = () => undefined;
 
+  it('warns that a saved hosted-service address sends nothing', () => {
+    const state = resolveDoctorOpenRouterCheckState(
+      { CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1', CLAUDE_MEM_OPENROUTER_API_KEY: 'hosted-key' },
+      {},
+      noCred,
+    );
+    expect(state.hostedService).toBe(true);
+    const check = observerProviderCheck({
+      provider: 'openrouter', claudeDetected: true, codexDetected: false,
+      hasOpenRouterKey: state.hasKey, openrouterHostedService: state.hostedService,
+    });
+    expect(check.status).toBe('warn');
+    expect(check.detail).toContain('No request was sent');
+  });
+
   it('resolves custom endpoint from OPENROUTER_BASE_URL env when disk base URL is blank', () => {
     const state = resolveDoctorOpenRouterCheckState(
       {

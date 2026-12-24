@@ -32,6 +32,7 @@ import {
   OPENAI_COMPAT_PRESETS,
   resolveOpenAICompatPreset,
 } from '../../src/shared/openai-compat-presets.js';
+import { RETIRED_OPENAI_COMPAT_PRESETS } from '../../src/shared/retired-openai-compat-presets.js';
 import { getSelectedProvider } from '../../src/services/worker/provider-dispatch.js';
 import { PaidSendBudget } from '../../src/services/worker/paid-send-budget.js';
 import { isTemperatureRejection, openAICompatReasoningBody, resetReasoningFieldRejectionsForTesting, resetTemperatureRejectionsForTesting } from '../../src/services/worker/reasoning-budget.js';
@@ -77,6 +78,18 @@ describe('openai-compatible presets', () => {
     expect(resolveOpenAICompatPreset('').id).toBe('custom');
     expect(resolveOpenAICompatPreset(undefined).id).toBe('custom');
     expect(resolveOpenAICompatPreset(42).id).toBe('custom');
+  });
+
+  it('still reaches the endpoint of a preset it no longer offers', () => {
+    expect(resolveOpenAICompatPreset('orcarouter')).toMatchObject({
+      id: 'orcarouter', baseUrl: 'https://api.orcarouter.ai/v1', defaultModel: 'openai/gpt-4o-mini', requiresApiKey: true,
+    });
+    expect(RETIRED_OPENAI_COMPAT_PRESETS).toHaveLength(25);
+    const offered = new Set(OPENAI_COMPAT_PRESETS.map(preset => preset.id));
+    for (const [id, , baseUrl] of RETIRED_OPENAI_COMPAT_PRESETS) {
+      expect(offered.has(id)).toBe(false);
+      expect(resolveOpenAICompatPreset(id).baseUrl).toBe(baseUrl);
+    }
   });
 
   it('has unique ids and a custom escape hatch', () => {

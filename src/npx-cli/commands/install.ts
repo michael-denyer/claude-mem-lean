@@ -13,6 +13,12 @@ import { readProjectAttribution, replaceOwnedFiles } from '../../shared/owned-fi
 import { homedir } from 'os';
 import { join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
+import {
+  HOSTED_SERVICE_REFUSED_ACTION,
+  HOSTED_SERVICE_REFUSED_MESSAGE,
+  isHostedServiceUrl,
+  resolveEffectiveOpenRouterBaseUrl,
+} from '../../shared/openrouter-endpoint.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
 import { loadClaudeMemEnv, saveClaudeMemEnv } from '../../shared/EnvManager.js';
@@ -1191,9 +1197,16 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     log.info('Configured claude-mem to use your logged-in Claude SDK account.');
   };
 
-  // A provider reused from settings on an update or non-interactive run is already
-  // configured, and must survive a non-TTY `npx claude-mem update` untouched.
+  const savedEndpointIsHosted = isHostedServiceUrl(
+    resolveEffectiveOpenRouterBaseUrl(persistedSettings.CLAUDE_MEM_OPENROUTER_BASE_URL),
+  );
+
+  // A provider reused from settings is already configured, and must survive
+  // untouched.
   if (options.providerSource === 'persisted' && options.provider) {
+    if (options.provider === 'openrouter' && savedEndpointIsHosted) {
+      log.warn(`${HOSTED_SERVICE_REFUSED_MESSAGE} ${HOSTED_SERVICE_REFUSED_ACTION}`);
+    }
     return options.provider;
   }
 
@@ -1247,7 +1260,10 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 
   const existingKey = getSetting(keyEnvName as keyof SettingsDefaults) as string | undefined;
-  if (existingKey && existingKey.trim().length > 0) {
+  // A key saved for the hosted service is not a personal key: ask for one, and
+  // point OpenRouter back at its own address.
+  const existingKeyIsHosted = selectedProvider === 'openrouter' && savedEndpointIsHosted;
+  if (existingKey && existingKey.trim().length > 0 && !existingKeyIsHosted) {
     const wrote = mergeSettings({ CLAUDE_MEM_PROVIDER: selectedProvider });
     if (wrote) log.info(`Saved provider=${selectedProvider} to ~/.claude-mem/settings.json`);
     return selectedProvider;
@@ -1635,9 +1651,27 @@ function missingProviderKey(provider: ProviderId, persisted: Record<string, unkn
   return provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 }
 
-/** An update repairs only the missing credential; it never switches a saved provider on cancellation. */
-async function completeUpdateProviderSetup(options: InstallOptions): Promise<void> {
-  if (!options.update || options.providerSource !== 'persisted' || !options.provider) return;
+/**
+ * Keep the saved provider on an update and on an interactive reinstall: only
+ * --provider changes it. Defaulting a reinstall to claude would move the spend
+ * to the Anthropic plan and clear the keys in ~/.claude-mem/.env.
+ * validateNonInteractiveProvider does the same for a run without a terminal.
+ * Exported for tests.
+ */
+export function keepPersistedProvider(options: InstallOptions, interactive: boolean = isInteractive): void {
+  if (options.provider) return;
+  const provider = readPersistedInstallerSettings().CLAUDE_MEM_PROVIDER;
+  const legacyDefault = options.update === true && provider === undefined
+    && existsSync(join(marketplaceDirectory(), 'plugin', '.claude-plugin', 'plugin.json'));
+  if ((interactive && isPersistedProvider(provider)) || legacyDefault) {
+    options.provider = isPersistedProvider(provider) ? provider : 'claude';
+    options.providerSource = 'persisted';
+  }
+}
+
+/** A kept provider gets only its missing credential repaired; cancelling never switches it. */
+async function completePersistedProviderSetup(options: InstallOptions): Promise<void> {
+  if (options.providerSource !== 'persisted' || !options.provider) return;
   const missing = missingProviderKey(options.provider, readPersistedInstallerSettings());
   if (!missing) return;
   if (!isInteractive) throw new Error('Provider credentials are missing. Run npx claude-mem update in an interactive terminal to finish setup.');
@@ -1865,16 +1899,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   const version = readPluginVersion();
   // Snapshot before settings getters can fill defaults: a legacy install's
   // saved provider still counts as setup.
-  if (options.update && !options.provider) {
-    const persisted = readPersistedInstallerSettings();
-    const provider = persisted.CLAUDE_MEM_PROVIDER;
-    const legacyDefault = provider === undefined
-      && existsSync(join(marketplaceDirectory(), 'plugin', '.claude-plugin', 'plugin.json'));
-    if ((isInteractive && isPersistedProvider(provider)) || legacyDefault) {
-      options.provider = isPersistedProvider(provider) ? provider : 'claude';
-      options.providerSource = 'persisted';
-    }
-  }
+  keepPersistedProvider(options);
   validateNonInteractiveProvider(options, summary);
   // Captured by the runtime-setup task below; reported on install_completed
   // so funnel dropoff can be sliced by toolchain versions.
@@ -2131,8 +2156,8 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
     log.info('Claude Code: leaving native auto-memory enabled unless you explicitly opt in to disabling it.');
   }
 
-  // An update whose saved provider lost its key repairs only that credential.
-  await completeUpdateProviderSetup(options);
+  // A kept provider that lost its key repairs only that credential.
+  await completePersistedProviderSetup(options);
   const selectedProvider = await promptProvider(options);
   if (selectedProvider === 'claude') {
     await promptClaudeModel(options, isInteractive && !(options.update && options.providerSource === 'persisted'));

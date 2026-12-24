@@ -92,6 +92,11 @@ describe('provider-dispatch', () => {
       expect(getSelectedProvider()).toBe('openrouter');
     });
 
+    it('does not move a saved hosted-service setup to the Anthropic plan', () => {
+      pinOpenRouterEnv({ CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1' });
+      expect(getSelectedProvider()).toBe('openrouter');
+    });
+
     it('falls through to claude when openrouter is selected but has no key', () => {
       pinOpenRouterEnv({ CLAUDE_MEM_OPENROUTER_API_KEY: '' });
       expect(getSelectedProvider()).toBe('claude');
@@ -121,6 +126,15 @@ describe('provider-dispatch', () => {
       process.env.CLAUDE_MEM_OPENROUTER_API_KEY = '';
       process.env.CLAUDE_MEM_GEMINI_API_KEY = '';
     };
+
+    it('keeps openai-compatible for a saved preset that is no longer offered', () => {
+      process.env.CLAUDE_MEM_PROVIDER = 'openai-compatible';
+      process.env.CLAUDE_MEM_OPENAI_COMPAT_PRESET = 'orcarouter';
+      process.env.CLAUDE_MEM_OPENAI_COMPAT_BASE_URL = '';
+      process.env.CLAUDE_MEM_OPENAI_COMPAT_MODEL = '';
+      process.env.CLAUDE_MEM_OPENAI_COMPAT_API_KEY = 'fixture-key';
+      expect(getSelectedProvider()).toBe('openai-compatible');
+    });
 
     it('selects openai-compatible when a session model is threaded and the opt-in is on', () => {
       pinBareCustomEndpoint('true');

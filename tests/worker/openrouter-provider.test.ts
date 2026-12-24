@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { OpenRouterProvider } from '../../src/services/worker/OpenRouterProvider.js';
 import { markEndpointRefusesStreamingForTests } from '../../src/services/worker/streamed-chat-completion.js';
 
@@ -32,5 +32,39 @@ describe('OpenRouterProvider token compatibility', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('OpenRouterProvider with a saved hosted-service address', () => {
+  const originalFetch = globalThis.fetch;
+  const saved = {
+    CLAUDE_MEM_OPENROUTER_BASE_URL: process.env.CLAUDE_MEM_OPENROUTER_BASE_URL,
+    CLAUDE_MEM_OPENROUTER_API_KEY: process.env.CLAUDE_MEM_OPENROUTER_API_KEY,
+  };
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('refuses both kinds of observer turn before anything is sent, and says what to change', async () => {
+    process.env.CLAUDE_MEM_OPENROUTER_BASE_URL = 'https://cmem.ai/api/inference/v1';
+    process.env.CLAUDE_MEM_OPENROUTER_API_KEY = 'sk-or-personal';
+    let sent = 0;
+    globalThis.fetch = (() => { sent += 1; return Promise.resolve(new Response('{}')); }) as unknown as typeof fetch;
+    const provider = new OpenRouterProvider({} as never, { getSession: () => undefined } as never);
+
+    for (const turn of [
+      () => provider.startSession({ sessionDbId: 1 } as never),
+      () => provider.observeConversation({ sessionDbId: 1, contentSessionId: 'c' } as never),
+    ]) {
+      const error = await turn().catch((e: unknown) => e) as { kind?: string; action?: string };
+      expect(error.kind).toBe('setup_required');
+      expect(error.action).toContain('CLAUDE_MEM_OPENROUTER_BASE_URL');
+    }
+    expect(sent).toBe(0);
   });
 });

@@ -30,6 +30,9 @@ import { isLocalEndpointUrl } from '../../shared/local-endpoint-url.js';
 import { buildKeyPool } from '../../shared/api-key-pool.js';
 import {
   configuredOpenRouterEndpointClass,
+  HOSTED_SERVICE_REFUSED_ACTION,
+  HOSTED_SERVICE_REFUSED_MESSAGE,
+  isHostedServiceUrl,
   openRouterEndpointLabel,
   resolveEffectiveOpenRouterBaseUrl,
   type OpenRouterEndpointClass,
@@ -641,6 +644,8 @@ export interface OpenAICompatCheckStatus {
 export interface DoctorOpenRouterCheckState {
   endpointClass: OpenRouterEndpointClass;
   hasKey: boolean;
+  /** The saved address is upstream's hosted service, which the worker refuses. */
+  hostedService?: true;
 }
 
 function trimmedDoctorSetting(value: unknown): string {
@@ -661,7 +666,11 @@ export function resolveDoctorOpenRouterCheckState(
     trimmedDoctorSetting(resolvedSettings.CLAUDE_MEM_OPENROUTER_API_KEY) || getCred('OPENROUTER_API_KEY') || '',
     trimmedDoctorSetting(resolvedSettings.CLAUDE_MEM_OPENROUTER_API_KEYS) || getCred('OPENROUTER_API_KEYS') || '',
   );
-  return { endpointClass: configuredOpenRouterEndpointClass(baseUrl), hasKey: keys.length > 0 };
+  return {
+    endpointClass: configuredOpenRouterEndpointClass(baseUrl),
+    hasKey: keys.length > 0,
+    ...(isHostedServiceUrl(baseUrl) ? { hostedService: true as const } : {}),
+  };
 }
 
 export interface ObserverProviderCheckOptions {
@@ -675,6 +684,7 @@ export interface ObserverProviderCheckOptions {
   configuredCodexPath?: string;
   hasOpenRouterKey?: boolean;
   openrouterEndpointClass?: OpenRouterEndpointClass;
+  openrouterHostedService?: boolean;
   hasGeminiKey?: boolean;
   openaiCompat?: OpenAICompatCheckStatus;
 }
@@ -768,6 +778,9 @@ export function observerProviderCheck(options: ObserverProviderCheckOptions): Ch
   }
 
   if (provider === 'openrouter') {
+    if (options.openrouterHostedService) {
+      return { name, status: 'warn', detail: `${HOSTED_SERVICE_REFUSED_MESSAGE} ${HOSTED_SERVICE_REFUSED_ACTION}`, required: false };
+    }
     const endpointLabel = openRouterEndpointLabel(options.openrouterEndpointClass ?? 'openrouter');
     if (options.hasOpenRouterKey) {
       return {
@@ -1284,6 +1297,7 @@ export async function runDoctorCommand(): Promise<void> {
     configuredCodexPath,
     hasOpenRouterKey: openRouterState.hasKey,
     openrouterEndpointClass: openRouterState.endpointClass,
+    openrouterHostedService: openRouterState.hostedService,
     hasGeminiKey: geminiKeys.length > 0,
     openaiCompat: {
       hasEndpoint: Boolean(compatBaseUrl),

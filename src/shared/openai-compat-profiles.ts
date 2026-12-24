@@ -18,7 +18,7 @@
 import { MAX_POOL_KEYS } from './api-key-pool.js';
 import { parseChatCompletionsExtraBody } from './chat-completions-extra-body.js';
 import {
-  OPENAI_COMPAT_PRESETS,
+  isKnownOpenAICompatPreset,
   resolveOpenAICompatPreset,
   type OpenAICompatPreset,
 } from './openai-compat-presets.js';
@@ -30,7 +30,6 @@ const MAX_REPORTED_PROFILE_NAMES = 20; // Bounds the aggregated warning list so 
 const PROFILES_SETTING = 'CLAUDE_MEM_OPENAI_COMPAT_PROFILES';
 const KEY_WITH_SPACE_OR_CONTROL = /[\s\x00-\x1f\x7f]/;
 const ALLOWED_PROFILE_FIELDS = new Set(['preset', 'baseUrl', 'model', 'keyIndexes', 'extraBody']);
-const KNOWN_PRESET_IDS = new Set(OPENAI_COMPAT_PRESETS.map((preset) => preset.id));
 
 export interface OpenAICompatNamedProfile {
   name: string;
@@ -224,7 +223,7 @@ export function parseOpenAICompatProfiles(raw: unknown): ParsedOpenAICompatProfi
       }
       const presetId = entry.preset.trim().toLowerCase();
       if (presetId !== '') {
-        if (!KNOWN_PRESET_IDS.has(presetId)) {
+        if (!isKnownOpenAICompatPreset(presetId)) {
           // An empty optional field means "not set". An unknown preset with a
           // usable baseUrl drops only the preset; the entry keeps its endpoint.
           if (explicitBaseUrl === '') {

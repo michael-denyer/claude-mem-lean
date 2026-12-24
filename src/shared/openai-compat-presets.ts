@@ -28,6 +28,8 @@
  * one is an advert for it and `custom` reaches it just as well.
  */
 
+import { RETIRED_OPENAI_COMPAT_PRESETS } from './retired-openai-compat-presets.js';
+
 export interface OpenAICompatPreset {
   id: string;
   /** Shown in the installer and the settings UI. */
@@ -216,6 +218,20 @@ export function resolvePresetDefaultModel(rawOverride: unknown, presetDefault: s
   return override || presetDefault;
 }
 
+const RETIRED_PRESETS: readonly OpenAICompatPreset[] = RETIRED_OPENAI_COMPAT_PRESETS.map(
+  ([id, label, baseUrl, defaultModel]) => ({ id, label, baseUrl, defaultModel, requiresApiKey: true, hint: '' }),
+);
+
+function findPreset(id: string): OpenAICompatPreset | undefined {
+  return OPENAI_COMPAT_PRESETS.find(preset => preset.id === id)
+    ?? RETIRED_PRESETS.find(preset => preset.id === id);
+}
+
+/** Whether a saved id names an endpoint, including one no longer offered. */
+export function isKnownOpenAICompatPreset(id: string): boolean {
+  return findPreset(id) !== undefined;
+}
+
 /**
  * Look up a preset by id. An unknown or empty id resolves to `custom` rather
  * than throwing: a typo in settings.json should degrade to "configure it by
@@ -225,7 +241,7 @@ export function resolvePresetDefaultModel(rawOverride: unknown, presetDefault: s
 export function resolveOpenAICompatPreset(id: unknown): OpenAICompatPreset {
   const wanted = typeof id === 'string' ? id.trim().toLowerCase() : '';
   if (!wanted) return getPreset(DEFAULT_OPENAI_COMPAT_PRESET_ID);
-  return OPENAI_COMPAT_PRESETS.find(preset => preset.id === wanted)
+  return findPreset(wanted)
     ?? getPreset(DEFAULT_OPENAI_COMPAT_PRESET_ID);
 }
 
