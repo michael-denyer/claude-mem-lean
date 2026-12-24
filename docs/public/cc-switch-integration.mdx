@@ -24,18 +24,18 @@ The server command runs the installed plugin, so updating the plugin updates the
 
 Open this link after CC Switch is installed:
 
-[Add Claude-Mem memory search in CC Switch](ccswitch://v1/import?resource=mcp&apps=gemini,workbuddy,codebuddy&config=eyJtY3BTZXJ2ZXJzIjp7ImNsYXVkZS1tZW0iOnsidHlwZSI6InN0ZGlvIiwiY29tbWFuZCI6InNoIiwiYXJncyI6WyItYyIsImV4ZWMgbm9kZSBcIiRIT01FLy5jbGF1ZGUvcGx1Z2lucy9tYXJrZXRwbGFjZXMvbWljaGFlbC1kZW55ZXIvcGx1Z2luL3NjcmlwdHMvbWNwLXNlcnZlci5janNcIiJdfX19)
+[Add Claude-Mem memory search in CC Switch](ccswitch://v1/import?resource=mcp&apps=gemini,workbuddy,codebuddy&config=eyJtY3BTZXJ2ZXJzIjp7ImNsYXVkZS1tZW0iOnsidHlwZSI6InN0ZGlvIiwiY29tbWFuZCI6InNoIiwiYXJncyI6WyItYyIsImV4ZWMgbm9kZSBcIiR7Q0xBVURFX0NPTkZJR19ESVI6LSRIT01FLy5jbGF1ZGV9L3BsdWdpbnMvbWFya2V0cGxhY2VzL21pY2hhZWwtZGVueWVyL3BsdWdpbi9zY3JpcHRzL21jcC1zZXJ2ZXIuY2pzXCIiXX19fQ==)
 
 If the link is not clickable, copy it:
 
 ```text
-ccswitch://v1/import?resource=mcp&apps=gemini,workbuddy,codebuddy&config=eyJtY3BTZXJ2ZXJzIjp7ImNsYXVkZS1tZW0iOnsidHlwZSI6InN0ZGlvIiwiY29tbWFuZCI6InNoIiwiYXJncyI6WyItYyIsImV4ZWMgbm9kZSBcIiRIT01FLy5jbGF1ZGUvcGx1Z2lucy9tYXJrZXRwbGFjZXMvbWljaGFlbC1kZW55ZXIvcGx1Z2luL3NjcmlwdHMvbWNwLXNlcnZlci5janNcIiJdfX19
+ccswitch://v1/import?resource=mcp&apps=gemini,workbuddy,codebuddy&config=eyJtY3BTZXJ2ZXJzIjp7ImNsYXVkZS1tZW0iOnsidHlwZSI6InN0ZGlvIiwiY29tbWFuZCI6InNoIiwiYXJncyI6WyItYyIsImV4ZWMgbm9kZSBcIiR7Q0xBVURFX0NPTkZJR19ESVI6LSRIT01FLy5jbGF1ZGV9L3BsdWdpbnMvbWFya2V0cGxhY2VzL21pY2hhZWwtZGVueWVyL3BsdWdpbi9zY3JpcHRzL21jcC1zZXJ2ZXIuY2pzXCIiXX19fQ==
 ```
 
 The link adds a server that runs `sh` with two arguments, `-c` and this command:
 
 ```bash
-exec node "$HOME/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs"
+exec node "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs"
 ```
 
 ## Windows

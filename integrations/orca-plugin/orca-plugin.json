@@ -20,7 +20,7 @@
       {
         "name": "claude-mem",
         "command": "sh",
-        "args": ["-c", "exec node \"$HOME/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs\""],
+        "args": ["-c", "exec node \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs\""],
         "env": {
           "CLAUDE_MEM_SCOPE_MODE": "workspace"
         }
