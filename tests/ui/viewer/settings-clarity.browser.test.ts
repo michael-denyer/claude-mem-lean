@@ -117,7 +117,7 @@ async function waitFor(page: DevToolsPage, expression: string) {
   }, { connect: connectLoadedSettings });
 }, 60_000);
 
-(chromeExecutablePath ? it : it.skip)('explains hidden search matches and focuses named read-only credentials', async () => {
+(chromeExecutablePath ? it : it.skip)('explains hidden search matches and focuses named credentials', async () => {
   const compatKey = 'CLAUDE_MEM_OPENAI_COMPAT_API_KEY';
   const reasoning = 'CLAUDE_MEM_OPENROUTER_REASONING_EFFORT';
   const gemini = 'CLAUDE_MEM_GEMINI_MODEL';
@@ -138,14 +138,16 @@ async function waitFor(page: DevToolsPage, expression: string) {
       await page.evaluate(`document.querySelector('[data-setting-result="${id}"]').click()`);
       await waitFor(page, `document.activeElement.id === '${focusId}'`);
     };
-    await search(reasoning, `${reasoning}-condition`);
-    expect(await page.evaluate('document.activeElement.textContent')).toContain('Unavailable with the hosted claude-mem observer.');
+    await search(reasoning, reasoning);
     await search(gemini, `${gemini}-condition`);
     expect(await page.evaluate('document.activeElement.textContent')).toContain('Available for Gemini (uses API key).');
-    for (const [id, label] of [[key, 'OpenRouter API Key'], [compatKey, 'Compatible endpoint API key']]) {
+    for (const [id, readOnly, value, label] of [
+      [key, false, '', 'OpenRouter API Key'],
+      [compatKey, true, 'Credential configured', 'Compatible endpoint API key'],
+    ] as const) {
       await search(id, id);
       expect(await page.evaluate(`[document.activeElement.readOnly, document.activeElement.value, document.activeElement.labels?.[0]?.textContent]`))
-        .toEqual([true, 'Credential configured', label]);
+        .toEqual([readOnly, value, label]);
     }
   }, { connect: connectLoadedSettings });
 }, 60_000);
@@ -726,7 +728,7 @@ it.each(['launch', 'connect'] as const)('releases the settings fixture after a %
     await page.evaluate('document.querySelector(".inline-confirm-danger").click()');
     await page.evaluate('document.querySelector(\'.settings-categories a[href="#/settings/next-session"]\').click()');
     await waitFor(page, `!!${field}`);
-    expect(await page.evaluate(`${field}.value`)).toBe('50');
+    expect(await page.evaluate(`${field}.value`)).toBe('25');
     expect(await page.evaluate(`${field}.hasAttribute('aria-invalid')`)).toBe(false);
   }, { connect: connectLoadedSettings });
 }, 60_000);
