@@ -1197,15 +1197,19 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     log.info('Configured claude-mem to use your logged-in Claude SDK account.');
   };
 
-  const savedEndpointIsHosted = isHostedServiceUrl(
-    resolveEffectiveOpenRouterBaseUrl(persistedSettings.CLAUDE_MEM_OPENROUTER_BASE_URL),
-  );
+  const savedEndpointIsHosted = savedOpenRouterEndpointIsHosted(persistedSettings);
 
   // A provider reused from settings is already configured, and must survive
-  // untouched.
+  // untouched. promptClaudeModel applies --model to a kept claude.
   if (options.providerSource === 'persisted' && options.provider) {
     if (options.provider === 'openrouter' && savedEndpointIsHosted) {
       log.warn(`${HOSTED_SERVICE_REFUSED_MESSAGE} ${HOSTED_SERVICE_REFUSED_ACTION}`);
+    }
+    const model = options.model?.trim();
+    if (model && options.provider === 'codex') {
+      if (mergeSettings({ CLAUDE_MEM_CODEX_MODEL: model })) log.info(`Saved Codex model=${model} to ~/.claude-mem/settings.json`);
+    } else if (model && options.provider !== 'claude') {
+      log.warn(`--model was not saved: it sets the Claude or Codex model, and the saved provider is ${options.provider}. Set that provider's model in ~/.claude-mem/settings.json.`);
     }
     return options.provider;
   }
@@ -1690,6 +1694,10 @@ async function completePersistedProviderSetup(options: InstallOptions): Promise<
   }
 }
 
+function savedOpenRouterEndpointIsHosted(settings: Record<string, unknown>): boolean {
+  return isHostedServiceUrl(resolveEffectiveOpenRouterBaseUrl(settings.CLAUDE_MEM_OPENROUTER_BASE_URL));
+}
+
 /** Exported for the non-interactive contract tests; not part of the CLI surface. */
 export function validateNonInteractiveProvider(
   options: InstallOptions,
@@ -1733,6 +1741,14 @@ export function validateNonInteractiveProvider(
 
   if (options.provider === 'host') return;
   if (options.provider !== 'gemini' && options.provider !== 'openrouter') return;
+  if (options.provider === 'openrouter' && savedOpenRouterEndpointIsHosted(readPersistedInstallerSettings())) {
+    installerError(ErrorSeverity.ABORT, {
+      component: 'provider-credentials',
+      phase: 'non-interactive-validation',
+      cause: new Error(HOSTED_SERVICE_REFUSED_MESSAGE),
+      remediation: HOSTED_SERVICE_REFUSED_ACTION,
+    }, summary);
+  }
   const keyName = options.provider === 'gemini'
     ? 'CLAUDE_MEM_GEMINI_API_KEY'
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
@@ -193,6 +193,28 @@ describe('npx claude-mem update keeps the configured provider', () => {
       });
     });
 
+    it('applies --model to the codex provider it keeps', async () => {
+      writeSettings({ CLAUDE_MEM_PROVIDER: 'codex', CLAUDE_MEM_CODEX_MODEL: 'old-model' });
+
+      expect(await runReinstallProviderStep({ model: 'new-model' })).toBe('codex');
+      expect(JSON.parse(readFileSync(USER_SETTINGS_PATH, 'utf-8'))).toEqual({
+        CLAUDE_MEM_PROVIDER: 'codex', CLAUDE_MEM_CODEX_MODEL: 'new-model',
+      });
+    });
+
+    it('says so when --model cannot set the provider it keeps', async () => {
+      const before = writeSettings({ ...ENDPOINT_SETTINGS, CLAUDE_MEM_PROVIDER: 'openrouter' });
+      const warn = spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        expect(await runReinstallProviderStep({ model: 'new-model' })).toBe('openrouter');
+        expect(warn.mock.calls.flat().join(' ')).toContain('--model');
+      } finally {
+        warn.mockRestore();
+      }
+      expect(readFileSync(USER_SETTINGS_PATH, 'utf-8')).toBe(before);
+    });
+
     it('still switches when --provider asks for it', async () => {
       writeSettings({ ...ENDPOINT_SETTINGS, CLAUDE_MEM_PROVIDER: 'openrouter' });
 
@@ -208,7 +230,10 @@ describe('npx claude-mem update keeps the configured provider', () => {
       CLAUDE_MEM_OPENROUTER_API_KEY: 'hosted-key',
     });
 
-    await expect(promptProvider({ provider: 'openrouter', providerSource: 'flag' })).rejects.toThrow('missing a personal API key');
+    // Before anything is installed, and naming the address: saving a key again would not help.
+    const check = () => validateNonInteractiveProvider({ provider: 'openrouter', providerSource: 'flag' }, createInstallSummary());
+    expect(check).toThrow(InstallAbortError);
+    expect(check).toThrow('hosted claude-mem service');
     expect(readFileSync(USER_SETTINGS_PATH, 'utf-8')).toBe(before);
   });
 });
