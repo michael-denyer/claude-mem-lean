@@ -187,7 +187,7 @@ export const SETTINGS_SCHEMA = {
   CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: field('privacy', 'Keep images',
     'Keep the screenshots and images your agent reads or makes. Images stay on this computer until their event is deleted. This switch never sends images to an AI model. Turning it off stops keeping new images; images already kept stay.', boolean),
   CLAUDE_MEM_REPO_RECALL_PAUSED: field('privacy', 'Pause repository recall',
-    'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with claude-mem repo-index setup or stop maintenance with claude-mem repo-index disable.', boolean),
+    'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup or stop maintenance with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable.', boolean),
   CLAUDE_MEM_REDACT_ENABLED: field('privacy', "Redact sensitive text",
     "Redact secrets in new eligible content.", boolean),
   CLAUDE_MEM_REDACT_GENERIC_ENABLED: field('privacy', "Redact common secret patterns",

@@ -21,11 +21,11 @@ import { DATA_DIR } from '../../shared/paths.js';
 import { emitter, workerStatus } from './imessage-output.js';
 
 const USAGE = `Usage:
-  claude-mem imessage mac check   [--json] [--db <path>]
-  claude-mem imessage mac chats   [--json] [--db <path>] [--groups]
-  claude-mem imessage mac pick    [<chat-guid>] [--on|--off] [--focus <text>] [--default-focus <text>] [--json]
-  claude-mem imessage mac observe [--json] [--db <path>] [--dry-run]
-  claude-mem imessage mac contacts [--replace] [--json] < names.json   ({"+15551234567": "Ana", ...})`;
+  node dist/npx-cli/index.js imessage mac check   [--json] [--db <path>]
+  node dist/npx-cli/index.js imessage mac chats   [--json] [--db <path>] [--groups]
+  node dist/npx-cli/index.js imessage mac pick    [<chat-guid>] [--on|--off] [--focus <text>] [--default-focus <text>] [--json]
+  node dist/npx-cli/index.js imessage mac observe [--json] [--db <path>] [--dry-run]
+  node dist/npx-cli/index.js imessage mac contacts [--replace] [--json] < names.json   ({"+15551234567": "Ana", ...})`;
 
 const observerDir = () => join(DATA_DIR, 'imessage-observer');
 export const macSelectionPath = () => join(observerDir(), 'mac.json');

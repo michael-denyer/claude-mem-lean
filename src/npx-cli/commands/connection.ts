@@ -181,7 +181,7 @@ export async function runConnectionCommand(args: string[]): Promise<void> {
   const [platformSource] = positionals;
   const since = values.since ?? String(Date.now() - DEFAULT_LOOKBACK_MS);
   if (positionals.length !== 1 || !platformSource || !/^\d+$/.test(since) || !Number.isFinite(new Date(Number(since)).getTime())) {
-    throw new Error('Usage: claude-mem connection <platform> [--project <name>] [--since <epoch-ms>] [--session <id>] [--json]');
+    throw new Error('Usage: node /path/to/claude-mem-lean/dist/npx-cli/index.js connection <platform> [--project <name>] [--since <epoch-ms>] [--session <id>] [--json]');
   }
   if ((values.file !== undefined || values.fact !== undefined || values.startup)
     && (platformSource !== 'codex' || !values.session || !values.file || !values.fact || (!values.json && !values.startup))) {

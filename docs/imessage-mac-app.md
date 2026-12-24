@@ -120,4 +120,4 @@ only by you.
   `chat.db` (and its `-wal` file), read-only, starting at the newest message.
 - `src/integrations/imessage-observer/attributed-body.ts`: reads message text
   that newer macOS versions store only in `attributedBody`.
-- `src/npx-cli/commands/imessage-mac.ts`: the `claude-mem imessage mac` commands.
+- `src/npx-cli/commands/imessage-mac.ts`: the `node dist/npx-cli/index.js imessage mac` commands.

@@ -126,7 +126,7 @@ export function clearLastInstallError(dataDir: string = resolveDataDir()): void 
     rmSync(recordPath, { force: true });
   } catch (error: unknown) {
     console.warn(
-      `Could not remove ${recordPath} (${causeMessage(error)}); \`claude-mem doctor\` may still show an earlier install error. Delete the file to clear it.`,
+      `Could not remove ${recordPath} (${causeMessage(error)}); \`node dist/npx-cli/index.js doctor\` may still show an earlier install error. Delete the file to clear it.`,
     );
   }
 }

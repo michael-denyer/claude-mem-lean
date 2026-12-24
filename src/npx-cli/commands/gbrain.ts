@@ -31,7 +31,7 @@ export const DEFAULT_APPLY_LIMIT = 50;
 const SAMPLE_SLUGS = 10;
 
 export const GBRAIN_USAGE = `Usage:
-  claude-mem gbrain import [--apply] [--limit N | --all] [--project NAME] [--type T] [--slug-prefix P]
+  node dist/npx-cli/index.js gbrain import [--apply] [--limit N | --all] [--project NAME] [--type T] [--slug-prefix P]
 
   Reads your GBrain pages through the gbrain command and turns each new or
   changed page into a Claude-Mem observation in the "gbrain" project.

@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { DATA_DIR } from '../../shared/paths.js';
 
 const USAGE = `Usage:
-  claude-mem imessage chats
-  claude-mem imessage mac <check|chats|pick|observe>   (read Messages on this Mac; see docs/imessage-mac-app.md)`;
+  node dist/npx-cli/index.js imessage chats
+  node dist/npx-cli/index.js imessage mac <check|chats|pick|observe>   (read Messages on this Mac; see docs/imessage-mac-app.md)`;
 
 const statePath = () => join(DATA_DIR, 'imessage-observer', 'chats.json');
 

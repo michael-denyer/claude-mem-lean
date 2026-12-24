@@ -13,7 +13,7 @@ import { localChatObserver } from './local-observer.js';
 import { conversationKey, replayHistoricalChats } from './replay.js';
 
 const HELP = [
-  'claude-mem import chats (--workspace | <export file or folder> [--project <fallback>]) [--apply] [--model <local Ollama model>] [--limit <new turns>] [--proof]',
+  'node dist/npx-cli/index.js import chats (--workspace | <export file or folder> [--project <fallback>]) [--apply] [--model <local Ollama model>] [--limit <new turns>] [--proof]',
   '--workspace finds Claude Code and Codex chats for the current working directory.',
   'Preview the last 30 days without inference or database writes. --apply generates dated observations in the local Claude-Mem database.',
   'Replay uses a locally installed Ollama chat model. Completed turns are reused when you rerun. --proof prints local observation IDs, source message IDs, dates and projects.',

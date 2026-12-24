@@ -42,6 +42,13 @@ const UPSTREAM_COMMANDS = [
   'git clone https://github\\.com/thedotmack/', 'marketplaces/thedotmack',
 ];
 
+// The launcher on PATH runs the worker script, which has none of these.
+const CLI_ONLY_COMMANDS = [
+  "claude-mem (gbrain|hermes|connection|work-state|repo-index|imessage) ?[a-z|<-]",
+  'claude-mem install --',
+  'claude-mem import( |`)', '`claude-mem (doctor|update|repair|uninstall)\\\\?`',
+];
+
 // Messages, commands and pages that tell someone what to run.
 const INSTRUCTIONS = [
   'src', 'plugin/scripts/*.js', 'plugin/skills', 'integrations', 'omp', 'hermes', 'examples', 'docs', '.github',
@@ -82,6 +89,15 @@ describe('local only', () => {
     const messages = run.stdout.split('\n').filter(line => line !== ''
       && !/^[^:]+\.(?:tsx?|m?js|py|sh):\d+:\s*(?:\*|\/\/|\/\*|#)/.test(line)
       && !/upstream/i.test(line));
+    expect(messages).toEqual([]);
+  });
+
+  it('gives no `claude-mem` command that only the CLI in a built checkout has', () => {
+    const run = spawnSync('git', ['grep', '-nE', CLI_ONLY_COMMANDS.join('|'), '--', ...INSTRUCTIONS], { cwd: REPO_ROOT, encoding: 'utf-8' });
+    expect(run.status, run.stderr).toBeLessThan(2);
+    const messages = run.stdout.split('\n').filter(line => line !== ''
+      && !/^[^:]+\.(?:tsx?|m?js|py|sh|swift):\d+:\s*(?:\*|\/\/|\/\*|#)/.test(line)
+      && !line.includes('npx claude-mem'));
     expect(messages).toEqual([]);
   });
 

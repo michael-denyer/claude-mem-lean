@@ -924,7 +924,7 @@ export function checkAntigravityCliHooksStatus(): number {
   if (!existsSync(hooksPath)) {
     console.log('Antigravity CLI hooks.json: Not found');
     console.log(`  Expected at: ${hooksPath}\n`);
-    console.log('No hooks installed. Run: claude-mem install --ide antigravity\n');
+    console.log('No hooks installed. Run: node /path/to/claude-mem-lean/dist/npx-cli/index.js install --ide antigravity\n');
     return 0;
   }
 
@@ -954,7 +954,7 @@ export function checkAntigravityCliHooksStatus(): number {
     console.log(`Hooks: Disabled (${hooksPath})`);
   } else if (installedEvents.length === 0) {
     console.log('Hooks: Not installed');
-    console.log('Run: claude-mem install --ide antigravity\n');
+    console.log('Run: node /path/to/claude-mem-lean/dist/npx-cli/index.js install --ide antigravity\n');
   } else {
     console.log(`Hooks config: ${hooksPath}`);
     console.log(`Mode: ${hooksPath === PLUGIN_HOOKS ? 'Native plugin' : 'Standalone hooks'}`);
@@ -969,7 +969,7 @@ export function checkAntigravityCliHooksStatus(): number {
   // on every invocation, busting prefix cache. Warn the user to migrate.
   if (hasStalePreInvocation) {
     console.log(`\nStale hooks: PreInvocation context handler found (pre-#4911). This invalidates LLM prefix caching on every invocation.`);
-    console.log('Re-run install to migrate: claude-mem install --ide antigravity\n');
+    console.log('Re-run install to migrate: node /path/to/claude-mem-lean/dist/npx-cli/index.js install --ide antigravity\n');
   }
 
   // A pre-#4196 install leaves claude-mem under top-level event keys, which agy

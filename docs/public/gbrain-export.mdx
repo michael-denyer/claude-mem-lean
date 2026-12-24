@@ -3,6 +3,10 @@ title: "GBrain Export"
 description: "Write each new claude-mem observation into a gbrain brain as a page."
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 claude-mem can write every newly stored observation into a [gbrain](https://github.com/garrytan/gbrain) brain (MIT, Markdown pages and a typed graph). The pages are then searchable and linkable in gbrain alongside the notes you already keep there.
 
 This is an **export**. claude-mem pushes new observations out through the `gbrain` command you already use. It does not import gbrain pages back into claude-mem (that is the separate [GBrain Import](/gbrain-import) command), and it does not change claude-mem's own capture, search, or recall. The export is off by default, runs in the background, and never slows down or breaks capture: if gbrain is missing or a write fails, the error is logged and capture carries on.
@@ -93,7 +97,7 @@ Set `CLAUDE_MEM_GBRAIN_ENABLED` to `"false"` (or remove the setting) and restart
 
 ## Limitations
 
-- **One direction.** The export does not read gbrain pages. To bring gbrain pages into claude-mem as observations, run [`claude-mem gbrain import`](/gbrain-import).
+- **One direction.** The export does not read gbrain pages. To bring gbrain pages into claude-mem as observations, run [`node dist/npx-cli/index.js gbrain import`](/gbrain-import).
 - **New observations only.** History from before you turned the export on stays in claude-mem. The queue is in memory and is dropped when the worker stops. An observation that was skipped is not sent later.
 - **Existing pages stay as first written.** The export does not pass `--force`. A later change to the page template does not rewrite a page that is already in gbrain.
 - **One writer at a time on local PGLite.** A long `gbrain` command can make a put wait and then skip. The next new observation tries again.

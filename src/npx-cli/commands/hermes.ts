@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const USAGE = 'Usage: claude-mem hermes status | hermes install --mcp-only --project-cwd <absolute-directory> | hermes uninstall';
+const USAGE = 'Usage: node dist/npx-cli/index.js hermes status | hermes install --mcp-only --project-cwd <absolute-directory> | hermes uninstall';
 
 /** Connect a selected Hermes home without changing its memory provider. */
 export async function runHermesCommand(action: string | undefined, args: string[]): Promise<number> {

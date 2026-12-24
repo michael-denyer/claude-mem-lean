@@ -7,7 +7,7 @@ description: "Turn your gbrain pages into claude-mem observations and search the
 Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
 </Note>
 
-`claude-mem gbrain import` reads the pages in your [gbrain](https://github.com/garrytan/gbrain) brain and sends each new or changed page to the local claude-mem worker as one observation. The observer reads them in the **gbrain** mode, so the notes are about people, companies, projects, meetings, decisions, ideas and facts, and each one cites the page slug. They land in a `gbrain` project, next to your coding memory, and mem-search finds them.
+`node dist/npx-cli/index.js gbrain import` reads the pages in your [gbrain](https://github.com/garrytan/gbrain) brain and sends each new or changed page to the local claude-mem worker as one observation. The observer reads them in the **gbrain** mode, so the notes are about people, companies, projects, meetings, decisions, ideas and facts, and each one cites the page slug. They land in a `gbrain` project, next to your coding memory, and mem-search finds them.
 
 This is the other direction from [GBrain Export](/gbrain-export), which writes new claude-mem observations into gbrain. The two can run together: the import skips the pages the export wrote (see [Loop guard](#loop-guard)).
 

@@ -122,7 +122,7 @@ export function reportHermesIntegrationStatus(): number {
   console.log(`Claude-Mem provider files: ${providerInstalled ? 'present' : 'missing or incomplete'}`);
   console.log(`Claude-Mem MCP entry: ${mcpEnabled ? 'configured' : mcpConfigured ? 'disabled' : 'missing'}`);
   if (nativeSelected && !providerInstalled) {
-    console.error('Automatic capture is selected, but the provider files are incomplete. Run claude-mem install --ide hermes in this profile.');
+    console.error('Automatic capture is selected, but the provider files are incomplete. Run node /path/to/claude-mem-lean/dist/npx-cli/index.js install --ide hermes in this profile.');
     return 1;
   }
   if (nativeSelected) {

@@ -5,6 +5,10 @@ description: "Keep content out of automatic capture with privacy tags"
 
 # Private Tags
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 Use `<private>` tags to mark content you don't want claude-mem's automatic capture to persist in its observation database. This gives you fine-grained control over what gets remembered across sessions. Explicit saves are different: they keep the text as sent. See [Explicit saves](#explicit-saves).
@@ -99,7 +103,7 @@ An explicit save stores the text you submit as sent, including `<private>` block
 
 - MCP `save_memory`
 - `POST /api/memory/save`
-- `claude-mem import`
+- `node dist/npx-cli/index.js import`
 - `claude-mem memory ingest`
 - `work_state_write`
 
