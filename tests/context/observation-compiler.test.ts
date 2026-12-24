@@ -681,6 +681,9 @@ describe('dedupeObservationsByTitle', () => {
     ['version', 'Release v1.2.4 published to the marketplace', 'Release v1.2.3 published to the marketplace'],
     ['PR', 'PR #187 merged into main after review', 'PR #186 merged into main after review'],
     ['phase', 'Migration phase 2 finished', 'Migration phase 1 finished'],
+    ['reordered version', 'Release v13.1.0 published to the marketplace', 'Release v13.0.1 published to the marketplace'],
+    ['repeated version', 'Release 1.1.0 published to the marketplace', 'Release 1.0.0 published to the marketplace'],
+    ['swapped PR and phase', 'PR 2 phase 3 merged into main', 'PR 3 phase 2 merged into main'],
   ])('keeps rows whose titles differ only in the %s number', (_what, newerTitle, olderTitle) => {
     const rows = [
       createTestObservation({ id: 2, title: newerTitle, created_at_epoch: t0 }),
@@ -692,6 +695,9 @@ describe('dedupeObservationsByTitle', () => {
 
   it.each([
     ['Japanese', 'auth.ts のログイン失敗を修正', 'auth.ts にレート制限を追加'],
+    ['Japanese path', 'src/auth.ts のログイン失敗を修正', 'src/auth.ts にレート制限を追加'],
+    ['Japanese setting', 'CLAUDE_MEM_WORKER_PORT の既定値を変更', 'CLAUDE_MEM_WORKER_PORT の検証エラーを調査'],
+    ['Thai path', 'src/auth.ts แก้ไขการเข้าสู่ระบบ', 'src/auth.ts เพิ่มขีดจำกัดคำขอ'],
     ['Chinese', 'SessionStore 迁移失败的根因', 'SessionStore 新增索引'],
     ['Russian', 'Исправлена ошибка в Redis', 'Добавлен кеш Redis'],
   ])('compares every word of a %s title, not only its Latin ones', (_language, newerTitle, olderTitle) => {
