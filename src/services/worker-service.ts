@@ -36,6 +36,7 @@ import { HookSpoolRoutes } from './worker/http/routes/HookSpoolRoutes.js';
 import { HOOK_TIMEOUTS } from '../shared/hook-constants.js';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../shared/SettingsDefaultsManager.js';
 import { recordObserverInputLosses } from '../shared/observer-loss.js';
+import { restateQuotaPauseAtWorkerStart } from '../shared/quota-cooldown.js';
 import { loadRememberedModes, rememberedModesFilePath, saveRememberedModes } from './worker/session/remembered-modes-file.js';
 import { readLocalApiToken } from '../shared/hook-settings.js';
 import { readLegacyTvToken, resolveWorkerBindHost, warnOnPlainHttpRemoteTokenHost } from './worker/worker-bind-host.js';
@@ -800,6 +801,8 @@ export class WorkerService implements WorkerRef {
       port,
       startedAt: new Date().toISOString()
     });
+    // After the bind, so a losing duplicate never rewrites the live worker's notice.
+    restateQuotaPauseAtWorkerStart();
     // Liveness heartbeat: a fresh beat with a recently finished response means
     // a silent worker is slow, not dead, so the hooks' wedged-worker reclaim spares it.
     const server = this.server;

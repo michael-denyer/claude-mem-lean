@@ -66,8 +66,8 @@ for (const [width, height, touch] of [[1440, 900, false], [390, 844, true]] as c
           rawInFold: pre.textContent.includes(${JSON.stringify(RAW)}), mono: getComputedStyle(pre).fontFamily, copy: !!card.querySelector('.viewer-error-copy') };
       })()`);
       expect(card).toEqual({ shown: true, rawOutsideFold: false, folded: true, rawInFold: true, mono: expect.stringContaining('monospace'), copy: true });
-      const sizes = await page.evaluate(heights('.viewer-error-actions .mem-btn.mem-btn--primary, .viewer-error-actions a.mem-btn, .viewer-error-details summary, .viewer-error-copy'));
-      expect(Object.keys(sizes).length).toBe(4);
+      const sizes = await page.evaluate(heights('.viewer-error-actions .mem-btn, .viewer-error-details summary, .viewer-error-copy'));
+      expect(Object.keys(sizes).length).toBe(3);
       for (const size of Object.values(sizes) as number[]) expect(size).toBeGreaterThanOrEqual(touch ? 44 : 36);
     } finally { opened?.page.close(); await opened?.chrome.close(); opened?.server.stop(true); }
   }, 60_000);

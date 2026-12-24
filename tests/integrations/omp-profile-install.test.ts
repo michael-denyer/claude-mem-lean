@@ -224,7 +224,7 @@ describe('OMP installation follows the host-selected agent directory', () => {
 
     const untrusted = install('');
     expect(untrusted.exitCode).toBe(1);
-    expect(untrusted.stderr.toString()).toContain('npx claude-mem install --ide omp');
+    expect(untrusted.stderr.toString()).toContain('node dist/npx-cli/index.js install --ide omp');
     expect(existsSync(hookAt(agentDir))).toBe(true);
     expect(existsSync(mcpAt(agentDir))).toBe(false);
 

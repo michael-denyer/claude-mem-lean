@@ -30,8 +30,8 @@ the AI SDK tool execution `abortSignal`.
 First [install Claude-Mem](/installation) and start its worker:
 
 ```bash
-npx claude-mem start
-npx claude-mem status
+claude-mem start
+claude-mem status
 ```
 
 Copy the `examples/vercel-ai-sdk` directory from the repository into your local
@@ -46,7 +46,7 @@ Set the absolute path to your installed MCP script. For the default Claude
 Code marketplace installation on macOS or Linux:
 
 ```bash
-export CLAUDE_MEM_MCP_SERVER="$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs"
+export CLAUDE_MEM_MCP_SERVER="$HOME/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs"
 ```
 
 If you chose another installation directory, use its `plugin/scripts/mcp-server.cjs`.
@@ -124,7 +124,7 @@ also goes to the model provider you selected.
 Initialization and tool discovery have ten-second deadlines; tool execution
 has a fifteen-second abort signal. A stopped worker, invalid input or a timed-out
 request exits with a nonzero status and prints no successful result. Check
-`npx claude-mem status`, the MCP script path, and matching data-directory/port
+`claude-mem status`, the MCP script path, and matching data-directory/port
 settings. A save timeout is ambiguous: the worker may have committed it before
 the client stopped waiting. Retry the same note to reuse its fingerprint.
 

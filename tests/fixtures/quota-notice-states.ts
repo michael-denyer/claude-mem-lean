@@ -80,7 +80,7 @@ export const QUOTA_NOTICE_CASES: Array<{ name: string; state: ObserverHealthStat
   {
     name: '4. Claude reserve; no different backup configured',
     state: state([claudeGuard], { backupProvider: 'claude', backupDisplayName: 'your Claude plan', defaultClaudeBackup: true }),
-    expected: "⚠️ claude-mem has paused saving memories because you've used 95% of your 5-hour Claude limit (it stops at 95% to leave the rest for you). Activity during the pause isn't saved; saving starts again with new activity after 8:47 PM, when it tries Claude again. You don't need to do anything, and restarting won't change it. (To keep saving through limits, pick a backup in CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER.)\n" + QUOTA_NOTICE_MODEL_LINE,
+    expected: "⚠️ claude-mem has paused saving memories because you've used 95% of your 5-hour Claude limit (it stops at 95% to leave the rest for you). Activity during the pause isn't saved; saving starts again with new activity after 8:47 PM, when it tries Claude again. You don't need to do anything. (To keep saving through limits, pick a backup in CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER.)\n" + QUOTA_NOTICE_MODEL_LINE,
   },
   {
     name: '4. Gemini quota; configured backup cannot serve',
@@ -100,7 +100,7 @@ export const QUOTA_NOTICE_CASES: Array<{ name: string; state: ObserverHealthStat
       { ...openRouterOutage, until: Date.parse('2026-10-27T20:49:00-07:00') },
       { ...weeklyGuard, role: 'backup' },
     ]),
-    expected: "⚠️ claude-mem has paused saving memories because OpenRouter isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:47 PM, when it tries again. You don't need to do anything, and restarting won't change it.\n" + QUOTA_NOTICE_MODEL_LINE,
+    expected: "⚠️ claude-mem has paused saving memories because OpenRouter isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:47 PM, when it tries again. You don't need to do anything.\n" + QUOTA_NOTICE_MODEL_LINE,
   },
   {
     name: '6. Only backup held; OpenRouter serving',

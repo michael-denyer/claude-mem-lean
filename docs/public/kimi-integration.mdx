@@ -4,6 +4,10 @@ description: Persistent memory for Kimi Code CLI — hook-based observation reco
 icon: terminal
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 The Kimi Code harness gives claude-mem persistent memory to agents running in the Kimi Code CLI. It handles three things:
@@ -87,20 +91,20 @@ This approach keeps `MEMORY.md` under your control for curated long-term memory 
 Run the interactive installer and let it auto-detect Kimi Code:
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 The installer detects Kimi via the `~/.kimi-code/` directory or the `kimi` binary on `PATH`. You can also manage the harness directly:
 
 ```bash
 # Install only the Kimi harness
-npx claude-mem kimi install
+claude-mem kimi install
 
 # Check whether hooks and MCP are registered
-npx claude-mem kimi status
+claude-mem kimi status
 
 # Remove the claude-mem managed block and its MCP entry (preserves other config)
-npx claude-mem kimi uninstall
+claude-mem kimi uninstall
 ```
 
 ### What Gets Installed
@@ -132,17 +136,17 @@ The first time the installer modifies `config.toml`, it writes a backup to `conf
 
 ## Commands
 
-### `npx claude-mem kimi install`
+### `claude-mem kimi install`
 
 Install or upgrade the Kimi harness. If the managed block already exists, it is replaced in place (upgrade-safe).
 
-### `npx claude-mem kimi status`
+### `claude-mem kimi status`
 
 Report whether the managed hook block is present in `config.toml`.
 
-### `npx claude-mem kimi uninstall`
+### `claude-mem kimi uninstall`
 
-Remove exactly the claude-mem managed block from `config.toml`, and the `mcp-search` entry claude-mem wrote to `mcp.json` (an entry of that name pointing anywhere else is left alone). All other Kimi configuration is untouched. `npx claude-mem uninstall` runs the same cleanup.
+Remove exactly the claude-mem managed block from `config.toml`, and the `mcp-search` entry claude-mem wrote to `mcp.json` (an entry of that name pointing anywhere else is left alone). All other Kimi configuration is untouched. `node dist/npx-cli/index.js uninstall` runs the same cleanup.
 
 ## Error Handling
 

@@ -92,7 +92,7 @@ for (const stalled of ['post', 'health', 'health-body', 'readiness', 'no-success
       expect(restartRequests).toBe(1);
       if(stalled==='no-successor') {
         expect(readinessRequests).toBe(0);
-        expect(observation.status).toContain('doctor');
+        expect(observation.status).toContain('Run: claude-mem status');
         expect(observation.disabled).toBe(false);
         expect(observation.elapsed).toBeGreaterThanOrEqual(3000);
         expect(observation.elapsed).toBeLessThan(10000);

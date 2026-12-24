@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { paths } from './paths.js';
 import { loadFromFileOnce } from './hook-settings.js';
+import { HOSTED_SERVICE_REFUSED_CODE } from './openrouter-endpoint.js';
 import { viewerBaseUrl } from './viewer-url.js';
 import { relayedLine, relayedLink } from './relayed-text.js';
 import { logger } from '../utils/logger.js';
@@ -352,6 +353,19 @@ export function recordObserverQuotaCooldown(
   });
 }
 
+/**
+ * End the failure streak of a guard pause whose worker is gone. Without this,
+ * three of them keep session start warning about a pause nothing holds. A
+ * provider's own refusal stays: a restart does not lift it.
+ */
+export function endObserverQuotaGuardPause(filePath: string = defaultHealthFilePath()): void {
+  withFileLedgerLock(filePath, () => {
+    const prior = readObserverHealth(filePath);
+    if (!prior || !isQuotaGuardPause(prior)) return;
+    writeObserverHealth({ ...prior, consecutiveFailures: 0, failingSinceAt: null, streakStartedAt: null }, filePath, prior);
+  });
+}
+
 /** Clear the cooldown field after the breaker is released. */
 export function clearObserverQuotaCooldown(
   filePath: string = defaultHealthFilePath(),
@@ -645,6 +659,12 @@ function legacyQuotaProviderName(provider: string, auth?: string): string {
   }
 }
 
+/** A restart forgets a pause from claude-mem's own usage guard, so only a provider's hold outlasts one. */
+function nothingToDo(...holds: ObserverQuotaNoticeHold[]): string {
+  const guarded = holds.some(({ reason }) => reason?.kind === 'limit_guard' || reason?.kind === 'reset_buffer_guard');
+  return `You don't need to do anything${guarded ? '' : ", and restarting won't change it"}.`;
+}
+
 /** SessionStart reports only a change to saving, using facts mirrored by dispatch. */
 export function renderObserverQuotaCooldownNotice(
   state: ObserverHealthState,
@@ -677,7 +697,7 @@ export function renderObserverQuotaCooldownNotice(
       && (!hold.auth || !context.servingAuth || hold.auth === context.servingAuth));
     if (!backup || (serving && !servingIsHeld)) return '';
     const backupTime = quotaRetryTime(backup.until, nowMs);
-    return `⚠️ claude-mem has paused saving memories because ${quotaHoldReason(backup, nowMs, true)}. Activity during the pause isn't saved; saving starts again with new activity after ${backupTime}, when it tries ${relayedProviderText(backup.retryName)} again. You don't need to do anything, and restarting won't change it.\n${QUOTA_PAUSE_MODEL_LINE}`;
+    return `⚠️ claude-mem has paused saving memories because ${quotaHoldReason(backup, nowMs, true)}. Activity during the pause isn't saved; saving starts again with new activity after ${backupTime}, when it tries ${relayedProviderText(backup.retryName)} again. ${nothingToDo(backup)}\n${QUOTA_PAUSE_MODEL_LINE}`;
   }
   const time = quotaRetryTime(main.until, nowMs);
   const retryName = relayedProviderText(main.retryName);
@@ -704,14 +724,14 @@ export function renderObserverQuotaCooldownNotice(
   if (backup) {
     const backupReason = quotaHoldReason(backup, nowMs, true, true);
     const earliestTime = quotaRetryTime(Math.min(main.until, backup.until), nowMs);
-    notice = `⚠️ claude-mem has paused saving memories because ${reason} and its backup, ${relayedProviderText(backup.displayName)}, is paused (${backupReason}). Activity during the pause isn't saved; saving starts again with new activity after ${earliestTime}, when it tries again. You don't need to do anything, and restarting won't change it.`;
+    notice = `⚠️ claude-mem has paused saving memories because ${reason} and its backup, ${relayedProviderText(backup.displayName)}, is paused (${backupReason}). Activity during the pause isn't saved; saving starts again with new activity after ${earliestTime}, when it tries again. ${nothingToDo(main, backup)}`;
   } else if (main.reason?.kind === 'busy') {
     notice = `⚠️ claude-mem has paused saving memories because ${reason}. Activity during the pause isn't saved; saving starts again with new activity after ${time}, when it tries ${retryName} again.`;
   } else {
     const chooseBackup = !context.backupProvider || context.backupProvider === context.mainProvider
       ? ' (To keep saving through limits, pick a backup in CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER.)'
       : '';
-    notice = `⚠️ claude-mem has paused saving memories because ${reason}. Activity during the pause isn't saved; saving starts again with new activity after ${time}, when it tries ${retryName} again. You don't need to do anything, and restarting won't change it.${chooseBackup}`;
+    notice = `⚠️ claude-mem has paused saving memories because ${reason}. Activity during the pause isn't saved; saving starts again with new activity after ${time}, when it tries ${retryName} again. ${nothingToDo(main)}${chooseBackup}`;
   }
   return `${notice}\n${QUOTA_PAUSE_MODEL_LINE}`;
 }
@@ -855,7 +875,9 @@ export function renderObserverHealthWarning(
         ? 'Check Claude Settings → Usage for the current usage and reset time.'
         : `Check ${provider} usage settings for the current allowance and reset time.`,
       '',
-      'Restarting does not replenish allowance or clear the persisted cooldown.',
+      guard
+        ? 'Restarting does not replenish allowance: capture pauses again while usage is over the guard thresholds.'
+        : 'Restarting does not replenish allowance or clear the persisted cooldown.',
       '',
       '(Assistant: tell the user about this pause at the start of your first reply.',
       'Relay the reason accurately; do not call a precautionary pause provider exhaustion.',
@@ -907,6 +929,24 @@ export function renderObserverHealthWarning(
       '',
       'Restarting will NOT help here: after a restart the observer asks for the same model',
       'and gets the same refusal.',
+      '',
+      '(Assistant: tell the user about this outage at the very start of your first reply,',
+      'quoting the error and the "What to do" line above. Do NOT suggest restarting the worker.)',
+    ].join('\n');
+  }
+
+  // Nor can a restart change a saved address this build refuses to use.
+  if (state.lastErrorCode === HOSTED_SERVICE_REFUSED_CODE) {
+    return [
+      "⚠️ Heads up: claude-mem can't save memories right now.",
+      '',
+      `The memory observer (provider: ${provider}) is set to an address this build does not use (${sinceText}).`,
+      '',
+      ...renderFailureDetailLines(state, action),
+      '',
+      "Until the setting is changed, nothing from this session — or any other — will be remembered.",
+      '',
+      'Restarting will NOT help here: the worker reads the same setting again.',
       '',
       '(Assistant: tell the user about this outage at the very start of your first reply,',
       'quoting the error and the "What to do" line above. Do NOT suggest restarting the worker.)',

@@ -3,6 +3,10 @@ title: Kiro
 description: Automatic capture, session-start context and MCP memory search for Kiro IDE.
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Kiro IDE can record each chat in Claude-Mem and get your memory back at the start of the next one. One command sets up Kiro hooks and Claude-Mem's MCP search server. It runs locally. Kiro's own login and plan are still needed for chat.
 
 Official references: [hooks](https://kiro.dev/docs/hooks/), [MCP configuration](https://kiro.dev/docs/mcp/configuration/) and [MCP overview](https://kiro.dev/docs/mcp/).
@@ -12,15 +16,15 @@ Official references: [hooks](https://kiro.dev/docs/hooks/), [MCP configuration](
 Tested on macOS (Apple Silicon) with Kiro IDE 1.6.32. Windows, Linux and Kiro CLI were not tested.
 
 ```bash
-npx claude-mem install --ide kiro
+node dist/npx-cli/index.js install --ide kiro
 ```
 
 Or manage the integration directly:
 
 ```bash
-npx claude-mem kiro install
-npx claude-mem kiro status
-npx claude-mem kiro uninstall
+claude-mem kiro install
+claude-mem kiro status
+claude-mem kiro uninstall
 ```
 
 The installer writes two files:
@@ -28,7 +32,7 @@ The installer writes two files:
 - `~/.kiro/hooks/claude-mem.json`: Claude-Mem's own hook file. Kiro loads every file in `~/.kiro/hooks` for each workspace. If a file with this name exists and Claude-Mem did not write it, the installer stops and changes nothing.
 - `~/.kiro/settings/mcp.json`: the installer adds the `claude-mem` server and keeps your other servers. It saves a backup next to it first (`mcp.json.bak-YYYYMMDD`, once per day, readable only by you). If the file is not valid JSON, or `mcpServers` is not an object, it stops and does not change `mcp.json`. The hooks are still installed, and the command exits with an error.
 
-Each hook runs the Bun runtime and the Claude-Mem worker by absolute path. If you move or reinstall Bun, run `npx claude-mem kiro install` again.
+Each hook runs the Bun runtime and the Claude-Mem worker by absolute path. If you move or reinstall Bun, run `claude-mem kiro install` again.
 
 ### Trusted workspaces only
 
@@ -63,13 +67,13 @@ Kiro keeps up to 3,000 characters of `SessionStart` output in the model context.
 
 - **Captured**: your prompts and each tool call (name, input and result). Kiro sends no tool call ID and no assistant messages.
 - **Where it goes**: the hooks send this to the Claude-Mem worker on your computer. The worker sends it to the observer you chose with `CLAUDE_MEM_PROVIDER` (by default Claude, through your Claude account) to write observations. Memory is stored in `~/.claude-mem/`. If the worker is not reachable, the hook skips the event. It is not saved for later.
-- **Opt out**: wrap text in [`<private>` tags](/usage/private-tags) to keep it out of memory, or list tools in `CLAUDE_MEM_SKIP_TOOLS`. To stop capture, run `npx claude-mem kiro uninstall`, or set `"enabled": false` on a hook in `~/.kiro/hooks/claude-mem.json` (a later `kiro install` writes the file again).
+- **Opt out**: wrap text in [`<private>` tags](/usage/private-tags) to keep it out of memory, or list tools in `CLAUDE_MEM_SKIP_TOOLS`. To stop capture, run `claude-mem kiro uninstall`, or set `"enabled": false` on a hook in `~/.kiro/hooks/claude-mem.json` (a later `kiro install` writes the file again).
 
 ### Status and uninstall
 
-`npx claude-mem kiro status` prints `installed`, `not installed`, or that `claude-mem.json` was not written by Claude-Mem.
+`claude-mem kiro status` prints `installed`, `not installed`, or that `claude-mem.json` was not written by Claude-Mem.
 
-`npx claude-mem kiro uninstall` deletes `~/.kiro/hooks/claude-mem.json` (only if Claude-Mem wrote it) and removes only the `claude-mem` entry from `mcp.json`. If `mcp.json` cannot be read, the hook file is still deleted and the command exits with an error. `npx claude-mem uninstall` does the same as part of a full uninstall. Saved memories stay in `~/.claude-mem/`.
+`claude-mem kiro uninstall` deletes `~/.kiro/hooks/claude-mem.json` (only if Claude-Mem wrote it) and removes only the `claude-mem` entry from `mcp.json`. If `mcp.json` cannot be read, the hook file is still deleted and the command exits with an error. `node dist/npx-cli/index.js uninstall` does the same as part of a full uninstall. Saved memories stay in `~/.claude-mem/`.
 
 ## Manual MCP setup
 

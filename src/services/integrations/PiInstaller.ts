@@ -57,7 +57,7 @@ function piOwnedInputs(source: string): OwnedFile[] {
 export function installPiExtension(): number {
   const source = findPiExtensionSource();
   if (!source) {
-    console.error('Pi extension bundle is missing. Re-run npx claude-mem install after restoring the package build.');
+    console.error('Pi extension bundle is missing. Re-run node dist/npx-cli/index.js install after restoring the package build.');
     return 1;
   }
   try {

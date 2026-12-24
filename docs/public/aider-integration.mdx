@@ -4,6 +4,10 @@ description: Persistent memory for Aider — file-based context injection via .a
 icon: code
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Overview
 
 The Aider integration connects Aider's terminal sessions to claude-mem
@@ -28,7 +32,7 @@ worker API (see below), and nothing is refreshed unless you run
 |---|---|
 | Automatic capture | **No** — Aider exposes no hooks or transcript events; no transcript watcher ships in this integration |
 | Explicit save | **Via worker API only** — `POST /api/memory/save` (see below). Manual notes are searchable immediately and eligible for the next `aider sync`. |
-| Recall | **Via the injected memory file** + `npx claude-mem search <query>` outside Aider |
+| Recall | **Via the injected memory file** + `node dist/npx-cli/index.js search <query>` outside Aider |
 | Injection | **Yes** — `.claude-mem/aider-memory.md` loaded via `.aider.conf.yml` `read:` (read-only, cached) |
 | Export | **`aider sync`** — refreshes the memory file from `GET /api/context/inject` |
 | MCP recall client | **No** — Aider has no MCP client as of 0.86.x |
@@ -75,14 +79,14 @@ says why, instead of replacing it with an empty object.
 
 ## Installation
 
-Prerequisites: Aider 0.86.x (`pip install aider-chat`), a model key or local model (Aider needs one to run), and claude-mem installed with the worker running (`npx claude-mem start`).
+Prerequisites: Aider 0.86.x (`pip install aider-chat`), a model key or local model (Aider needs one to run), and claude-mem installed with the worker running (`claude-mem start`).
 
 Aider is set up per project, and only when you ask for it. The global
-`npx claude-mem install` does not offer or preselect it. Run this from the
+`node dist/npx-cli/index.js install` does not offer or preselect it. Run this from the
 project root:
 
 ```bash
-npx claude-mem aider install
+claude-mem aider install
 ```
 
 What the installer does:
@@ -97,7 +101,7 @@ What the installer does:
   other key, comment, and entry. Re-running install is a no-op.
 - Creates `.claude-mem/aider-memory.md` with a placeholder, then
   best-effort refreshes it from the worker. If the worker is not
-  running, install still succeeds — run `npx claude-mem aider sync`
+  running, install still succeeds — run `claude-mem aider sync`
   once it is.
 - Refuses to run when the project folder is your home directory: the
   memory file would land in `~/.claude-mem/`, claude-mem's own data
@@ -128,7 +132,7 @@ read:
 ```
 
 Then create `.claude-mem/aider-memory.md` and run
-`npx claude-mem aider sync` to fill it. The path is relative to the
+`claude-mem aider sync` to fill it. The path is relative to the
 directory you run Aider from — run Aider from the project root.
 
 ## Refreshing memory
@@ -136,7 +140,7 @@ directory you run Aider from — run Aider from the project root.
 Before a session, refresh the memory file from the worker:
 
 ```bash
-npx claude-mem aider sync
+claude-mem aider sync
 ```
 
 This fetches `GET /api/context/inject?projects=<key>&projects=<key>…&cwd=<project>` (every
@@ -149,12 +153,12 @@ it did not do. An empty result (no memory yet) leaves the file alone.
 
 ## Verification
 
-1. Run `npx claude-mem aider status` — it reports installed and the
+1. Run `claude-mem aider status` — it reports installed and the
    memory file path.
 2. Save a note for this project with the worker API below, or finish a
    session in another agent that records the decision. For example, save
    "The project uses SQLite for local persistence."
-3. Run `npx claude-mem aider sync`, then open
+3. Run `claude-mem aider sync`, then open
    `.claude-mem/aider-memory.md` and check the decision title is listed
    in it. The file carries the SessionStart index — decision titles and
    timeline, not full narratives (the worker renders full text only for
@@ -169,7 +173,7 @@ it did not do. An empty result (no memory yet) leaves the file alone.
    still there:
 
 ```bash
-npx claude-mem search "SQLite local persistence"
+node dist/npx-cli/index.js search "SQLite local persistence"
 ```
 
 ### Explicit save (worker API)
@@ -185,8 +189,8 @@ curl -X POST http://127.0.0.1:<worker-port>/api/memory/save \
 
 (The worker port is `37700 + uid % 100` by default; check
 `~/.claude-mem/settings.json` or `CLAUDE_MEM_WORKER_PORT` for yours.)
-The note is searchable immediately with `npx claude-mem search`. Run
-`npx claude-mem aider sync` to refresh the file. Manual notes are stored
+The note is searchable immediately with `node dist/npx-cli/index.js search`. Run
+`claude-mem aider sync` to refresh the file. Manual notes are stored
 as `discovery` observations and need no concept tags for SessionStart.
 The timeline removes `<private>` blocks before displaying a note and
 omits notes whose entire body is private. The original explicit save
@@ -196,10 +200,10 @@ retains those blocks and can still appear in search results.
 
 - **Aider does not load the memory file:** run Aider from the project
   root — `read:` paths are relative to where Aider runs. Check
-  `npx claude-mem aider status` and that `.claude-mem/aider-memory.md`
+  `claude-mem aider status` and that `.claude-mem/aider-memory.md`
   exists.
 - **`read:` entry missing after install:** check the installer targeted
-  the config you expected (`npx claude-mem aider status` prints the
+  the config you expected (`claude-mem aider status` prints the
   path). Aider searches git root, then cwd, then `$HOME` — a
   `~/.aider.conf.yml` and a project `.aider.conf.yml` are different
   files.
@@ -211,11 +215,11 @@ retains those blocks and can still appear in search results.
   as a block list with space indentation (YAML forbids tabs) and re-run
   install.
 - **`aider sync` fails with "Worker is not running":** start it with
-  `npx claude-mem start`, then sync again. The memory file is untouched
+  `claude-mem start`, then sync again. The memory file is untouched
   on failure.
 - **Memory file is empty after sync:** check that the saved note belongs
   to this project, contains public text, and that your observation type
-  filter includes `discovery`. Then run `npx claude-mem aider sync` again.
+  filter includes `discovery`. Then run `claude-mem aider sync` again.
 - **API key in `.aider.conf.yml`:** never put keys in the config file
   itself if you can avoid it — use environment variables or a `.env`
   file. The installer never prints config contents, but Aider writes a
@@ -227,7 +231,7 @@ retains those blocks and can still appear in search results.
 Run this from the project root:
 
 ```bash
-npx claude-mem aider uninstall
+claude-mem aider uninstall
 ```
 
 It removes only the claude-mem entry from `read:` —
@@ -237,7 +241,7 @@ left alone, as are all your other settings. Your memory file is left
 untouched (memory is never deleted as a side effect), and so is its
 `.git/info/exclude` line, so the file stays out of git. Delete
 `.claude-mem/aider-memory.md` yourself if you no longer want it, then run
-`npx claude-mem aider uninstall` again to drop the exclude line. Or
+`claude-mem aider uninstall` again to drop the exclude line. Or
 remove the entry by hand from `.aider.conf.yml`.
 
 ## Known limitations
@@ -248,7 +252,7 @@ remove the entry by hand from `.aider.conf.yml`.
   deliberately not shipped here.
 - No MCP client in Aider as of 0.86.x, so no in-chat recall tools and no
   in-chat explicit save. Recall is the injected file plus
-  `npx claude-mem search` outside Aider.
+  `node dist/npx-cli/index.js search` outside Aider.
 - The injected file uses the SessionStart timeline. By default it lists
   titles for recent observations and manual notes. The full-observation
   count defaults to zero. Older entries can fall outside the timeline

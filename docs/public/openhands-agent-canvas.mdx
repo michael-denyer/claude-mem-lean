@@ -13,7 +13,7 @@ The OpenHands CLI is not covered: its [install page](https://docs.openhands.dev/
 
 - Agent Canvas on a **local** backend, with a model configured in its own LLM settings. On a cloud backend, stdio servers start inside the conversation sandbox, where your local worker is not reachable.
 - A Claude-Mem worker. Without `CLAUDE_MEM_WORKER_URL`, the MCP server tries to start a local worker when it is not running. If you set `CLAUDE_MEM_WORKER_URL`, auto-start is off, so start that worker yourself first.
-- Node.js and the absolute path to Claude-Mem's `plugin/scripts/mcp-server.cjs`. A marketplace plugin install usually keeps it at `~/.claude/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs`; use the path that exists on your machine, written out in full.
+- Node.js and the absolute path to Claude-Mem's `plugin/scripts/mcp-server.cjs`. A marketplace plugin install usually keeps it at `~/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs`; use the path that exists on your machine, written out in full.
 - No Claude-Mem credentials to enter in Agent Canvas: this connection talks to your local worker. Agent Canvas still needs its own model settings.
 
 ## Connect

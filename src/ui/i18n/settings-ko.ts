@@ -2,7 +2,7 @@ import { MEANING_SEARCH_STATE_WORDS, type MeaningSearchTranslations } from '../m
 
 export const settingsKo: Record<string, string> & MeaningSearchTranslations = {
   'Pause repository recall': '저장소 검색 결과 삽입 일시 중지',
-  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with claude-mem repo-index setup or stop maintenance with claude-mem repo-index disable.': '모델 프롬프트에 로컬 경로와 기호를 추가하지 않습니다. 색인 생성은 계속됩니다. claude-mem repo-index setup으로 폴더를 등록하거나 claude-mem repo-index disable로 유지 관리를 중지하세요.',
+  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup or stop maintenance with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable.': '모델 프롬프트에 로컬 경로와 기호를 추가하지 않습니다. 색인 생성은 계속됩니다. node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup으로 폴더를 등록하거나 node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable로 유지 관리를 중지하세요.',
   'never': '없음',
   'Loading backup status...': '백업 상태를 불러오는 중…',
   'Backups are not running. Turn on automatic snapshots, save, and restart the worker.': '백업이 실행되고 있지 않습니다. 자동 스냅샷을 켜고 저장한 다음 워커를 재시작하세요.',
@@ -204,7 +204,7 @@ export const settingsKo: Record<string, string> & MeaningSearchTranslations = {
   "In a git checkout, leave memories made on your other unmerged local branches out of startup context and search. Merged, deleted and non-git work stays visible.": "git 체크아웃에서는 병합되지 않은 다른 로컬 브랜치에서 만든 메모리를 시작 컨텍스트와 검색에서 제외합니다. 병합되었거나 삭제된 작업, git 밖의 작업은 계속 보입니다.",
   "Add memory-search guidance to the MCP instructions and the Rules + Tools file.": "메모리 검색 안내를 MCP 지침과 Rules + Tools 파일에 추가합니다.",
   "Welcome hint": "시작 안내",
-  "Show the welcome hint for projects with no observations and allow eligible Claude-Mem messages at startup.": "관찰이 없는 프로젝트에 환영 안내를 표시하고, 시작 시 조건을 충족하는 Claude-Mem 메시지를 허용합니다.",
+  "Show the welcome hint for projects with no observations.": "관찰이 없는 프로젝트에 환영 안내를 표시합니다.",
   "Claude": "Claude",
   "Provider by source": "소스별 제공자",
   "Map session sources to providers in JSON. Leave blank to use the selected provider for every source.": "JSON으로 세션 소스별 제공자를 지정합니다. 비워 두면 모든 소스에 선택한 제공자를 사용합니다.",

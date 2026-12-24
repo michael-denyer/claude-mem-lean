@@ -654,7 +654,7 @@ describe('verified runtime release installation', () => {
     });
     const record = JSON.parse(readFileSync(join(root, 'data', 'last-install-error.json'), 'utf8'));
     expect(record.component).toBe(`${tool}-install`);
-    expect(record.remediation).toContain('npx claude-mem install');
+    expect(record.remediation).toContain('node dist/npx-cli/index.js install');
     expect(existsSync(join(root, 'bin'))).toBe(false);
   });
 
@@ -1010,7 +1010,7 @@ echo 'tree-sitter 0.26.9'
     expect(summary.warnings).toEqual([
       expect.objectContaining({
         component: 'tree-sitter-cli-cache',
-        remediation: expect.stringContaining('npx claude-mem repair'),
+        remediation: expect.stringContaining('node dist/npx-cli/index.js repair'),
       }),
     ]);
     expect(existsSync(join(tempDir, 'data', 'last-install-error.json'))).toBe(false);

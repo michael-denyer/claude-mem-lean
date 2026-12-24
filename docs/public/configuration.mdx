@@ -5,6 +5,10 @@ description: "Environment variables and settings for Claude-Mem"
 
 # Configuration
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Settings File
 
 Settings are managed in `~/.claude-mem/settings.json`. The file is auto-created with defaults on first run. When `CLAUDE_MEM_DATA_DIR` is set, the file is `$CLAUDE_MEM_DATA_DIR/settings.json` instead, and `~/.claude-mem/settings.json` is not read.
@@ -277,7 +281,7 @@ See [Gemini Provider](usage/gemini-provider) for detailed configuration and rate
 
 ### Codex Subscription Provider Settings
 
-Run `codex login` as the user running the worker, then install with `npx claude-mem install --provider codex`. Add `--model gpt-6-luna` to choose that model, or select Codex and enter a model in the viewer settings. Codex uses the local CLI subscription login; it does not require an OpenAI API key.
+Run `codex login` as the user running the worker, then install with `node dist/npx-cli/index.js install --provider codex`. Add `--model gpt-6-luna` to choose that model, or select Codex and enter a model in the viewer settings. Codex uses the local CLI subscription login; it does not require an OpenAI API key.
 
 Reinstalling without `--model` keeps the saved Codex model. On a first install the setting is empty and Codex chooses its default. Clear the Codex Model field in the viewer to return to the default later.
 
@@ -342,7 +346,7 @@ When `CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_HOST=true`, the host configuration is 
 
 `OPENCODE_DISABLE_PROJECT_CONFIG` is not read by claude-mem — OpenCode V2 ignores it — so setting it does not hide the project config. The switch for this feature is `CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_HOST=false`. If a configuration file is unreadable, the worker logs an `SDK` warning with the path and the reason; check the worker log for those warnings before concluding that the host model was ignored.
 
-`npx claude-mem doctor` prints a `Host model` line with one of six statuses: `off`, `masked`, `none`, `unmapped`, `resolved` or `identity`. `masked` means an explicit `CLAUDE_MEM_OPENAI_COMPAT_MODEL` is hiding the host id; `identity` means the host provider points at this endpoint but does not declare the model, so its model id/key is sent as-is. `masked`, `unmapped` and `identity` are warnings.
+`node dist/npx-cli/index.js doctor` prints a `Host model` line with one of six statuses: `off`, `masked`, `none`, `unmapped`, `resolved` or `identity`. `masked` means an explicit `CLAUDE_MEM_OPENAI_COMPAT_MODEL` is hiding the host id; `identity` means the host provider points at this endpoint but does not declare the model, so its model id/key is sent as-is. `masked`, `unmapped` and `identity` are warnings.
 
 ### Knowledge Corpus Agent
 
@@ -478,7 +482,7 @@ Vectors stay in SQLite. Changing the base, model or dimensions selects a separat
 
 ### Upgrading from Chroma
 
-A saved `CLAUDE_MEM_CHROMA_ENABLED=false` migrates once to `CLAUDE_MEM_SEARCH_BY_MEANING=false` when the new setting has no explicit value. The old Chroma directory can be removed once you upgrade. Run `npx claude-mem doctor` to see its size. Run `npx claude-mem cleanup --chroma` to remove that directory and confirm when prompted. Use `--dry-run` to preview or `--yes` to confirm in advance.
+A saved `CLAUDE_MEM_CHROMA_ENABLED=false` migrates once to `CLAUDE_MEM_SEARCH_BY_MEANING=false` when the new setting has no explicit value. The old Chroma directory can be removed once you upgrade. Run `node dist/npx-cli/index.js doctor` to see its size. Run `claude-mem cleanup --chroma` to remove that directory and confirm when prompted. Use `--dry-run` to preview or `--yes` to confirm in advance.
 
 ### System Configuration
 
@@ -494,7 +498,7 @@ A saved `CLAUDE_MEM_CHROMA_ENABLED=false` migrates once to `CLAUDE_MEM_SEARCH_BY
 | `CLAUDE_MEM_TOOL_RESULT_PREVIEW_ENABLED` | `false` | Opt-in experiment, Claude Code and `Bash` only. Claude Code saves a Bash result over 30,000 characters (its default) to a file and shows the agent the path and the first 2,000 characters. With `true`, the agent sees a preview of the same size instead: failures and non-zero exit codes, check results and warnings by rule, then the lines worded least like the rest. It names the saved file, marks every gap with its line numbers, and says how many lines, failures and warnings are not shown. A problem the rules do not know can still be among the lines left out. No model is called and nothing extra is stored. The result stays as Claude Code shows it when it was not saved to a file, when the file is not whole (Claude Code stops at 64 MB), when it holds `<private>` or redacted text, and for excluded projects, skipped tools and skipped commands. A command that exits non-zero is not covered, because Claude Code sends those to a hook that cannot change the result. Set it in `settings.json`, start Claude Code once so claude-mem adds the hook to the installed plugin, then restart it. Turning it off takes the hook out the same way. While on, it adds one short process to every Bash call. File/env only. |
 | `CLAUDE_MEM_TOOL_USES_RETENTION_DAYS` | `0` (keep forever) | Opt-in retention for the raw tool input/response index behind `get_tool_uses`. With a positive number of days, the worker deletes `tool_uses` rows older than that **and** linked to an observation that still exists, once at start. Rows with no observation, or whose observation was deleted, are the only copy of that tool I/O and are never deleted. A purged id returns the usual not-found result from `get_tool_uses`. Freed pages are reused by SQLite; shrinking the file on disk needs a `VACUUM`. `30` and `"30"` both work. Anything that is not a whole number of days (empty, negative, `abc`) keeps everything. |
 | `CLAUDE_MEM_LOG_RETENTION_DAYS` | `30` | How many days of daily worker logs (`~/.claude-mem/logs/claude-mem-YYYY-MM-DD.log`, named by UTC date) to keep. The worker deletes older ones 5 minutes after it starts and then once a day; hooks and the MCP server never do. Today's and yesterday's files are always kept, and so is any file written to within the window. Other files in the folder, such as `runner-errors.log`, are never touched. `0` keeps every log forever, as before. `30` and `"30"` both work. Anything that is not a whole number of days (empty, negative, `abc`) also keeps everything. |
-| `CLAUDE_MEM_WELCOME_HINT_ENABLED` | `true` | `false` turns off the "Messages from Claude-Mem" note that a fresh interactive session start can add to its context, including messages published later, and the first-run welcome hint shown when a project has neither saved observations nor session summaries. Each message is shown once per installation either way. Set it in the settings file your install reads (see [Settings File](#settings-file)). `claude-mem messages disable` and `claude-mem messages enable` write it for you, and `claude-mem messages status` shows the effective value and the messages already shown or acknowledged on this installation. |
+| `CLAUDE_MEM_WELCOME_HINT_ENABLED` | `false` | `true` shows a welcome hint at session start in a project that has neither saved observations nor session summaries. Set it in the settings file your install reads (see [Settings File](#settings-file)). |
 | `CLAUDE_CODE_PATH`            | _(auto-detect)_                 | Path to Claude Code CLI (for Windows). File/env only — not writable via the viewer HTTP API. |
 | `CLAUDE_MEM_PROJECT_NAME_SOURCE` | `path`                       | How a git repository's project name is derived: `path` (the repository folder's name) or `git-remote` (a stable `org/repo` slug from the `origin` remote, which survives renaming the folder and tells same-named repositories apart; every worktree of the repository shares it). Opt-in. Memory stored under the folder name before you switch stays readable. See [Project Names](#project-names). |
 | `CLAUDE_MEM_PROJECT_ENVIRONMENTS` | `[]`                       | Named environments: a JSON array of `{"name", "patterns", "inherit?"}`. Optional `inherit` selects which additional project keys remain readable; `[]` isolates the environment from derived keys. Folders matching an environment's glob patterns (the same rules as `CLAUDE_MEM_EXCLUDED_PROJECTS`) share one project named after it. See [Project Names](#project-names). |
@@ -651,7 +655,7 @@ Each alias follows the newest model of its tier, so new releases (usually cheape
 
 ### Picking via the Installer
 
-`npx claude-mem install` prompts for the Claude model (when the Claude provider is selected) and persists the choice to `~/.claude-mem/settings.json`.
+`node dist/npx-cli/index.js install` prompts for the Claude model (when the Claude provider is selected) and persists the choice to `~/.claude-mem/settings.json`.
 
 ### Manual Configuration
 
@@ -698,7 +702,7 @@ claude-mem files every observation under a project name, and SessionStart inject
 - **Inside a git repository** the name is the repository root's folder name, so every subfolder shares it. A git worktree is stored as `<repo>/<worktree>` (a worktree whose folder has the repository's own name, like Codex's `~/.codex/worktrees/<id>/<repo>`, is stored as `<repo>`) and a git submodule as `<superproject>/<path>`; both also read their parent repository's memory. Memory a submodule stored under its own folder name before it was grouped this way stays readable from it. When a worktree or submodule checkout is deleted, the worker folds its memory into the parent repository at its next start (merged or not), so nothing is stranded.
 - **With `CLAUDE_MEM_PROJECT_NAME_SOURCE=git-remote`** a repository that has an `origin` remote is named by its `org/repo` slug instead (e.g. `thedotmack/claude-mem`), so renaming or re-cloning the folder keeps its memory, two repositories with the same folder name stay apart, and every worktree of the repository shares the slug (a submodule, being a repository of its own, is named by its own `origin`). Memory stored under the folder-based names stays readable, and a deleted worktree's memory from before the switch is still folded into the repository. Repositories without a usable `origin` (or with a local one) keep the folder-based name.
 - **Outside git** the name is the current folder's name. To give a non-git project one name across all of its subfolders, put an empty `.claude-mem-project` file (or a `.claude-mem.json`) in its root folder: every folder below it then uses the root folder's name. Memory stored under a subfolder's own name before you added the file stays readable from that subfolder. Marker files in your home directory, the system temp directory or Claude's config directory are ignored, so they can never fold unrelated folders together.
-- **Named environments** (`CLAUDE_MEM_PROJECT_ENVIRONMENTS`) group several folders, git or not, into one project and win over every rule above. For example, `[{"name": "acme", "patterns": ["~/work/acme/**"]}]` files everything under `~/work/acme` as `acme`, and SessionStart labels it as an environment. Memory those folders stored under their own names stays readable from them; to fold it into the environment for good, run `npx claude-mem project merge <old-name> acme` (it runs inside claude-mem's worker whenever the worker is running). The merge rewrites nothing (rows are marked as merged, the way a worktree folds into its repository) and brings along memory already folded into the old name, such as a merged worktree's. This follows the complete chain of whole-project merges, including after an environment is merged again; partially adopted projects contribute only their adopted rows. It updates semantic search; if that step fails, the command says so, and running it again retries it.
+- **Named environments** (`CLAUDE_MEM_PROJECT_ENVIRONMENTS`) group several folders, git or not, into one project and win over every rule above. For example, `[{"name": "acme", "patterns": ["~/work/acme/**"]}]` files everything under `~/work/acme` as `acme`, and SessionStart labels it as an environment. Memory those folders stored under their own names stays readable from them; to fold it into the environment for good, run `claude-mem project merge <old-name> acme` (it runs inside claude-mem's worker whenever the worker is running). The merge rewrites nothing (rows are marked as merged, the way a worktree folds into its repository) and brings along memory already folded into the old name, such as a merged worktree's. This follows the complete chain of whole-project merges, including after an environment is merged again; partially adopted projects contribute only their adopted rows. It updates semantic search; if that step fails, the command says so, and running it again retries it.
 
 The local viewer's Sessions filter includes sessions from whole-project merges
 and keeps their original project names on the session records.
@@ -752,7 +756,7 @@ The data directory location depends on the environment:
 ```
 ~/.claude-mem/
 ├── claude-mem.db           # SQLite database
-├── .install-version        # Version marker written by `npx claude-mem install`/`repair`
+├── .install-version        # Version marker written by `node dist/npx-cli/index.js install`/`repair`
 ├── settings.json           # Worker port + provider/model settings
 ├── observer-loss.json      # Cumulative live-input loss totals, reporting only
 ├── media-v1/               # Converted screenshots/images (only when media capture is on)
@@ -784,7 +788,7 @@ ${CLAUDE_PLUGIN_ROOT}/
 
 ### Hooks Configuration
 
-Hooks are registered in `plugin/hooks/hooks.json`. Each runtime hook is one exec-form entry with no shell, `{"command": "claude-mem", "args": ["hook", "claude-code", "<event>"]}`. Claude Code finds `claude-mem` on PATH: a small compiled launcher that `npx claude-mem install` / `update` place at `~/.local/bin` (POSIX) or `%LOCALAPPDATA%\claude-mem\bin` (Windows). The launcher runs the single dispatcher, `worker-service.cjs hook claude-code <event>`, under Bun. The events wired up are:
+Hooks are registered in `plugin/hooks/hooks.json`. Each runtime hook is one exec-form entry with no shell, `{"command": "claude-mem", "args": ["hook", "claude-code", "<event>"]}`. Claude Code finds `claude-mem` on PATH: a small compiled launcher that `node dist/npx-cli/index.js install` / `update` place at `~/.local/bin` (POSIX) or `%LOCALAPPDATA%\claude-mem\bin` (Windows). The launcher runs the single dispatcher, `worker-service.cjs hook claude-code <event>`, under Bun. The events wired up are:
 
 - `Setup` → `version-check.js` (installs missing plugin dependencies, records `.install-version`). The only bash entry; Claude Code fires it only for `claude --init` / `--maintenance`.
 - `SessionStart` → `claude-mem start` (worker, async), then `hook claude-code context` (context injection); at startup also `node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure-launcher.cjs`, which places or refreshes the launcher for marketplace-only installs
@@ -794,7 +798,7 @@ Hooks are registered in `plugin/hooks/hooks.json`. Each runtime hook is one exec
 - `Stop` → `hook claude-code summarize`
 - `SessionEnd` → `hook claude-code session-end`
 
-The exact `hooks.json` entries are generated by `scripts/build-hooks.js` and shipped with the plugin; do not hand-edit them in the marketplace copy unless you know what you're doing. `npx claude-mem doctor` shows a **Hook launcher** row for the `claude-mem` the hooks will run.
+The exact `hooks.json` entries are generated by `scripts/build-hooks.js` and shipped with the plugin; do not hand-edit them in the marketplace copy unless you know what you're doing. `node dist/npx-cli/index.js doctor` shows a **Hook launcher** row for the `claude-mem` the hooks will run.
 
 #### Turning off the tool hooks
 
@@ -966,14 +970,14 @@ the preview.
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
-| **Observations** | 50 | 0-200 | Total number of recent observations to include |
+| **Observations** | 25 | 0-200 | Total number of recent observations to include |
 | **Include all sources at session start** | Off | On/Off | Include observations from Claude, Codex, and other harnesses in startup context |
-| **Sessions** | 10 | 0-50 | Number of recent sessions to pull observations from |
+| **Sessions** | 5 | 0-50 | Number of recent sessions to pull observations from |
 
 **Considerations**:
 - **Higher values** = More context but slower SessionStart and more tokens used
 - **Lower values** = Faster SessionStart but less historical awareness
-- Default of 50 observations from 10 sessions balances context richness with performance
+- Default of 25 observations from 5 sessions balances context richness with performance
 
 ### Context filters
 
@@ -1136,7 +1140,7 @@ Hook timeouts are set in `plugin/hooks/hooks.json`. The current defaults match t
 - PostToolUse (observation): 120s
 - Stop (summary): 120s
 
-`npx claude-mem install` / `npx claude-mem repair` install the runtime (Bun and `bun install`) outside the session lifecycle. The Setup hook only runs `bun install` when the loaded plugin's dependencies are missing — typically a plugin-marketplace install or `claude plugin update` — and writes the `.install-version` marker once they are complete. Claude Code does not fire Setup on plugin install or update, so run `claude --init-only` or `npx claude-mem install` to trigger that repair.
+`node dist/npx-cli/index.js install` / `node dist/npx-cli/index.js repair` install the runtime (Bun and `bun install`) outside the session lifecycle. The Setup hook only runs `bun install` when the loaded plugin's dependencies are missing — typically a plugin-marketplace install or `claude plugin update` — and writes the `.install-version` marker once they are complete. Claude Code does not fire Setup on plugin install or update, so run `claude --init-only` or `node dist/npx-cli/index.js install` to trigger that repair.
 
 ### Worker Memory Limit
 

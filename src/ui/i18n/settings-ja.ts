@@ -2,7 +2,7 @@ import { MEANING_SEARCH_STATE_WORDS, type MeaningSearchTranslations } from '../m
 
 export const settingsJa: Record<string, string> & MeaningSearchTranslations = {
   'Pause repository recall': 'リポジトリ検索結果の挿入を一時停止',
-  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with claude-mem repo-index setup or stop maintenance with claude-mem repo-index disable.': 'モデルのプロンプトへのローカルパスとシンボルの追加を停止します。インデックス作成は続行されます。claude-mem repo-index setup でフォルダーを登録するか、claude-mem repo-index disable でメンテナンスを停止してください。',
+  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup or stop maintenance with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable.': 'モデルのプロンプトへのローカルパスとシンボルの追加を停止します。インデックス作成は続行されます。node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup でフォルダーを登録するか、node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable でメンテナンスを停止してください。',
   'Search by meaning': '意味で探す',
   'Hybrid fusion': 'ハイブリッド融合',
   '{indexed} of {total} records indexed': '{total} 件中 {indexed} 件を索引に登録済み',
@@ -202,7 +202,7 @@ export const settingsJa: Record<string, string> & MeaningSearchTranslations = {
   "In a git checkout, leave memories made on your other unmerged local branches out of startup context and search. Merged, deleted and non-git work stays visible.": "git のチェックアウトでは、まだマージされていない他のローカルブランチで作られた記憶を起動時のコンテキストと検索から外します。マージ済み・削除済み・git 外の作業は引き続き表示されます。",
   "Add memory-search guidance to the MCP instructions and the Rules + Tools file.": "記憶の探し方を MCP の指示と「Rules + Tools」ファイルに追加します。",
   "Welcome hint": "開始時のヒント",
-  "Show the welcome hint for projects with no observations and allow eligible Claude-Mem messages at startup.": "観察記録がないプロジェクトに案内を表示し、条件を満たす場合はセッション開始時に Claude-Mem のお知らせも表示します。",
+  "Show the welcome hint for projects with no observations.": "観察記録がないプロジェクトに案内を表示します。",
   "Claude": "Claude",
   "Provider by source": "セッションのソース別の AI 提供元",
   "Map session sources to providers in JSON. Leave blank to use the selected provider for every source.": "セッションのソースと AI の提供元を JSON で対応づけます。空欄の場合は、すべてのソースで選択中の提供元を使います。",

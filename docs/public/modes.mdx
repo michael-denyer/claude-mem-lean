@@ -5,6 +5,10 @@ description: "Configure Claude-Mem behavior and language with the Mode System"
 
 # Modes & Languages
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Claude-Mem uses a flexible **Mode System** to adapt its behavior, observation types, and output language. This allows you to switch between different workflows (like coding vs. email investigation) or languages without reinstalling the plugin.
 
 ## What is a Mode?
@@ -164,7 +168,7 @@ Used automatically for sessions from the [iMessage group chat observer](https://
 - `shared`: A link, document or file someone shared
 
 ### GBrain Mode
-Used automatically for pages sent by [`claude-mem gbrain import`](/gbrain-import), whatever `CLAUDE_MEM_MODE` is set to; coding sessions keep the configured mode. The import also names this mode for its sessions. It records the durable knowledge on each GBrain page, cites the page slug in its facts, skips empty and stub pages, and never records third parties' private details.
+Used automatically for pages sent by [`node dist/npx-cli/index.js gbrain import`](/gbrain-import), whatever `CLAUDE_MEM_MODE` is set to; coding sessions keep the configured mode. The import also names this mode for its sessions. It records the durable knowledge on each GBrain page, cites the page slug in its facts, skips empty and stub pages, and never records third parties' private details.
 
 **ID:** `gbrain`
 

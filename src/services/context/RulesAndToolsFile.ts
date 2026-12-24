@@ -6,7 +6,7 @@ import { withGstackTypes } from './context-modes.js';
 import { writeTextFileAtomic } from '../../shared/atomic-json.js';
 import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
-import { isWorkStateEnabled } from '../../shared/work-state-setting.js';
+import { isDeliverablesCaptureEnabled, isWorkStateEnabled } from '../../shared/work-state-setting.js';
 import { mcpServerInstructions } from '../../shared/memory-instructions.js';
 import { repoIndexTraceEnabled } from '../../shared/repository-recall.js';
 import { homeRelativePath, rulesAndToolsFilePath } from '../../shared/claude-code-rules-import.js';
@@ -42,6 +42,7 @@ export function renderRulesAndToolsFile(): string {
   const rules = mcpServerInstructions({
     language: mode.language,
     workStateEnabled: isWorkStateEnabled(settings.CLAUDE_MEM_WORK_STATE_ENABLED),
+    deliverablesCaptureEnabled: isDeliverablesCaptureEnabled(settings.CLAUDE_MEM_DELIVERABLES_ENABLED),
     memoryInstructionsEnabled: settings.CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED !== 'false',
     repoIndexEnabled: repoIndexTraceEnabled(),
   });

@@ -5,6 +5,10 @@ description: "Run observation extraction on NVIDIA NIM, DeepSeek, Groq, Together
 
 # OpenAI-Compatible Provider
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Claude-mem can run observation extraction against any endpoint that speaks the
 OpenAI `/chat/completions` shape. Set `CLAUDE_MEM_PROVIDER` to
 `openai-compatible`, pick a preset (or supply a base URL), and memory runs
@@ -91,7 +95,7 @@ build.nvidia.com works and is passed verbatim:
 
 <Step title="Restart the worker">
 ```bash
-npx claude-mem restart
+claude-mem restart
 ```
 </Step>
 </Steps>
@@ -489,7 +493,7 @@ sensitive projects.
 when the provider is selected but not fully configured — a missing base URL, a
 missing model, or a missing key on a preset that needs one. That fall-through is
 deliberate: a half-configured endpoint should not fail every observation. Check
-`npx claude-mem doctor`.
+`node dist/npx-cli/index.js doctor`.
 
 **404 from the endpoint.** Almost always a wrong base URL or a model the
 endpoint does not serve; the error names both settings. Note that some gateways
@@ -526,7 +530,7 @@ When `CLAUDE_MEM_OPENAI_COMPAT_MODEL_FROM_SESSION` or `CLAUDE_MEM_OPENAI_COMPAT_
 
 ## Read-only coverage gap diagnostics (`observer gaps`)
 
-Use `npx claude-mem observer gaps [--json] [--source <platform>] [--project <name>] [--session <id>] [--since-ms <epochMs>] [--limit <n>]` or loopback `GET /api/observer/gaps` to inspect captured `tool_uses` rows that have no committed observation. The CLI checks its arguments with the route's own query rules: a value the route answers `400` for (an empty name, a `--limit` outside 1-500, a fractional or negative number), an unknown option, a value option given twice, or an option missing its value exits `1` with the reason instead of printing an unfiltered report. Values may be written `--name value` or `--name=value`; the value after `--name` is taken as is, so `--project -repo` names a project called `-repo`. A trailing `--` is allowed. `--help` or `-h` prints the usage and exits `0` without checking option values.
+Use `claude-mem observer gaps [--json] [--source <platform>] [--project <name>] [--session <id>] [--since-ms <epochMs>] [--limit <n>]` or loopback `GET /api/observer/gaps` to inspect captured `tool_uses` rows that have no committed observation. The CLI checks its arguments with the route's own query rules: a value the route answers `400` for (an empty name, a `--limit` outside 1-500, a fractional or negative number), an unknown option, a value option given twice, or an option missing its value exits `1` with the reason instead of printing an unfiltered report. Values may be written `--name value` or `--name=value`; the value after `--name` is taken as is, so `--project -repo` names a project called `-repo`. A trailing `--` is allowed. `--help` or `-h` prints the usage and exits `0` without checking option values.
 
 Gap reports return metadata only (`id`, `toolUseId`, `promptNumber`, `toolName`, `createdAtEpoch`) and never emit `tool_input`, `tool_response`, `prompt_text`, or rows from `private_prompt_turns`. The CLI opens SQLite in `{ readonly: true }` mode without mutating the database. Because the offline CLI runs outside the worker process, it cannot see live in-memory `inFlightToolUseIds` (requests in flight longer than 5 minutes are classified as `pending` only by the live HTTP route). Classification relies on `tool_uses.created_at_epoch` (ingest time) and stored `tool_name` (`nativeToolName` is not persisted separately).
 
@@ -535,7 +539,7 @@ Gap reports return metadata only (`id`, `toolUseId`, `promptNumber`, `toolName`,
 When an outage leaves unobserved gaps on an idle session, operators can trigger an explicit, budget-bounded recovery pass:
 
 ```bash
-npx claude-mem observer recover --session <content-session-id> [--platform <src>] [--from <prompt>] [--to <prompt>] [--max-paid-sends <1-50>] [--yes] [--json]
+claude-mem observer recover --session <content-session-id> [--platform <src>] [--from <prompt>] [--to <prompt>] [--max-paid-sends <1-50>] [--yes] [--json]
 ```
 
 Without `--yes`, the command calls `POST /api/observer/recovery/preview` and prints a metadata-only manifest (counts, prompt range, estimated paid sends, and SHA-256 `previewToken`) without sending any inference request. With `--yes`, it posts the `previewToken` to `POST /api/observer/recovery/start` and polls `GET /api/observer/recovery/:id` until completion.

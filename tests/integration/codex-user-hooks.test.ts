@@ -16,7 +16,7 @@ const REPO_ROOT = resolve(import.meta.dir, '..', '..');
 const HOOK_DEFINITIONS_PATH = join(REPO_ROOT, 'plugin', 'hooks', 'codex-hooks.json');
 const LAUNCHER_PATH = '/home/someone/.local/bin/claude-mem';
 const WINDOWS_LAUNCHER_PATH = 'C:\\Users\\some one\\AppData\\Local\\claude-mem\\bin\\claude-mem.exe';
-const CLAUDE_MEM_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
+const CLAUDE_MEM_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SessionEnd'];
 
 /** What two other tools already wrote: shared events, a matcher, an event claude-mem does not use. */
 function otherToolsHooks() {
@@ -313,9 +313,9 @@ describe('doctor: Codex hooks row', () => {
     const result = check();
     expect(result?.status).toBe('warn');
     expect(result?.detail).toContain('Global Codex lifecycle hooks are missing');
-    expect(result?.detail).toContain('`npx claude-mem install --ide codex-cli`');
+    expect(result?.detail).toContain('`node dist/npx-cli/index.js install --ide codex-cli`');
     expect(existsSync(hooksPath)).toBe(false);
-    expect(codexHooksCheck({ codexHome, launcherPath: LAUNCHER_PATH })?.detail).toContain('`npx claude-mem install --ide codex-cli`');
+    expect(codexHooksCheck({ codexHome, launcherPath: LAUNCHER_PATH })?.detail).toContain('`node dist/npx-cli/index.js install --ide codex-cli`');
   });
 
   it.each([
@@ -346,7 +346,7 @@ describe('doctor: Codex hooks row', () => {
 
     expect(result?.status).toBe('warn');
     expect(result?.detail).toContain('Codex chats are not being captured');
-    expect(result?.detail).toContain('`npx claude-mem install --ide codex-cli`');
+    expect(result?.detail).toContain('`node dist/npx-cli/index.js install --ide codex-cli`');
     // The check only reads.
     expect(JSON.parse(readFileSync(hooksPath, 'utf-8'))).toEqual(otherToolsHooks());
   });
@@ -374,7 +374,7 @@ describe('doctor: Codex hooks row', () => {
     expect(result?.status).toBe('warn');
     expect(result?.detail).toContain(`run ${LAUNCHER_PATH}, which is missing`);
     expect(result?.detail).toContain('Codex chats are not being captured');
-    expect(result?.detail).toContain('`npx claude-mem install --ide codex-cli`');
+    expect(result?.detail).toContain('`node dist/npx-cli/index.js install --ide codex-cli`');
   });
 
   it('reports a hooks.json it cannot read instead of passing', () => {

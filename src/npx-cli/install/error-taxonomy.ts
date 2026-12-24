@@ -51,13 +51,13 @@ function causeMessage(cause: unknown): string {
 
 const BUN_REMEDIATION = (ctx: RemediationContext): string =>
   ctx.platform === 'win32'
-    ? 'Install Bun manually then re-run `npx claude-mem install`. Windows: `winget install Oven-sh.Bun` (or `powershell -c "irm https://bun.sh/install.ps1 | iex"`).'
-    : 'Install Bun manually then re-run `npx claude-mem install`. macOS/Linux: `curl -fsSL https://bun.sh/install | bash` (or `brew install oven-sh/bun/bun`).';
+    ? 'Install Bun manually then re-run `node dist/npx-cli/index.js install`. Windows: `winget install Oven-sh.Bun` (or `powershell -c "irm https://bun.sh/install.ps1 | iex"`).'
+    : 'Install Bun manually then re-run `node dist/npx-cli/index.js install`. macOS/Linux: `curl -fsSL https://bun.sh/install | bash` (or `brew install oven-sh/bun/bun`).';
 
 const UV_REMEDIATION = (ctx: RemediationContext): string =>
   ctx.platform === 'win32'
-    ? 'Install uv manually then re-run `npx claude-mem install`. Windows: `winget install astral-sh.uv` (or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`).'
-    : 'Install uv manually then re-run `npx claude-mem install`. macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).';
+    ? 'Install uv manually then re-run `node dist/npx-cli/index.js install`. Windows: `winget install astral-sh.uv` (or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`).'
+    : 'Install uv manually then re-run `node dist/npx-cli/index.js install`. macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).';
 
 /**
  * The canonical category list. Ordered most-specific-first; `classifyError`
@@ -107,7 +107,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
     severity: ErrorSeverity.ABORT,
     match: (cause) => /\bEALLOWSCRIPTS\b/.test(causeMessage(cause)),
     remediation: () =>
-      'npm refused an `allow-scripts` setting that reached it through the command line or environment (npm 11.16+ accepts it only from package.json or .npmrc). Unset NPM_CONFIG_ALLOW_SCRIPTS in your shell. If ~/.npmrc has an `allow-scripts=` line, older npx versions re-export it to the installer: upgrade npm (`npm install -g npm@latest`) or comment that line out, then re-run `npx claude-mem install`.',
+      'npm refused an `allow-scripts` setting that reached it through the command line or environment (npm 11.16+ accepts it only from package.json or .npmrc). Unset NPM_CONFIG_ALLOW_SCRIPTS in your shell. If ~/.npmrc has an `allow-scripts=` line, older npx versions re-export it to the installer: upgrade npm (`npm install -g npm@latest`) or comment that line out, then re-run `node dist/npx-cli/index.js install`.',
   },
   {
     // The download worked (or was not needed), but the OS cannot run the
@@ -120,7 +120,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
     match: (cause, ctx) =>
       ctx.component === 'tree-sitter-cli-cache' && causeMessage(cause).includes(TREE_SITTER_CLI_CANNOT_RUN),
     remediation: () =>
-      `The tree-sitter CLI (used by smart_search and smart_outline) downloaded, but its executable cannot run on this system. tree-sitter publishes Linux builds for glibc only, so musl systems such as Alpine cannot run them, and an older glibc can also be the cause. To use the smart tools, ${TREE_SITTER_CLI_PATH_WORKAROUND}, install a C compiler (the CLI compiles the grammars), then run \`npx claude-mem doctor\` to confirm.`,
+      `The tree-sitter CLI (used by smart_search and smart_outline) downloaded, but its executable cannot run on this system. tree-sitter publishes Linux builds for glibc only, so musl systems such as Alpine cannot run them, and an older glibc can also be the cause. To use the smart tools, ${TREE_SITTER_CLI_PATH_WORKAROUND}, install a C compiler (the CLI compiles the grammars), then run \`node dist/npx-cli/index.js doctor\` to confirm.`,
   },
   {
     // Only `repair` reports this as ABORT; `install` downgrades it to a warning
@@ -130,7 +130,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
     severity: ErrorSeverity.ABORT,
     match: (_cause, ctx) => ctx.component === 'tree-sitter-cli-cache',
     remediation: (ctx) =>
-      `The tree-sitter CLI (used by smart_search and smart_outline) could not be downloaded. Check network access to GitHub releases and re-run \`npx claude-mem repair\`; details are in ${ctx.dataDir}/last-install-error.json. For a timeout, raise CLAUDE_MEM_INSTALL_TIMEOUT_MS.`,
+      `The tree-sitter CLI (used by smart_search and smart_outline) could not be downloaded. Check network access to GitHub releases and re-run \`node dist/npx-cli/index.js repair\`; details are in ${ctx.dataDir}/last-install-error.json. For a timeout, raise CLAUDE_MEM_INSTALL_TIMEOUT_MS.`,
   },
   {
     id: 'marketplace-dir-not-writable',
@@ -146,7 +146,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
       ctx.component === 'plugin-json' &&
       /Unexpected token|JSON|parse/i.test(causeMessage(cause)),
     remediation: () =>
-      'Existing plugin.json is corrupt. Run `rm -rf ~/.claude/plugins/marketplaces/michael-denyer` and re-run `npx claude-mem install`.',
+      'Existing plugin.json is corrupt. Run `rm -rf ~/.claude/plugins/marketplaces/michael-denyer` and re-run `node dist/npx-cli/index.js install`.',
   },
   {
     id: 'all-ides-failed',
@@ -160,7 +160,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
     severity: ErrorSeverity.FAIL_LOUD_PER_IDE,
     match: (_cause, ctx) => ctx.phase === 'ide-install',
     remediation: () =>
-      'Re-run `npx claude-mem install --ide=<name>` to retry just this IDE. The captured stderr is shown above.',
+      'Re-run `node dist/npx-cli/index.js install --ide=<name>` to retry just this IDE. The captured stderr is shown above.',
   },
   {
     id: 'path-update-failed',
@@ -181,7 +181,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
     severity: ErrorSeverity.WARN_CONTINUE,
     match: (_cause, ctx) => ctx.component.endsWith('-version-probe'),
     remediation: () =>
-      'Could not verify the tool version after install — the installation is likely OK. Re-run `npx claude-mem install` if features misbehave.',
+      'Could not verify the tool version after install — the installation is likely OK. Re-run `node dist/npx-cli/index.js install` if features misbehave.',
   },
   {
     id: 'child-process-timeout',
@@ -198,7 +198,7 @@ export const ERROR_CATEGORIES: ErrorCategory[] = [
     severity: ErrorSeverity.ABORT,
     match: (_cause, ctx) => ctx.component === 'provider-selection',
     remediation: () =>
-      'Non-interactive installs need a provider. Pass `--provider claude` for local memory on your Anthropic plan, or run `npx claude-mem install` in an interactive terminal.',
+      'Non-interactive installs need a provider. Pass `--provider claude` for local memory on your Anthropic plan, or run `node dist/npx-cli/index.js install` in an interactive terminal.',
   },
   {
     id: 'provider-credentials-missing',

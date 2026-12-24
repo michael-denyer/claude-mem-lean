@@ -81,7 +81,7 @@ describe('error taxonomy', () => {
     });
     expect(cat.id).toBe('tree-sitter-cli-cache-provisioning-failed');
     const remediation = cat.remediation({ platform: 'win32', dataDir: 'C:\\temp\\claude-mem' });
-    expect(remediation).toContain('npx claude-mem repair');
+    expect(remediation).toContain('node dist/npx-cli/index.js repair');
     expect(remediation).toContain('C:\\temp\\claude-mem/last-install-error.json');
     expect(remediation).toContain('CLAUDE_MEM_INSTALL_TIMEOUT_MS');
   });
@@ -98,7 +98,7 @@ describe('error taxonomy', () => {
     expect(remediation).toContain('musl');
     expect(remediation).toContain('0.26 or newer');
     expect(remediation).toContain('PATH');
-    expect(remediation).toContain('npx claude-mem doctor');
+    expect(remediation).toContain('node dist/npx-cli/index.js doctor');
     expect(remediation).not.toContain('network');
     expect(remediation).not.toContain('last-install-error.json');
   });

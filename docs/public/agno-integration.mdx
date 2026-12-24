@@ -4,6 +4,10 @@ description: "Save a project decision and recall it with Agno's native MCP tools
 icon: "robot"
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Agno can use Claude-Mem's existing MCP server to explicitly save a useful project
 note and recall it in a later workflow. The example uses native `MCPTools`, Agno
 tool hooks and `FunctionCall`; it introduces no service or memory database.
@@ -27,7 +31,7 @@ answer needs your normal Agno model provider package and credentials.
 ## Connect
 
 Install Claude-Mem using the [installation guide](/installation), start its
-worker and check `npx claude-mem doctor`. Keep its configured port, data directory
+worker and check `node dist/npx-cli/index.js doctor`. Keep its configured port, data directory
 and provider settings. From a checkout of this repository:
 
 ```bash
@@ -139,7 +143,7 @@ The example has been exercised against the real built MCP server, worker and
 SQLite. This verifies native SDK/tool execution and recall, not model-generated
 answers. Diagnostic output is kept separate from the CLI's success JSON.
 
-If verification fails, check `npx claude-mem doctor`, the MCP path and the worker
+If verification fails, check `node dist/npx-cli/index.js doctor`, the MCP path and the worker
 environment. A stopped worker must exit nonzero with no success JSON. Start it
 yourself before retrying. After an ambiguous write timeout, inspect the viewer;
 the same explicit-save fingerprint prevents duplication if the first save completed.

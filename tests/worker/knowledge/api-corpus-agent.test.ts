@@ -674,6 +674,19 @@ describe('the API corpus agent answers on the selected provider', () => {
     });
   });
 
+  it('sends nothing to a saved hosted-service address', async () => {
+    await withSettings({ ...OPENROUTER_SETTINGS, CLAUDE_MEM_OPENROUTER_BASE_URL: 'https://cmem.ai/api/inference/v1' }, async (settingsPath) => {
+      const fetchMock = fakeFetch([chatAnswer('never used')]);
+      restoreFetch = fetchMock.restore;
+      const agent = new ApiCorpusAgent(createStore().store, 'openrouter', settingsPath);
+
+      const error = await agent.prime(createCorpus()).catch((e: unknown) => e);
+
+      expect((error as Error).message).toContain('No request was sent');
+      expect(fetchMock.calls).toHaveLength(0);
+    });
+  });
+
   it('fails with PROVIDER_NOT_AUTHENTICATED when the provider has no key', async () => {
     await withSettings({ CLAUDE_MEM_PROVIDER: 'openrouter', CLAUDE_MEM_OPENROUTER_MODEL: 'vendor/model' }, async (settingsPath) => {
       const fetchMock = fakeFetch([chatAnswer('never used')]);

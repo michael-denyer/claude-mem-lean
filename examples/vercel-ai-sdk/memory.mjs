@@ -64,7 +64,7 @@ if (!valid || !server || !isAbsolute(server) || !existsSync(server)) {
       if (block.type === 'text') console.log(block.text);
     }
   } catch {
-    console.error('Memory request failed. Check the worker with `npx claude-mem status` and verify its data directory and port.');
+    console.error('Memory request failed. Check the worker with `claude-mem status` and verify its data directory and port.');
     console.error('A timed-out save may have completed. Repeating the same project, title and text uses the same note identity.');
     process.exitCode = 1;
   } finally {

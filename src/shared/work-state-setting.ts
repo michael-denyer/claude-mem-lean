@@ -16,3 +16,8 @@ export function isWorkStateEnabled(value: string | undefined): boolean {
 export function isWorkStateBatchEnabled(value: string | undefined): boolean {
   return value === 'true';
 }
+
+/** CLAUDE_MEM_DELIVERABLES_ENABLED: the shipped default is 'false'; any other value turns the Stop hook's copies on. */
+export function isDeliverablesCaptureEnabled(value: string | undefined): boolean {
+  return String(value ?? '').trim().toLowerCase() !== 'false';
+}

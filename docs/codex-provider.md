@@ -1,12 +1,14 @@
 # Codex Subscription Provider
 
+claude-mem-lean is not on npm. Commands that start with `node dist/npx-cli/index.js` run from a built checkout; the [README](../README.md#other-agents) shows how to make one.
+
 Use an existing ChatGPT subscription through a locally installed Codex CLI.
 No OpenAI API key is used. To keep your existing primary provider and use Codex
 only during its quota hold, set `CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER` to `codex`.
 See [Quota Fallback](public/usage/quota-fallback.mdx).
 
 1. Install Codex CLI and run `codex login` as the user running claude-mem.
-2. Run `npx claude-mem install --provider codex` (optionally add `--model gpt-6-luna`), or select Codex in the viewer, or set `CLAUDE_MEM_PROVIDER` to `codex` in `settings.json`.
+2. Run `node dist/npx-cli/index.js install --provider codex` (optionally add `--model gpt-6-luna`), or select Codex in the viewer, or set `CLAUDE_MEM_PROVIDER` to `codex` in `settings.json`.
 3. Restart the claude-mem worker.
 
 If `--model` is omitted, the installer keeps any saved Codex model. On a first

@@ -467,8 +467,13 @@ export function buildTimeline(
 export const DUPLICATE_TITLE_WINDOW_MS = 60 * 60 * 1000;
 export const DUPLICATE_TITLE_OVERLAP = 0.6;
 
-function titleWords(title: string | null): Set<string> {
-  return new Set((title ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+
+/** The title's words in order. A script written without spaces is split by its dictionary. */
+function titleWords(title: string | null): string[] {
+  return (title ?? '').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean)
+    .flatMap(word => UNSPACED_SCRIPT.test(word) ? Array.from(wordSegmenter.segment(word), part => part.segment) : [word]);
 }
 
 function wordOverlap(a: Set<string>, b: Set<string>): number {
@@ -486,22 +491,28 @@ function wordOverlap(a: Set<string>, b: Set<string>): number {
  * differing in one clause), and each repeat costs a row on every session
  * start. Titles count as repeats when they share DUPLICATE_TITLE_OVERLAP of
  * their words, so a scope label like "PR #186:" alone does not merge rows
- * about different changes. Keeps the first row seen, so pass newest-first
+ * about different changes. Titles that name different numbers (a version, a
+ * PR, a phase), or the same ones in another order, are never repeats, however
+ * alike the other words are. Keeps the first row seen, so pass newest-first
  * input, as the queries return it.
  */
 export function dedupeObservationsByTitle(
   observations: Observation[],
   windowMs: number = DUPLICATE_TITLE_WINDOW_MS
 ): Observation[] {
-  const kept: { words: Set<string>; epoch: number }[] = [];
+  const kept: { words: Set<string>; numbers: string; epoch: number }[] = [];
   return observations.filter(obs => {
-    const words = titleWords(obs.title);
-    if (words.size === 0) return true;
+    const inOrder = titleWords(obs.title);
+    if (inOrder.length === 0) return true;
+    const words = new Set(inOrder);
+    const numbers = inOrder.filter(word => /\p{N}/u.test(word)).join(' ');
     const repeat = kept.some(k =>
-      Math.abs(k.epoch - obs.created_at_epoch) <= windowMs && wordOverlap(k.words, words) >= DUPLICATE_TITLE_OVERLAP
+      Math.abs(k.epoch - obs.created_at_epoch) <= windowMs
+      && k.numbers === numbers
+      && wordOverlap(k.words, words) >= DUPLICATE_TITLE_OVERLAP
     );
     if (repeat) return false;
-    kept.push({ words, epoch: obs.created_at_epoch });
+    kept.push({ words, numbers, epoch: obs.created_at_epoch });
     return true;
   });
 }

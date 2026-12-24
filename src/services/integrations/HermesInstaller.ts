@@ -122,7 +122,7 @@ export function reportHermesIntegrationStatus(): number {
   console.log(`Claude-Mem provider files: ${providerInstalled ? 'present' : 'missing or incomplete'}`);
   console.log(`Claude-Mem MCP entry: ${mcpEnabled ? 'configured' : mcpConfigured ? 'disabled' : 'missing'}`);
   if (nativeSelected && !providerInstalled) {
-    console.error('Automatic capture is selected, but the provider files are incomplete. Run claude-mem install --ide hermes in this profile.');
+    console.error('Automatic capture is selected, but the provider files are incomplete. Run node /path/to/claude-mem-lean/dist/npx-cli/index.js install --ide hermes in this profile.');
     return 1;
   }
   if (nativeSelected) {
@@ -181,7 +181,7 @@ export function installHermesIntegration(options: HermesInstallOptions = {}): nu
   if (!mcpOnly && !source) {
     console.error('Could not find the Hermes plugin shipped with claude-mem.');
     console.error('  Expected at: <marketplace>/hermes/claude-mem/');
-    console.error('  Re-run `npx claude-mem install` to populate the marketplace,');
+    console.error('  Re-run `node dist/npx-cli/index.js install` to populate the marketplace,');
     console.error('  or set CLAUDE_MEM_DEV_HOOK_SOURCE=1 to resolve from the cwd (dev only).');
     return 1;
   }

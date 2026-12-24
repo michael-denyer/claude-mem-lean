@@ -33,8 +33,8 @@ No additional adapter package or document store is needed.
 First [install Claude-Mem](/installation) and start its local worker:
 
 ```bash
-npx claude-mem start
-npx claude-mem status
+claude-mem start
+claude-mem status
 ```
 
 Copy `examples/haystack` from the repository into your local application and
@@ -51,7 +51,7 @@ Set the absolute path to the installed MCP server. For the default Claude Code
 marketplace installation on macOS or Linux:
 
 ```bash
-export CLAUDE_MEM_MCP_SERVER="$HOME/.claude/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs"
+export CLAUDE_MEM_MCP_SERVER="$HOME/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs"
 export HAYSTACK_TELEMETRY_ENABLED=false
 ```
 
@@ -126,7 +126,7 @@ nonzero CLI exit instead of a successful result. The native tool layer reports
 `ToolInvocationError`; a failed pipeline component is reported through
 Haystack's `PipelineRuntimeError`.
 
-Check `npx claude-mem status`, the absolute script path, and matching worker
+Check `claude-mem status`, the absolute script path, and matching worker
 port/data-directory settings. If a save times out, the worker might have
 committed it before the client stopped waiting. Repeat the same project,
 title and text to reuse the write identity.

@@ -5,6 +5,10 @@ description: "HTTP API and Bun process management"
 
 # Worker Service
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 The worker service is a long-running HTTP API built with Express.js and managed natively by Bun. It processes observations through the Claude Agent SDK separately from hook execution to prevent timeout issues.
 
 ## Overview
@@ -596,7 +600,7 @@ The worker service auto-starts when the SessionStart hook fires. Manual start is
 
 ### Bun Requirement
 
-Bun is required to run the worker service. If Bun is not installed, `npx claude-mem install` (and `npx claude-mem repair`) installs it globally during setup, with a visible clack spinner:
+Bun is required to run the worker service. If Bun is not installed, `node dist/npx-cli/index.js install` (and `node dist/npx-cli/index.js repair`) installs it globally during setup, with a visible clack spinner:
 
 - **Windows**: `powershell -c "irm https://bun.sh/install.ps1 | iex"`
 - **macOS/Linux**: `curl -fsSL https://bun.sh/install | bash`

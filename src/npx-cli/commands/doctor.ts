@@ -30,6 +30,9 @@ import { isLocalEndpointUrl } from '../../shared/local-endpoint-url.js';
 import { buildKeyPool } from '../../shared/api-key-pool.js';
 import {
   configuredOpenRouterEndpointClass,
+  HOSTED_SERVICE_REFUSED_ACTION,
+  HOSTED_SERVICE_REFUSED_MESSAGE,
+  isHostedServiceUrl,
   openRouterEndpointLabel,
   resolveEffectiveOpenRouterBaseUrl,
   type OpenRouterEndpointClass,
@@ -122,7 +125,7 @@ export function bunRuntimeCheck(bunVersion: string | null, platform: NodeJS.Plat
     return {
       name,
       status: 'warn',
-      detail: `v${version}. On Windows the worker's memory can keep growing on Bun older than ${MINIMUM_BUN_VERSION_FOR_STEADY_WORKER_MEMORY_ON_WINDOWS} (#7121). Run \`bun upgrade\`, then \`npx claude-mem restart\`.`,
+      detail: `v${version}. On Windows the worker's memory can keep growing on Bun older than ${MINIMUM_BUN_VERSION_FOR_STEADY_WORKER_MEMORY_ON_WINDOWS} (#7121). Run \`bun upgrade\`, then \`claude-mem restart\`.`,
       required: true,
     };
   }
@@ -275,7 +278,7 @@ export function legacyAliasCheck(aliasFiles: LegacyClaudeMemAliasFile[]): CheckR
   const byHand = aliasFiles.filter((file) => file.spansMultipleLines).map((file) => file.filePath);
   const fixes = [
     ...(strippable.length > 0
-      ? [`run \`npx claude-mem install\` to remove it from ${strippable.join(', ')}`]
+      ? [`run \`node dist/npx-cli/index.js install\` to remove it from ${strippable.join(', ')}`]
       : []),
     ...(byHand.length > 0
       ? [`remove it by hand from ${byHand.join(', ')} (it spans multiple lines, so install leaves it alone)`]
@@ -293,7 +296,7 @@ export function legacyAliasCheck(aliasFiles: LegacyClaudeMemAliasFile[]): CheckR
 export function pluginRootCheck(resolution: PluginRootResolution | null): CheckResult {
   const name = 'Plugin installed';
   if (!resolution) {
-    return { name, status: 'fail', detail: 'run `npx claude-mem install`', required: true };
+    return { name, status: 'fail', detail: 'run `node dist/npx-cli/index.js install`', required: true };
   }
   const where = resolution.version ? `${resolution.root} (v${resolution.version})` : resolution.root;
   const missing = resolution.missingDependencies;
@@ -305,7 +308,7 @@ export function pluginRootCheck(resolution: PluginRootResolution | null): CheckR
   return {
     name,
     status: 'fail',
-    detail: `${where} — missing ${shown}${more} — run \`npx claude-mem repair\``,
+    detail: `${where} — missing ${shown}${more} — run \`node dist/npx-cli/index.js repair\``,
     required: true,
   };
 }
@@ -333,7 +336,7 @@ export async function treeSitterCliCheck(pluginRoot: string, searchPath: string 
   return {
     name,
     status: 'warn',
-    detail: `${problem} — smart_search/smart_outline disabled; run \`npx claude-mem repair\`, or ${TREE_SITTER_CLI_PATH_WORKAROUND}`,
+    detail: `${problem} — smart_search/smart_outline disabled; run \`node dist/npx-cli/index.js repair\`, or ${TREE_SITTER_CLI_PATH_WORKAROUND}`,
     required: false,
   };
 }
@@ -346,7 +349,7 @@ export function marketplaceManifestCheck(marketplaceDir: string): CheckResult {
     : {
         name: 'Marketplace manifest',
         status: 'warn',
-        detail: 'missing — Claude Code may not find the plugin; run `npx claude-mem install`',
+        detail: 'missing — Claude Code may not find the plugin; run `node dist/npx-cli/index.js install`',
         required: false,
       };
 }
@@ -453,7 +456,7 @@ export function hookLauncherCheck(
   launcherMode: () => 'node' | 'compiled' = readLauncherMode,
 ): CheckResult {
   const name = 'Hook launcher';
-  const reinstallHint = 'run `npx claude-mem install`';
+  const reinstallHint = 'run `node dist/npx-cli/index.js install`';
   let activeLauncherMode: 'node' | 'compiled' = 'compiled';
   try {
     activeLauncherMode = launcherMode();
@@ -574,7 +577,7 @@ export function codexHooksCheck(options: {
   }
   const warn = (detail: string): CheckResult => ({
     name, status: 'warn', required: false,
-    detail: `${detail} — run \`npx claude-mem install --ide codex-cli\``,
+    detail: `${detail} — run \`node dist/npx-cli/index.js install --ide codex-cli\``,
   });
   if (!options.hookDefinitionsPath || !existsSync(options.hookDefinitionsPath)) {
     return warn('Missing global Codex lifecycle hook definitions. MCP alone does not capture chats');
@@ -641,6 +644,8 @@ export interface OpenAICompatCheckStatus {
 export interface DoctorOpenRouterCheckState {
   endpointClass: OpenRouterEndpointClass;
   hasKey: boolean;
+  /** The saved address is upstream's hosted service, which the worker refuses. */
+  hostedService?: true;
 }
 
 function trimmedDoctorSetting(value: unknown): string {
@@ -661,7 +666,11 @@ export function resolveDoctorOpenRouterCheckState(
     trimmedDoctorSetting(resolvedSettings.CLAUDE_MEM_OPENROUTER_API_KEY) || getCred('OPENROUTER_API_KEY') || '',
     trimmedDoctorSetting(resolvedSettings.CLAUDE_MEM_OPENROUTER_API_KEYS) || getCred('OPENROUTER_API_KEYS') || '',
   );
-  return { endpointClass: configuredOpenRouterEndpointClass(baseUrl), hasKey: keys.length > 0 };
+  return {
+    endpointClass: configuredOpenRouterEndpointClass(baseUrl),
+    hasKey: keys.length > 0,
+    ...(isHostedServiceUrl(baseUrl) ? { hostedService: true as const } : {}),
+  };
 }
 
 export interface ObserverProviderCheckOptions {
@@ -675,6 +684,7 @@ export interface ObserverProviderCheckOptions {
   configuredCodexPath?: string;
   hasOpenRouterKey?: boolean;
   openrouterEndpointClass?: OpenRouterEndpointClass;
+  openrouterHostedService?: boolean;
   hasGeminiKey?: boolean;
   openaiCompat?: OpenAICompatCheckStatus;
 }
@@ -768,6 +778,9 @@ export function observerProviderCheck(options: ObserverProviderCheckOptions): Ch
   }
 
   if (provider === 'openrouter') {
+    if (options.openrouterHostedService) {
+      return { name, status: 'warn', detail: `${HOSTED_SERVICE_REFUSED_MESSAGE} ${HOSTED_SERVICE_REFUSED_ACTION}`, required: false };
+    }
     const endpointLabel = openRouterEndpointLabel(options.openrouterEndpointClass ?? 'openrouter');
     if (options.hasOpenRouterKey) {
       return {
@@ -972,7 +985,7 @@ export async function legacyChromaCheck(dataDir: string): Promise<CheckResult | 
     if (!index) return null;
     return {
       name, status: 'warn', required: false,
-      detail: `${index.size} at ${index.directory}. To remove it, run \`npx claude-mem cleanup --chroma\``,
+      detail: `${index.size} at ${index.directory}. To remove it, run \`claude-mem cleanup --chroma\``,
     };
   } catch (error) {
     return { name, status: 'warn', required: false, detail: error instanceof Error ? error.message : String(error) };
@@ -1052,7 +1065,7 @@ export function packagesCheck(options: { npmCacheRoot?: string; pluginCacheRoot?
       lines.push(`plugin cache: ${pluginVersions.length} ${noun} (${pluginVersions.join(', ')}, ${sizeLabel})`);
     }
     if (new Set(entries.map(entry => entry.version)).size > DEFAULT_NPX_KEEP_VERSIONS) {
-      lines.push('multiple claude-mem versions in the npx cache: run `npx claude-mem prune --npx --dry-run` to preview cleanup.');
+      lines.push('multiple claude-mem versions in the npx cache: run `node dist/npx-cli/index.js prune --npx --dry-run` to preview cleanup.');
     }
     return { name: 'Packages', status: 'ok', detail: lines.join('\n'), required: false };
   } catch (error) {
@@ -1192,10 +1205,10 @@ export async function runDoctorCommand(): Promise<void> {
   const marketplaceDetail = marketplaceCurrent
     ? 'node_modules and install marker present'
     : !depsPresent
-      ? 'node_modules missing — run `npx claude-mem repair`'
+      ? 'node_modules missing — run `node dist/npx-cli/index.js repair`'
       : !markerPresent
         ? 'node_modules present; no npx install marker (normal for marketplace/dev installs)'
-        : 'install marker stale — run `npx claude-mem repair`';
+        : 'install marker stale — run `node dist/npx-cli/index.js repair`';
   const marketplaceStatus: CheckStatus = !installed
     ? 'warn'
     : marketplaceCurrent
@@ -1231,7 +1244,7 @@ export async function runDoctorCommand(): Promise<void> {
   let dependencyChecks: CheckResult[] = [];
   try {
     const workerUrl = getWorkerBaseUrl({ readOnly: true });
-    workerDetail = `no response at ${workerUrl} — start with \`npx claude-mem start\``;
+    workerDetail = `no response at ${workerUrl} — start with \`claude-mem start\``;
     const worker = await probeWorkerHealth(workerUrl);
     workerStatus = worker.status;
     workerDetail = worker.detail;
@@ -1284,6 +1297,7 @@ export async function runDoctorCommand(): Promise<void> {
     configuredCodexPath,
     hasOpenRouterKey: openRouterState.hasKey,
     openrouterEndpointClass: openRouterState.endpointClass,
+    openrouterHostedService: openRouterState.hostedService,
     hasGeminiKey: geminiKeys.length > 0,
     openaiCompat: {
       hasEndpoint: Boolean(compatBaseUrl),

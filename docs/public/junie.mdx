@@ -3,6 +3,10 @@ title: JetBrains Junie CLI
 description: Connect JetBrains Junie CLI to your local Claude-Mem worker for project-scoped memory recall and explicit saves.
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Use Junie CLI to search and retrieve saved observations or explicitly save a memory through MCP. This integration does not install capture hooks or inject session context.
 
 ## Connect
@@ -10,8 +14,8 @@ Use Junie CLI to search and retrieve saved observations or explicitly save a mem
 You need Node.js, a local Claude-Mem installation, and [Junie CLI](https://junie.jetbrains.com/docs/junie-cli.html) signed in to its model provider.
 
 ```bash
-npx claude-mem install --ide junie
-npx claude-mem start
+node dist/npx-cli/index.js install --ide junie
+claude-mem start
 ```
 
 The installer adds `mcpServers.claude-mem` to `~/.junie/mcp/mcp.json` with absolute paths to Node and the bundled MCP server. It keeps other server entries. On Windows the file is under `%USERPROFILE%\.junie\mcp\mcp.json`. This user-level entry is available to Junie across projects.

@@ -38,7 +38,7 @@ import {
   type NpxCacheKeepReason,
 } from '../utils/npx-cache.js';
 
-const USAGE = 'Usage: npx claude-mem prune [--dry-run] [--keep <n>] [--npx]';
+const USAGE = 'Usage: node dist/npx-cli/index.js prune [--dry-run] [--keep <n>] [--npx]';
 
 interface PruneArgs {
   dryRun: boolean;

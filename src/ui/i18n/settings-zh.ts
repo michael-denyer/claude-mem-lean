@@ -2,7 +2,7 @@ import { MEANING_SEARCH_STATE_WORDS, type MeaningSearchTranslations } from '../m
 
 export const settingsZh: Record<string, string> & MeaningSearchTranslations = {
   'Pause repository recall': '暂停代码仓库召回',
-  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with claude-mem repo-index setup or stop maintenance with claude-mem repo-index disable.': '停止向模型提示中添加本地路径和符号。索引仍会继续。使用 claude-mem repo-index setup 添加文件夹，或使用 claude-mem repo-index disable 停止维护。',
+  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup or stop maintenance with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable.': '停止向模型提示中添加本地路径和符号。索引仍会继续。使用 node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup 添加文件夹，或使用 node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable 停止维护。',
   'never': '从未',
   'Loading backup status...': '正在加载备份状态…',
   'Backups are not running. Turn on automatic snapshots, save, and restart the worker.': '备份尚未运行。请开启自动快照、保存设置，然后重启后台服务。',
@@ -204,7 +204,7 @@ export const settingsZh: Record<string, string> & MeaningSearchTranslations = {
   "In a git checkout, leave memories made on your other unmerged local branches out of startup context and search. Merged, deleted and non-git work stays visible.": "在 git 仓库中，在你其他未合并的本地分支上产生的记忆不会出现在启动上下文和搜索中。已合并、已删除以及非 git 的工作仍然可见。",
   "Add memory-search guidance to the MCP instructions and the Rules + Tools file.": "将记忆搜索指南添加到 MCP 指令和 Rules + Tools 文件中。",
   "Welcome hint": "欢迎提示",
-  "Show the welcome hint for projects with no observations and allow eligible Claude-Mem messages at startup.": "为没有观察记录的项目显示欢迎提示，并允许在启动时加入符合条件的 Claude-Mem 消息。",
+  "Show the welcome hint for projects with no observations.": "为没有观察记录的项目显示欢迎提示。",
   "Claude": "Claude",
   "Provider by source": "按来源选择服务商",
   "Map session sources to providers in JSON. Leave blank to use the selected provider for every source.": "用 JSON 为会话来源指定服务商。留空则所有来源使用所选服务商。",

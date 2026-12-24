@@ -66,7 +66,6 @@ export function buildMuseCodeHooks(bunPath: string, workerPath: string): MuseCod
     PostToolUseFailure: [rule('hook muse-code observation', 120)],
     Stop: [rule('hook muse-code summarize', 120)],
     SubagentStart: [rule('hook muse-code subagent-context', 20)],
-    SubagentStop: [rule('hook muse-code subagent-stop', 30)],
     SessionEnd: [rule('hook muse-code session-end', 30)],
   };
 }
@@ -74,6 +73,7 @@ export function buildMuseCodeHooks(bunPath: string, workerPath: string): MuseCod
 // Ours only in the exact shape buildMuseCodeHooks writes: a quoted Bun runtime,
 // the quoted plugin worker, then one of our subcommands. A command that merely
 // mentions the worker (`echo "/tmp/worker-service.cjs" start`) is the user's.
+// An earlier version installed subagent-stop, so uninstall still matches it.
 const OWN_COMMAND = /^"(?:[^"]*[\\/])?bun(?:\.exe)?" "[^"]*[\\/]scripts[\\/]worker-service\.cjs" (start|hook muse-code (?:context|session-init|file-context|observation|summarize|subagent-context|subagent-stop|session-end))$/;
 
 export function isClaudeMemMuseCodeCommand(hook: MuseCodeHookCommand): boolean {
@@ -218,7 +218,7 @@ export type MuseCodeStatus = 'installed' | 'incomplete' | 'not-installed' | 'unr
 
 export const MUSE_CODE_STATUS_LABELS: Record<MuseCodeStatus, string> = {
   installed: 'installed',
-  incomplete: 'incomplete, run npx claude-mem muse-code install',
+  incomplete: 'incomplete, run claude-mem muse-code install',
   'not-installed': 'not installed',
   unreadable: 'unreadable settings',
 };

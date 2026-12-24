@@ -5,6 +5,10 @@ description: "Use Claude-Mem in Cursor with your Gemini API key"
 
 # Cursor + Gemini Setup
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Use your Google Gemini key so memory notes run off-plan (they do not spend your Claude subscription). You do **not** clone the repo.
 
 ## Install
@@ -13,13 +17,13 @@ Use your Google Gemini key so memory notes run off-plan (they do not spend your 
 2. Run:
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 Pick **Cursor**, then pick **Gemini** as the memory provider and paste the key.
 
 <Warning>
-`npm install -g claude-mem` is the library only. Always install with `npx claude-mem install`.
+`npm install -g claude-mem` installs the upstream package, not this fork. Always install with `node dist/npx-cli/index.js install`.
 </Warning>
 
 ### Settings by hand (optional)
@@ -34,7 +38,7 @@ cat > ~/.claude-mem/settings.json << 'EOF'
 EOF
 ```
 
-Then re-run `npx claude-mem install` so Cursor hooks and the worker are in place. Do not restart a healthy worker.
+Then re-run `node dist/npx-cli/index.js install` so Cursor hooks and the worker are in place. Do not restart a healthy worker.
 
 ## Restart Cursor
 

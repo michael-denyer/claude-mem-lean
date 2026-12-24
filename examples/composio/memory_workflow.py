@@ -145,7 +145,7 @@ def main():
     try:
         result = asyncio.run(workflow())
     except (Exception, KeyboardInterrupt):
-        print("The workflow did not complete. Check the Composio account and run `npx claude-mem doctor`. "
+        print("The workflow did not complete. Check the Composio account and run `node dist/npx-cli/index.js doctor`. "
               "A save may already exist if the failure occurred during recall.", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False))

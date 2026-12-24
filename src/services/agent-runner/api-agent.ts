@@ -24,6 +24,7 @@ import {
   withoutReasoningExtraBody,
 } from '../../shared/chat-completions-extra-body.js';
 import { DEFAULT_API_AGENT_LIMITS, type ApiAgentLimits } from '../../shared/api-agent-limits.js';
+import { HOSTED_SERVICE_REFUSED_ACTION, HOSTED_SERVICE_REFUSED_MESSAGE, isHostedServiceUrl } from '../../shared/openrouter-endpoint.js';
 import { paths } from '../../shared/paths.js';
 import { logger } from '../../utils/logger.js';
 import { resolveOpenAICompatConfig } from '../worker/OpenAICompatProvider.js';
@@ -101,6 +102,7 @@ export function resolveApiTarget(settingsPath: string = paths.settings(), select
   if (provider === 'openrouter') {
     const config = resolveOpenRouterConfig(settingsPath);
     if (!config.apiUrl) return { target: null, reason: `CLAUDE_MEM_PROVIDER is ${provider}, but no endpoint is configured.` };
+    if (isHostedServiceUrl(config.apiUrl)) return { target: null, reason: `${HOSTED_SERVICE_REFUSED_MESSAGE} ${HOSTED_SERVICE_REFUSED_ACTION}` };
     if (!config.apiKey) return { target: null, reason: `CLAUDE_MEM_PROVIDER is ${provider}, but no API key is configured.` };
     if (!config.model) return { target: null, reason: `CLAUDE_MEM_PROVIDER is ${provider}, but no model is configured.` };
     return { target: { provider: 'openrouter', url: config.apiUrl, apiKey: config.apiKey, model: config.model, ...extra }, reason: '' };

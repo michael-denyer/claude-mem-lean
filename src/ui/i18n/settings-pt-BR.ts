@@ -2,7 +2,7 @@ import { MEANING_SEARCH_STATE_WORDS, type MeaningSearchTranslations } from '../m
 
 export const settingsPtBr: Record<string, string> & MeaningSearchTranslations = {
   'Pause repository recall': 'Pausar a recuperação do repositório',
-  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with claude-mem repo-index setup or stop maintenance with claude-mem repo-index disable.': 'Pare de adicionar caminhos e símbolos locais aos prompts do modelo. A indexação continua. Cadastre pastas com claude-mem repo-index setup ou interrompa a manutenção com claude-mem repo-index disable.',
+  'Stop adding local paths and symbols to model prompts. Indexing continues. Enroll folders with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup or stop maintenance with node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable.': 'Pare de adicionar caminhos e símbolos locais aos prompts do modelo. A indexação continua. Cadastre pastas com node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index setup ou interrompa a manutenção com node /path/to/claude-mem-lean/dist/npx-cli/index.js repo-index disable.',
   'never': 'nunca',
   'Loading backup status...': 'Carregando o status do backup...',
   'Backups are not running. Turn on automatic snapshots, save, and restart the worker.': 'Os backups estão desativados. Ative as cópias automáticas, salve e reinicie o worker.',
@@ -202,7 +202,7 @@ export const settingsPtBr: Record<string, string> & MeaningSearchTranslations = 
   "In a git checkout, leave memories made on your other unmerged local branches out of startup context and search. Merged, deleted and non-git work stays visible.": "Em um repositório git, as memórias criadas nas suas outras branches locais não mescladas ficam fora do contexto inicial e da busca. Trabalho mesclado, excluído ou fora do git continua visível.",
   "Add memory-search guidance to the MCP instructions and the Rules + Tools file.": "Adiciona instruções de busca de memórias às instruções do MCP e ao arquivo Rules + Tools.",
   "Welcome hint": "Dica de boas-vindas",
-  "Show the welcome hint for projects with no observations and allow eligible Claude-Mem messages at startup.": "Mostra a orientação de boas-vindas em projetos sem observações e permite mensagens aplicáveis do Claude-Mem na inicialização.",
+  "Show the welcome hint for projects with no observations.": "Mostra a orientação de boas-vindas em projetos sem observações.",
   "Claude": "Claude",
   "Provider by source": "Provedor por origem",
   "Map session sources to providers in JSON. Leave blank to use the selected provider for every source.": "Associe as origens das sessões a provedores em JSON. Deixe em branco para usar o provedor selecionado em todas as origens.",

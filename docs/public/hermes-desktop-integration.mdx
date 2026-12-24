@@ -4,6 +4,10 @@ description: Find project memories and save explicit notes from Hermes One using
 icon: feather
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Connect Hermes One to Claude-Mem's MCP tools to find earlier project decisions and explicitly save a note for another chat.
 
 This guide covers the community [Hermes One / Hermes Desktop app](https://github.com/fathah/hermes-desktop#readme). It does not establish compatibility with the separate Nous Desktop product.
@@ -28,14 +32,14 @@ This connection provides on-demand recall and explicit save. It does not enable 
 
 ## Before you connect
 
-Run `npx claude-mem hermes status` with `HERMES_HOME` set to the profile selected by the Desktop backend. Its output shows whether that profile selects the native Claude-Mem provider or only has the MCP registration. Use a fresh Desktop chat to confirm that the running backend has loaded the configuration.
+Run `node dist/npx-cli/index.js hermes status` with `HERMES_HOME` set to the profile selected by the Desktop backend. Its output shows whether that profile selects the native Claude-Mem provider or only has the MCP registration. Use a fresh Desktop chat to confirm that the running backend has loaded the configuration.
 
 1. Install Hermes One and its local Hermes Agent backend. Use a separate test profile first.
 2. Install Claude-Mem and confirm its local worker is available. Locate the absolute Node executable and installed `plugin/scripts/mcp-server.cjs` bundle.
 3. Find the backend home and active profile that Desktop actually uses. Edit that profile's `config.yaml`; the Desktop executable directory is not the backend home. Named profiles have their own configuration. Back up the file, including any existing `memory.provider` and `mcp_servers.claude-mem` entry.
 4. Choose one absolute checkout directory. Find its Claude-Mem project key in an existing saved observation or the worker's project list; worktrees and configured overrides can make it differ from the folder name.
 
-Use the MCP-only command below for explicit recall and save. Hermes One uses Hermes Agent as its backend, so the [Hermes Agent provider installer](/hermes-integration), `npx claude-mem install --ide hermes`, targets the same profile when you point `HERMES_HOME` at that profile's home. The installer selects `memory.provider: claude-mem` and the Agent backend loads the provider from that home. Automatic capture from the Desktop chat was outside the scope of this verification.
+Use the MCP-only command below for explicit recall and save. Hermes One uses Hermes Agent as its backend, so the [Hermes Agent provider installer](/hermes-integration), `node dist/npx-cli/index.js install --ide hermes`, targets the same profile when you point `HERMES_HOME` at that profile's home. The installer selects `memory.provider: claude-mem` and the Agent backend loads the provider from that home. Automatic capture from the Desktop chat was outside the scope of this verification.
 
 ## Connect with the command
 
@@ -43,7 +47,7 @@ Point `HERMES_HOME` at the profile home you found above, then run:
 
 ```powershell
 $env:HERMES_HOME = "C:/path/to/selected-hermes-profile"
-npx claude-mem hermes install --mcp-only --project-cwd "C:/path/to/your-project"
+node dist/npx-cli/index.js hermes install --mcp-only --project-cwd "C:/path/to/your-project"
 ```
 
 The command adds only `mcp_servers.claude-mem` (with `cwd`) and records an ownership receipt. It leaves `memory.provider` unchanged and installs no provider files. It stops without changes if `memory.provider` is `claude-mem`, if `--project-cwd` is not an existing absolute directory, or if an `mcp_servers.claude-mem` entry it does not own already exists. Restart the backend afterwards. The manual steps below produce the same entry.
@@ -151,7 +155,7 @@ Replace `123` with the saved ID. Confirm the project and fact match. Repeat the 
 If you connected with the command, run it with the same `HERMES_HOME`, then restart the backend:
 
 ```powershell
-npx claude-mem hermes uninstall
+node dist/npx-cli/index.js hermes uninstall
 ```
 
 It removes only the entry it wrote, using its receipt, and keeps other settings and all memories. For a manual setup, restore only the `mcp_servers.claude-mem` entry you changed, or remove it if this setup created it. Restore the previous `memory.provider` only if you changed it and it has not since been intentionally changed again. Keep all other settings and entries. Restart the backend and verify the removed connection no longer advertises its tools.

@@ -5,6 +5,10 @@ description: "Route claude-mem's Claude Agent SDK worker through LiteLLM while k
 
 # LiteLLM Gateway
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 claude-mem can route its background memory agent through a LiteLLM proxy. This lets teams keep claude-mem's Claude Agent SDK workflow while using LiteLLM for model routing, centralized credentials, usage tracking, budgets, audit logs, and provider failover.
 
 The important detail: claude-mem does **not** call LiteLLM with the OpenAI client directly. claude-mem still uses the Claude Agent SDK, and the SDK sends Anthropic-format requests to LiteLLM. LiteLLM then translates those requests to the upstream model provider you configured.
@@ -118,7 +122,7 @@ The alias in `model_name` must match `CLAUDE_MEM_MODEL`, or `CLAUDE_MEM_MODEL` m
 Run the installer:
 
 ```bash
-npx claude-mem install
+node dist/npx-cli/index.js install
 ```
 
 Choose:

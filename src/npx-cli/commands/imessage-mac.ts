@@ -21,11 +21,11 @@ import { DATA_DIR } from '../../shared/paths.js';
 import { emitter, workerStatus } from './imessage-output.js';
 
 const USAGE = `Usage:
-  claude-mem imessage mac check   [--json] [--db <path>]
-  claude-mem imessage mac chats   [--json] [--db <path>] [--groups]
-  claude-mem imessage mac pick    [<chat-guid>] [--on|--off] [--focus <text>] [--default-focus <text>] [--json]
-  claude-mem imessage mac observe [--json] [--db <path>] [--dry-run]
-  claude-mem imessage mac contacts [--replace] [--json] < names.json   ({"+15551234567": "Ana", ...})`;
+  node dist/npx-cli/index.js imessage mac check   [--json] [--db <path>]
+  node dist/npx-cli/index.js imessage mac chats   [--json] [--db <path>] [--groups]
+  node dist/npx-cli/index.js imessage mac pick    [<chat-guid>] [--on|--off] [--focus <text>] [--default-focus <text>] [--json]
+  node dist/npx-cli/index.js imessage mac observe [--json] [--db <path>] [--dry-run]
+  node dist/npx-cli/index.js imessage mac contacts [--replace] [--json] < names.json   ({"+15551234567": "Ana", ...})`;
 
 const observerDir = () => join(DATA_DIR, 'imessage-observer');
 export const macSelectionPath = () => join(observerDir(), 'mac.json');
@@ -60,7 +60,7 @@ async function rerunUnderBun(action: string, args: string[]): Promise<number> {
   const bun = getBunPath();
   const script = process.argv[1];
   if (!bun || !script) {
-    console.error('Reading the Messages database needs Bun or Node 22.13 or newer. Run: npx claude-mem install');
+    console.error('Reading the Messages database needs Bun or Node 22.13 or newer. Run: node dist/npx-cli/index.js install');
     return 1;
   }
   const child = spawn(bun, [script, 'imessage', 'mac', action, ...args], { stdio: 'inherit' });
@@ -98,7 +98,7 @@ async function check(args: string[]): Promise<number> {
     if (access.ok) console.log(`Messages: readable (${access.path})`);
     else if (access.reason === 'no-permission') console.log('Messages: blocked. Give this app (or your terminal) Full Disk Access in System Settings > Privacy & Security > Full Disk Access.');
     else console.log(`Messages: ${access.detail}`);
-    console.log(worker.reachable ? `Claude-Mem: running at ${worker.url}` : `Claude-Mem: not reachable at ${worker.url} (${worker.detail ?? ''}). Run: npx claude-mem start`);
+    console.log(worker.reachable ? `Claude-Mem: running at ${worker.url}` : `Claude-Mem: not reachable at ${worker.url} (${worker.detail ?? ''}). Run: claude-mem start`);
   }
   return access.ok ? 0 : 2;
 }

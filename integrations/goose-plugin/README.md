@@ -2,7 +2,9 @@
 
 This bundle adds Claude-Mem capture and search to [goose](https://github.com/aaif-goose/goose). Hooks send Goose events to the local Claude-Mem worker. The MCP server searches that same worker. The plugin does not keep a separate database.
 
-`npx claude-mem install --ide goose` already registers memory search. Use this plugin when you also want Goose sessions recorded.
+claude-mem-lean is not on npm. Its commands here run from a built checkout; [Local install](#local-install) shows how to make one.
+
+`node dist/npx-cli/index.js install --ide goose` already registers memory search. Use this plugin when you also want Goose sessions recorded.
 
 ## What it does
 
@@ -11,16 +13,18 @@ This bundle adds Claude-Mem capture and search to [goose](https://github.com/aai
 3. **Optional digest.** When `GOOSE_MOIM_MESSAGE_FILE` is set, the bridge writes the worker's project context to that file.
 4. **`server.json`** is the MCP Registry manifest.
 
-Run `npx claude-mem install` first. Search and capture both need the worker. The bridge removes `<private>` text before it sends anything. When a whole prompt is private, it sends an empty marker instead, so the worker leaves out that turn's tool results too.
+Install Claude-Mem first. Search and capture both need the worker. The bridge removes `<private>` text before it sends anything. When a whole prompt is private, it sends an empty marker instead, so the worker leaves out that turn's tool results too.
 
 ## Local install
 
-`npx claude-mem install` does not copy this folder into the current directory. Clone the repository, then copy the plugin from that checkout:
+Clone and build the repository, install Claude-Mem from it, then copy the plugin:
 
 ```bash
-npx claude-mem install
-git clone https://github.com/thedotmack/claude-mem.git
-cd claude-mem
+git clone https://github.com/michael-denyer/claude-mem-lean.git
+cd claude-mem-lean
+npm install
+npm run build
+node dist/npx-cli/index.js install
 
 mkdir -p ~/.agents/plugins
 cp -R integrations/goose-plugin ~/.agents/plugins/claude-mem
@@ -33,7 +37,7 @@ mkdir -p .agents/plugins
 cp -R integrations/goose-plugin .agents/plugins/claude-mem
 ```
 
-Restart goose after copying the plugin. If goose's own config already launches the `claude-mem` MCP server from `npx claude-mem install --ide goose`, leave that entry in place or remove it so the session does not start two copies.
+Restart goose after copying the plugin. If goose's own config already launches the `claude-mem` MCP server from `node dist/npx-cli/index.js install --ide goose`, leave that entry in place or remove it so the session does not start two copies.
 
 ### Optional digest
 

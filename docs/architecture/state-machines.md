@@ -39,7 +39,7 @@ what the program does at run time.
 | --- | --- | --- |
 | Worker boot phase | `InitPhase` in `src/services/server/init-phase.ts` | the tracker, its one writer, and the `/api/ready` stream |
 | Auto-clear phase | `Phase` in `src/mods/auto-clear/controller.ts` | the controller, its one writer |
-| Dependency status and its wording | `DEPENDENCY_STATUS_LABELS` in `src/shared/dependency-health.ts` | `claude-mem status`, `claude-mem doctor` |
+| Dependency status and its wording | `DEPENDENCY_STATUS_LABELS` in `src/shared/dependency-health.ts` | `claude-mem status`, `node dist/npx-cli/index.js doctor` |
 | Which work-state statuses close an item | `isClosedWorkStateStatus` in `src/services/work-view/work-state-status.mjs` | SessionStart section, work-state tool replies, the write route |
 | Where a Memory session's name comes from | `SESSION_NAME_SOURCES` in `src/ui/viewer/utils/sessions.ts` | the session list and page, and the words in `SESSION_NAME_SOURCE_WORDS` |
 | Observer recovery run status and its wording | `RECOVERY_RUN_STATUSES` and `RECOVERY_RUN_STATUS_LABELS` in `src/services/worker/observer-recovery.ts` | `ObserverRecoveryRunner` (its one writer), `GET /api/observer/recovery/:id`, and `claude-mem observer recover` |

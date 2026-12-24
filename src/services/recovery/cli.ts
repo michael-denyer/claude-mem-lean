@@ -19,7 +19,7 @@ const VALID_STATUSES = new Set<RecoveryToolStatus>(['error', 'running', 'complet
 function formatHelp(): string {
   const sources = listRecoverySourceIds().join('|');
   return [
-    `claude-mem work-state recover --from <${sources}> [--db <path>] [--session <id>] [--message <id>] [--since <iso|epoch>] [--until <iso|epoch>] [--status <error,running,completed|all>] [--project <name>] [--limit <n>] [--apply] [--json] [--proof]`,
+    `node dist/npx-cli/index.js work-state recover --from <${sources}> [--db <path>] [--session <id>] [--message <id>] [--since <iso|epoch>] [--until <iso|epoch>] [--status <error,running,completed|all>] [--project <name>] [--limit <n>] [--apply] [--json] [--proof]`,
     'Preview lost work_state_write calls from a host database without inference or writes.',
     'Add --apply to persist validated entries into the local Claude-Mem SQLite database.',
   ].join('\n');

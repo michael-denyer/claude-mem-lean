@@ -111,7 +111,7 @@ export function manageGeminiHooks(
       console.log(`Gemini CLI capture hooks: ${installed ? 'installed' : 'not installed'}`);
       const legacy = countHooks(settings.hooks, isLegacyClaudeMemHook);
       if (legacy > 0) {
-        console.log(`Found ${legacy} leftover claude-mem hook(s) from an older install in ${file}; they capture a second time. Run \`npx claude-mem gemini install\` or \`uninstall\` to remove them.`);
+        console.log(`Found ${legacy} leftover claude-mem hook(s) from an older install in ${file}; they capture a second time. Run \`claude-mem gemini install\` or \`uninstall\` to remove them.`);
       }
       return installed ? 0 : 1;
     }

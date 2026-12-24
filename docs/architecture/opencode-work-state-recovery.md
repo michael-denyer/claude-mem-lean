@@ -32,11 +32,11 @@ Recovery applies the local `WorkStateRoutes` write checks:
 
 ```bash
 # Preview (dry-run, no writes)
-npx claude-mem work-state recover --from opencode --json
+node /path/to/claude-mem-lean/dist/npx-cli/index.js work-state recover --from opencode --json
 
 # Scoped preview
-npx claude-mem work-state recover --from opencode --session <session-id> --since 2026-11-26T00:00:00Z
+node /path/to/claude-mem-lean/dist/npx-cli/index.js work-state recover --from opencode --session <session-id> --since 2026-11-26T00:00:00Z
 
 # Apply locally with proof lines
-npx claude-mem work-state recover --from opencode --apply --proof
+node /path/to/claude-mem-lean/dist/npx-cli/index.js work-state recover --from opencode --apply --proof
 ```

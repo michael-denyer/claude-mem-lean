@@ -21,6 +21,12 @@ describe('parseOpenAICompatProfiles', () => {
     expect(parseOpenAICompatProfiles(null).profiles.size).toBe(0);
   });
 
+  test('keeps a profile on a preset that is no longer offered', () => {
+    const result = parseOpenAICompatProfiles(JSON.stringify({ work: { preset: 'opper' } }));
+    expect(result.warning).toBeUndefined();
+    expect(result.profiles.get('work')?.preset).toBe('opper');
+  });
+
   test('parses valid multi-profile JSON with baseUrl, preset, model, keyIndexes, and extraBody', () => {
     const raw = JSON.stringify({
       omniroute: {

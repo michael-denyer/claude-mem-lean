@@ -127,7 +127,7 @@ def main() -> int:
     try:
         result = asyncio.run(demonstrate(args.project, args.mcp_server, args.cwd))
     except (Exception, KeyboardInterrupt):
-        print("Memory verification failed. Check the MCP file, project and worker with `npx claude-mem doctor`; no retry was queued.", file=sys.stderr)
+        print("Memory verification failed. Check the MCP file, project and worker with `node dist/npx-cli/index.js doctor`; no retry was queued.", file=sys.stderr)
         return 1
     print(json.dumps(result))
     return 0

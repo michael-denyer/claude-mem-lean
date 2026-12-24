@@ -1,10 +1,10 @@
 # Claude-Mem Plugin for Orca Marketplace
 
-Declarative Orca v2 plugin (`orca-plugin.json`) that adds the Claude-Mem memory search MCP server to Orca-launched agents. Run `npx claude-mem install` first. The server command is unpinned (`npx -y claude-mem mcp`) so a later Claude-Mem release can replace it. This plugin does not record Orca sessions by itself.
+Declarative Orca v2 plugin (`orca-plugin.json`) that adds the Claude-Mem memory search MCP server to Orca-launched agents. [Install claude-mem-lean](../../README.md#quick-start) first. The server command runs the installed plugin's `mcp-server.cjs` through `sh`, so an update of the plugin updates the server. It works on macOS and Linux. This plugin does not record Orca sessions by itself.
 
 ## Files
 
-- `orca-plugin.json` — Orca Manifest v2 (`execution: "declarative"`, `engines.orca: ">=1.4.276"`, `contributes.mcpServers` set to `npx -y claude-mem mcp`).
+- `orca-plugin.json` — Orca Manifest v2 (`execution: "declarative"`, `engines.orca: ">=1.4.276"`, `contributes.mcpServers` set to the installed plugin's `mcp-server.cjs`).
 - `mcp-host-config.json` — Recommended Orca host-level MCP settings enabling **`sharedProcess: true`** and **opt-in workspace scoping** (`workspaces.later: false`, keyed by `<repo-id>` or `folder:<id>`).
 
 ## Why `sharedProcess: true` + Workspace Scoping Matters in Orca

@@ -64,3 +64,25 @@ export function configuredOpenRouterEndpointClass(baseUrl: unknown): OpenRouterE
   const trimmed = trimmedString(baseUrl);
   return trimmed ? classifyOpenRouterEndpoint(trimmed) : 'openrouter';
 }
+
+const HOSTED_SERVICE_HOST = /(?:^|\.)cmem\.ai$/i;
+
+/**
+ * Whether an address belongs to upstream's hosted service. Settings saved by an
+ * upstream install can still name it; this build has no account there, so no
+ * caller may send memory text or a key to it.
+ */
+export function isHostedServiceUrl(url: string): boolean {
+  try {
+    return HOSTED_SERVICE_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** lastErrorCode of the refusal, so the session-start warning offers no restart. */
+export const HOSTED_SERVICE_REFUSED_CODE = 'hosted_service_refused';
+export const HOSTED_SERVICE_REFUSED_MESSAGE =
+  'The saved OpenRouter address is the hosted claude-mem service, which this build does not use. No request was sent.';
+export const HOSTED_SERVICE_REFUSED_ACTION =
+  'In ~/.claude-mem/settings.json, set CLAUDE_MEM_PROVIDER to claude to use your Anthropic plan. To use OpenRouter instead, clear CLAUDE_MEM_OPENROUTER_BASE_URL and CLAUDE_MEM_OPENROUTER_MODEL, and set CLAUDE_MEM_OPENROUTER_API_KEY to your own key.';

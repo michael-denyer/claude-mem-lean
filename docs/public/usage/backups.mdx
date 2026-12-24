@@ -5,6 +5,10 @@ description: "Automatic local snapshots of your memory database, and how to rest
 
 # Backups
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 Your memory database is a single SQLite file: `~/.claude-mem/claude-mem.db`.
 With backups on, the worker takes a consistent snapshot of it on a schedule
 (every 24 hours by default) and keeps the newest 7 under
@@ -31,20 +35,20 @@ save, and restart the worker. Or edit `~/.claude-mem/settings.json`:
 After a worker restart, the first snapshot is taken about five minutes later.
 
 ```bash
-npx claude-mem backup status   # last snapshot, count, errors, last restore
-npx claude-mem backup run      # take a snapshot now
-npx claude-mem backup list     # snapshots on disk
+node dist/npx-cli/index.js backup status   # last snapshot, count, errors, last restore
+node dist/npx-cli/index.js backup run      # take a snapshot now
+node dist/npx-cli/index.js backup list     # snapshots on disk
 ```
 
-`npx claude-mem doctor` also warns when backups are on but the newest
+`node dist/npx-cli/index.js doctor` also warns when backups are on but the newest
 snapshot is older than two intervals.
 
 ## Restore
 
 ```bash
-npx claude-mem backup list
-npx claude-mem restore <file>
-npx claude-mem backup status
+node dist/npx-cli/index.js backup list
+node dist/npx-cli/index.js restore <file>
+node dist/npx-cli/index.js backup status
 ```
 
 `restore` stages the snapshot and restarts the worker. The new worker swaps

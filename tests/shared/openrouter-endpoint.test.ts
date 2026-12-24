@@ -8,6 +8,7 @@ import {
   OPENROUTER_ENDPOINT_LABELS,
   classifyOpenRouterEndpoint,
   configuredOpenRouterEndpointClass,
+  isHostedServiceUrl,
   openRouterEndpointLabel,
   resolveEffectiveOpenRouterBaseUrl,
 } from '../../src/shared/openrouter-endpoint.js';
@@ -23,6 +24,17 @@ describe('classifyOpenRouterEndpoint', () => {
     expect(classifyOpenRouterEndpoint('https://evil.example/openrouter.ai/v1')).toBe('custom');
     expect(classifyOpenRouterEndpoint('http://127.0.0.1:20128/v1')).toBe('custom');
     expect(classifyOpenRouterEndpoint('not a url')).toBe('custom');
+  });
+});
+
+describe('isHostedServiceUrl', () => {
+  it('matches the hosted service and its subdomains, and nothing that only looks like it', () => {
+    expect(isHostedServiceUrl('https://cmem.ai/api/inference/v1/chat/completions')).toBe(true);
+    expect(isHostedServiceUrl('https://API.CMEM.AI/v1')).toBe(true);
+    expect(isHostedServiceUrl('https://notcmem.ai/v1')).toBe(false);
+    expect(isHostedServiceUrl('https://cmem.ai.example/v1')).toBe(false);
+    expect(isHostedServiceUrl('https://openrouter.ai/api/v1')).toBe(false);
+    expect(isHostedServiceUrl('')).toBe(false);
   });
 });
 

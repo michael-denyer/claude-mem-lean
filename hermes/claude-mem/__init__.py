@@ -9,7 +9,7 @@ Select it in ``$HERMES_HOME/config.yaml``::
     memory:
       provider: claude-mem
 
-``npx claude-mem install --ide hermes`` copies this folder to
+``node dist/npx-cli/index.js install --ide hermes`` copies this folder to
 ``$HERMES_HOME/plugins/claude-mem/`` and sets that key for you.
 
 Every call is fail-soft: when claude-mem is not running, Hermes carries on as if

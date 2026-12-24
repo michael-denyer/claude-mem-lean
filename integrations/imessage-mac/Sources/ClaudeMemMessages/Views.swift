@@ -99,8 +99,8 @@ struct WorkerConnectionView: View {
             Text("Claude-Mem is running at \(model.workerURL).")
         } else {
             Text("Start your installed Claude-Mem worker in Terminal, then check again.")
-            Text("npx claude-mem start").font(.body.monospaced()).textSelection(.enabled)
-            Text("First install: npx claude-mem install").font(.callout).textSelection(.enabled)
+            Text("claude-mem start").font(.body.monospaced()).textSelection(.enabled)
+            Text("First install: node dist/npx-cli/index.js install").font(.callout).textSelection(.enabled)
             Button("Check Connection") { Task { await model.refreshAll() } }
         }
     }

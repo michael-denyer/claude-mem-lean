@@ -267,7 +267,7 @@ describe('Plugin Distribution - Codex Marketplace', () => {
     expect(observation.timeout).toBe(5);
     expect(observation).not.toHaveProperty('async');
 
-    for (const event of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SubagentStop', 'SessionEnd']) {
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SessionEnd']) {
       expect(codexHooks.hooks[event][0].hooks[0]).not.toHaveProperty('async');
     }
   });
@@ -573,7 +573,6 @@ const RULE_A_EXPECTATIONS: Record<string, Record<string, RuleAExpectation>> = {
     'Stop.0.0': codexHookPair(['hook', 'codex', 'summarize']),
     'PostCompact.0.0': codexHookPair(['hook', 'codex', 'post-compact']),
     'SubagentStart.0.0': codexHookPair(['hook', 'codex', 'subagent-context']),
-    'SubagentStop.0.0': codexHookPair(['hook', 'codex', 'subagent-stop'], { timeout: 5 }),
     'SessionEnd.0.0': codexHookPair(['hook', 'codex', 'session-end'], { timeout: 1 }),
   },
 };

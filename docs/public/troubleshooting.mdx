@@ -5,6 +5,10 @@ description: "Common issues and solutions for Claude-Mem"
 
 # Troubleshooting Guide
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 ## Quick Diagnostic Tool
 
 Describe any issues you're experiencing to Claude, and the troubleshoot skill will automatically activate to provide diagnosis and fixes.
@@ -138,7 +142,7 @@ work tracked in [issue #4068](https://github.com/thedotmack/claude-mem/issues/40
 
 ### Search by meaning is unavailable
 
-The worker can still answer keyword searches. Check the search state and index progress in **Settings → Search → Search by meaning**, or run `npx claude-mem doctor` for details about a runtime or model load failure.
+The worker can still answer keyword searches. Check the search state and index progress in **Settings → Search → Search by meaning**, or run `node dist/npx-cli/index.js doctor` for details about a runtime or model load failure.
 
 ### Turning off tool-hook capture (PreToolUse / PostToolUse)
 
@@ -166,19 +170,19 @@ Add that to `~/.claude/settings.json` (or export the variable in your shell). To
 
 1. Clear install cache:
    ```bash
-   rm ~/.claude/plugins/marketplaces/thedotmack/.install-version
+   rm ~/.claude/plugins/marketplaces/michael-denyer/.install-version
    ```
 
 2. Force reinstall:
    ```bash
-   cd ~/.claude/plugins/marketplaces/thedotmack
+   cd ~/.claude/plugins/marketplaces/michael-denyer
    npm install --force
    ```
 
 3. Check version marker:
    ```bash
-   cat ~/.claude/plugins/marketplaces/thedotmack/.install-version
-   cat ~/.claude/plugins/marketplaces/thedotmack/package.json | grep version
+   cat ~/.claude/plugins/marketplaces/michael-denyer/.install-version
+   cat ~/.claude/plugins/marketplaces/michael-denyer/package.json | grep version
    ```
 
 4. Restart Claude Code after manual install
@@ -420,8 +424,8 @@ If recovery fails or buffered work still does not move:
 
 Each update run through `npx` leaves its version in npm's npx cache. To see
 how much disk claude-mem keeps there and in the plugin cache, check the
-**Packages** row of `npx claude-mem doctor`. To preview removing superseded
-claude-mem copies from the npx cache, run `npx claude-mem prune --npx --dry-run`;
+**Packages** row of `node dist/npx-cli/index.js doctor`. To preview removing superseded
+claude-mem copies from the npx cache, run `node dist/npx-cli/index.js prune --npx --dry-run`;
 without `--dry-run` the same command removes them. `--npx` leaves the plugin
 cache alone.
 
@@ -431,9 +435,9 @@ cache alone.
 
 **Symptoms**: In an older installation, Claude-Mem can still be listed as the source of the hooks in Codex. After a plugin update, those hooks can need review again and memory capture can stop.
 
-**Solution**: Run `npx claude-mem@latest install` and select **Codex** to move the hooks into Codex's user `hooks.json`. Codex can keep the approval across plugin updates as long as a hook's definition and position stay the same. Review the hooks in Codex Desktop's **Settings > Hooks** or with `/hooks` in an interactive Codex session. See [Hooks architecture](/hooks-architecture) for details.
+**Solution**: Run `node dist/npx-cli/index.js install` and select **Codex** to move the hooks into Codex's user `hooks.json`. Codex can keep the approval across plugin updates as long as a hook's definition and position stay the same. Review the hooks in Codex Desktop's **Settings > Hooks** or with `/hooks` in an interactive Codex session. See [Hooks architecture](/hooks-architecture) for details.
 
-Run `npx claude-mem doctor` to check the **Codex hooks** row. In a fresh Codex chat, send a prompt and run a harmless shell command. Confirm both appear in Claude-Mem's session activity. Worker health alone shows availability, not event intake.
+Run `node dist/npx-cli/index.js doctor` to check the **Codex hooks** row. In a fresh Codex chat, send a prompt and run a harmless shell command. Confirm both appear in Claude-Mem's session activity. Worker health alone shows availability, not event intake.
 
 ### claude-mem: command not found in hooks
 
@@ -452,7 +456,7 @@ Error occurred while executing hook command: Executable not found in $PATH: "nod
 Session start may also show:
 
 ```
-claude-mem: memory hooks are not active: <reason>. Fix: run `npx claude-mem install`, then restart Claude Code.
+claude-mem: memory hooks are not active: <reason>. Fix: run `node dist/npx-cli/index.js install`, then restart Claude Code.
 ```
 
 **Cause**: Claude Code runs each hook as `claude-mem hook claude-code <event>` with no shell, so it needs the `claude-mem` launcher on the PATH it inherited when it started. The launcher lives at `~/.local/bin/claude-mem` (macOS/Linux) or `%LOCALAPPDATA%\claude-mem\bin\claude-mem.exe` (Windows). The `node` error means Node.js is not on that PATH either, so the self-heal entry (`node ${CLAUDE_PLUGIN_ROOT}/scripts/ensure-launcher.cjs`) cannot run to place the launcher.
@@ -461,7 +465,7 @@ claude-mem: memory hooks are not active: <reason>. Fix: run `npx claude-mem inst
 
 1. Install or refresh the launcher:
    ```bash
-   npx claude-mem install
+   node dist/npx-cli/index.js install
    ```
    It compiles the launcher, places it, and adds its directory to PATH (your shell rc file on macOS/Linux, your user Path on Windows). For the `node` error, install Node.js 20+ first.
 
@@ -469,24 +473,24 @@ claude-mem: memory hooks are not active: <reason>. Fix: run `npx claude-mem inst
 
 3. Check the **Hook launcher** row:
    ```bash
-   npx claude-mem doctor
+   node dist/npx-cli/index.js doctor
    ```
    - `ok` — `<path> (protocol N, --version N ms)`: the launcher resolves; restart Claude Code from a fresh terminal.
-   - `installed at <path> but its directory is not on PATH` — open a new terminal, or re-run `npx claude-mem install`.
-   - `claude-mem not on PATH` — run `npx claude-mem install`.
+   - `installed at <path> but its directory is not on PATH` — open a new terminal, or re-run `node dist/npx-cli/index.js install`.
+   - `claude-mem not on PATH` — run `node dist/npx-cli/index.js install`.
    - `<path> is not the claude-mem hook launcher` — another `claude-mem` comes first on PATH (see the next step).
-   - `speaks protocol N, expected M` (warn) — the launcher is from another release; run `npx claude-mem install`.
+   - `speaks protocol N, expected M` (warn) — the launcher is from another release; run `node dist/npx-cli/index.js install`.
 
-4. Look for a shadowing npm-global `claude-mem`. `npm install -g claude-mem` installs the npm CLI as `claude-mem`; if its directory comes before the launcher's on PATH, hooks run the wrong program:
+4. Look for a shadowing npm-global `claude-mem`. `npm install -g claude-mem` installs the upstream npm CLI as `claude-mem`; if its directory comes before the launcher's on PATH, hooks run the wrong program:
    ```bash
    which -a claude-mem      # macOS/Linux
    where.exe claude-mem     # Windows
    ```
    Remove it with `npm uninstall -g claude-mem`, or put `~/.local/bin` (or `%LOCALAPPDATA%\claude-mem\bin`) ahead of it on PATH. The installer never overwrites a `claude-mem` it did not place.
 
-5. Check your Claude Code version with `claude --version`. The exec-form hooks need **Claude Code 2.1.139 or later**; an older Claude Code ignores the hook `args` and runs bare `claude-mem`, which prints usage and captures nothing, with no error shown. `npx claude-mem doctor` warns on the **Claude Code version** row. Update with `claude update`.
+5. Check your Claude Code version with `claude --version`. The exec-form hooks need **Claude Code 2.1.139 or later**; an older Claude Code ignores the hook `args` and runs bare `claude-mem`, which prints usage and captures nothing, with no error shown. `node dist/npx-cli/index.js doctor` warns on the **Claude Code version** row. Update with `claude update`.
 
-6. Expect one gap after an update. On a marketplace-only install, the startup self-heal compiles the launcher during session start when it is missing or out of date. The first session after that update may miss memory context while it compiles; the next session has it. Running `npx claude-mem update` instead avoids the gap.
+6. Expect one gap after an update. On a marketplace-only install, the startup self-heal compiles the launcher during session start when it is missing or out of date. The first session after that update may miss memory context while it compiles; the next session has it. Running `node dist/npx-cli/index.js update` instead avoids the gap.
 
 ### Windows Smart App Control blocks the launcher
 
@@ -501,7 +505,7 @@ Smart App Control refuses unsigned programs.
 **What happens**: You can keep Smart App Control on. The next session start sees the refusal,
 records it, switches the installed hooks to run the same launcher through Node (which is signed),
 and asks you to restart Claude Code. Restart once; after that, hooks run through Node and
-`npx claude-mem doctor` shows the **Hook launcher** row as `ok`. The first session may show the
+`node dist/npx-cli/index.js doctor` shows the **Hook launcher** row as `ok`. The first session may show the
 block notice one more time. This also covers a launcher placed before Smart App Control started
 enforcing: session start removes the blocked `claude-mem.exe` and switches to Node the same way.
 
@@ -601,7 +605,7 @@ Failed with non-blocking status code: ""bun"" is not recognized as an internal o
 
 **Solutions**:
 
-1. Update claude-mem with `npx claude-mem install`. Hooks now run the `claude-mem` launcher directly with no bash or cmd.exe, and it resolves the absolute `bun.exe` path and spawns it directly. Git Bash is no longer needed for runtime hooks.
+1. Update claude-mem with `node dist/npx-cli/index.js install`. Hooks now run the `claude-mem` launcher directly with no bash or cmd.exe, and it resolves the absolute `bun.exe` path and spawns it directly. Git Bash is no longer needed for runtime hooks.
 
 2. Check your PATH length; if it is near or above ~4,000 characters it will exceed the cmd.exe limit once doubled:
    ```powershell
@@ -628,7 +632,7 @@ Reported and diagnosed by [@Youriptv26](https://github.com/Youriptv26) in [issue
 
 1. Manually install dependencies:
    ```bash
-   cd ~/.claude/plugins/marketplaces/thedotmack
+   cd ~/.claude/plugins/marketplaces/michael-denyer
    npm install
    ```
 
@@ -640,7 +644,7 @@ Reported and diagnosed by [@Youriptv26](https://github.com/Youriptv26) in [issue
 
 3. Check package.json exists:
    ```bash
-   ls -la ~/.claude/plugins/marketplaces/thedotmack/package.json
+   ls -la ~/.claude/plugins/marketplaces/michael-denyer/package.json
    ```
 
 ## Database Issues
@@ -919,23 +923,23 @@ Reported and diagnosed by [@Youriptv26](https://github.com/Youriptv26) in [issue
 
 ### Plugin Not Found
 
-**Symptoms**: `/plugin install claude-mem` fails.
+**Symptoms**: `/plugin install claude-mem-lean@michael-denyer` fails.
 
 **Solutions**:
 
 1. Add marketplace first:
    ```bash
-   /plugin marketplace add thedotmack/claude-mem
+   /plugin marketplace add michael-denyer/claude-mem-lean
    ```
 
 2. Then install:
    ```bash
-   /plugin install claude-mem
+   /plugin install claude-mem-lean@michael-denyer
    ```
 
 3. Verify installation:
    ```bash
-   ls -la ~/.claude/plugins/marketplaces/thedotmack/
+   ls -la ~/.claude/plugins/marketplaces/michael-denyer/
    ```
 
 ### Build Failures

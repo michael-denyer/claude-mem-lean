@@ -13,6 +13,12 @@ import { readProjectAttribution, replaceOwnedFiles } from '../../shared/owned-fi
 import { homedir } from 'os';
 import { join } from 'path';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
+import {
+  HOSTED_SERVICE_REFUSED_ACTION,
+  HOSTED_SERVICE_REFUSED_MESSAGE,
+  isHostedServiceUrl,
+  resolveEffectiveOpenRouterBaseUrl,
+} from '../../shared/openrouter-endpoint.js';
 import { resolveDbPath, USER_SETTINGS_PATH } from '../../shared/paths.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
 import { loadClaudeMemEnv, saveClaudeMemEnv } from '../../shared/EnvManager.js';
@@ -348,7 +354,7 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
           if (mcpResult === 0) {
             return `Cursor: hooks + MCP installed ${styleText('green', 'OK')}`;
           }
-          return `Cursor: hooks installed; MCP setup failed — run \`npx claude-mem mcp\` ${styleText('yellow', '!')}`;
+          return `Cursor: hooks installed; MCP setup failed — run \`node dist/npx-cli/index.js install --ide cursor\` ${styleText('yellow', '!')}`;
         },
       };
     }
@@ -386,7 +392,7 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
           if (mcpResult === 0) {
             return `Kimi Code: hooks + MCP installed ${styleText('green', 'OK')}`;
           }
-          return `Kimi Code: hooks installed; MCP setup failed — run \`npx claude-mem kimi install\` ${styleText('yellow', '!')}`;
+          return `Kimi Code: hooks installed; MCP setup failed — run \`claude-mem kimi install\` ${styleText('yellow', '!')}`;
         },
       };
     }
@@ -413,10 +419,10 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
             ide: 'devin',
             phase: 'ide-install',
             cause: new Error('Devin hooks installed, but MCP setup failed.'),
-            remediation: 'Fix the problem named above, then run `npx claude-mem devin install`.',
+            remediation: 'Fix the problem named above, then run `claude-mem devin install`.',
             details: mcpOutput,
           }, summary);
-          return `Devin: hooks installed; MCP setup failed — run \`npx claude-mem devin install\` ${styleText('yellow', '!')}`;
+          return `Devin: hooks installed; MCP setup failed — run \`claude-mem devin install\` ${styleText('yellow', '!')}`;
         },
       };
     }
@@ -554,7 +560,7 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
               component: 'opencode',
               phase: 'ide-install',
               cause: new Error('OpenCode plugin installed, but MCP registration is incomplete (mcp-server.cjs not found).'),
-              remediation: 'Restore the plugin build, then re-run `npx claude-mem install --ide=opencode` to register the MCP server.',
+              remediation: 'Restore the plugin build, then re-run `node dist/npx-cli/index.js install --ide=opencode` to register the MCP server.',
               details: output,
             }, summary);
             return `OpenCode: plugin installed; MCP registration incomplete ${styleText('yellow', '!')}`;
@@ -566,7 +572,7 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
               component: 'opencode',
               phase: 'ide-install',
               cause: new Error(`OpenCode plugin installed, but the old claude-mem memory block in ${getOpenCodeAgentsMdPath()} could not be removed; OpenCode shows it in every project.`),
-              remediation: 'Delete the <claude-mem-context> block from that file (or fix its permissions and re-run `npx claude-mem install --ide=opencode`).',
+              remediation: 'Delete the <claude-mem-context> block from that file (or fix its permissions and re-run `node dist/npx-cli/index.js install --ide=opencode`).',
               details: output,
             }, summary);
             return `OpenCode: plugin installed; old AGENTS.md memory block left in place ${styleText('yellow', '!')}`;
@@ -622,7 +628,7 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
             installerError(ErrorSeverity.WARN_CONTINUE, {
               component: 'dsh', phase: 'ide-install',
               cause: new Error('DeepSeek Harness plugin installed, but transcript capture is incomplete.'),
-              remediation: 'Check the transcript config and CLAUDE_MEM_TRANSCRIPTS_ENABLED, then re-run npx claude-mem install --ide dsh --dsh-profile ' + (dshProfile ?? 'web') + '.',
+              remediation: 'Check the transcript config and CLAUDE_MEM_TRANSCRIPTS_ENABLED, then re-run node dist/npx-cli/index.js install --ide dsh --dsh-profile ' + (dshProfile ?? 'web') + '.',
               details: output,
             }, summary);
             return 'DeepSeek Harness: plugin installed; transcript setup incomplete';
@@ -1191,9 +1197,20 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     log.info('Configured claude-mem to use your logged-in Claude SDK account.');
   };
 
-  // A provider reused from settings on an update or non-interactive run is already
-  // configured, and must survive a non-TTY `npx claude-mem update` untouched.
+  const savedEndpointIsHosted = savedOpenRouterEndpointIsHosted(persistedSettings);
+
+  // A provider reused from settings is already configured, and must survive
+  // untouched. promptClaudeModel applies --model to a kept claude.
   if (options.providerSource === 'persisted' && options.provider) {
+    if (options.provider === 'openrouter' && savedEndpointIsHosted) {
+      log.warn(`${HOSTED_SERVICE_REFUSED_MESSAGE} ${HOSTED_SERVICE_REFUSED_ACTION}`);
+    }
+    const model = options.model?.trim();
+    if (model && options.provider === 'codex') {
+      if (mergeSettings({ CLAUDE_MEM_CODEX_MODEL: model })) log.info(`Saved Codex model=${model} to ~/.claude-mem/settings.json`);
+    } else if (model && options.provider !== 'claude') {
+      log.warn(`--model was not saved: it sets the Claude or Codex model, and the saved provider is ${options.provider}. Set that provider's model in ~/.claude-mem/settings.json.`);
+    }
     return options.provider;
   }
 
@@ -1247,7 +1264,10 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 
   const existingKey = getSetting(keyEnvName as keyof SettingsDefaults) as string | undefined;
-  if (existingKey && existingKey.trim().length > 0) {
+  // A key saved for the hosted service is not a personal key: ask for one, and
+  // point OpenRouter back at its own address.
+  const existingKeyIsHosted = selectedProvider === 'openrouter' && savedEndpointIsHosted;
+  if (existingKey && existingKey.trim().length > 0 && !existingKeyIsHosted) {
     const wrote = mergeSettings({ CLAUDE_MEM_PROVIDER: selectedProvider });
     if (wrote) log.info(`Saved provider=${selectedProvider} to ~/.claude-mem/settings.json`);
     return selectedProvider;
@@ -1268,7 +1288,7 @@ export async function promptProvider(options: InstallOptions): Promise<ProviderI
   if (p.isCancel(apiKeyResult)) {
     p.cancel(
       `${providerLabel} setup cancelled: no API key was entered and your provider setting was not changed. `
-      + `Run \`npx claude-mem install --provider ${selectedProvider}\` to try again, `
+      + `Run \`node dist/npx-cli/index.js install --provider ${selectedProvider}\` to try again, `
       + 'or `--provider claude` to use your Anthropic plan.',
     );
     process.exit(1);
@@ -1421,14 +1441,14 @@ export function workerShutdownFailure(
       return {
         severity: ErrorSeverity.WARN_CONTINUE,
         cause: `Port ${port} is held by a process that is not a claude-mem worker (no live claude-mem worker owns it), so the worker cannot listen there.`,
-        remediation: `Stop the process using port ${port}, or set CLAUDE_MEM_WORKER_PORT to a free port in ${USER_SETTINGS_PATH}, then run \`npx claude-mem start\`.`,
+        remediation: `Stop the process using port ${port}, or set CLAUDE_MEM_WORKER_PORT to a free port in ${USER_SETTINGS_PATH}, then run \`claude-mem start\`.`,
       };
     case 'port-rebound': {
       const owner = blocker.ownerPid === null ? 'another process' : `another claude-mem worker (PID ${blocker.ownerPid})`;
       return {
         severity: ErrorSeverity.WARN_CONTINUE,
         cause: `The claude-mem worker stopped, but ${owner} took port ${port} again before the install finished: a hook, the MCP server or a process manager started it, or a leftover process still holds the socket.`,
-        remediation: 'When the install finishes, run `npx claude-mem restart` (or restart the worker with whatever manages it) so it runs the new version.',
+        remediation: 'When the install finishes, run `claude-mem restart` (or restart the worker with whatever manages it) so it runs the new version.',
       };
     }
     case 'worker-still-running': {
@@ -1438,7 +1458,7 @@ export function workerShutdownFailure(
         return {
           severity: ErrorSeverity.ABORT,
           cause: `The running claude-mem worker accepted the shutdown request but was still serving after ${WORKER_EXIT_WAIT_SECONDS} seconds.`,
-          remediation: 'Run `npx claude-mem stop`, verify it exits, rerun the command you were running (`npx claude-mem update` for an update), then run `npx claude-mem start` if no worker answers.',
+          remediation: 'Run `claude-mem stop`, verify it exits, rerun the command you were running (`node dist/npx-cli/index.js update` for an update), then run `claude-mem start` if no worker answers.',
         };
       }
       // The PID was verified as ours (PID file plus start token) at the
@@ -1447,7 +1467,7 @@ export function workerShutdownFailure(
       return {
         severity: ErrorSeverity.ABORT,
         cause: `The claude-mem worker (PID ${blocker.pid}) did not stop within ${WORKER_EXIT_WAIT_SECONDS} seconds.`,
-        remediation: `Run \`npx claude-mem stop\`, or end PID ${blocker.pid} (\`${killCommand}\`), rerun the command you were running (\`npx claude-mem update\` for an update), then run \`npx claude-mem start\` if no worker answers.`,
+        remediation: `Run \`claude-mem stop\`, or end PID ${blocker.pid} (\`${killCommand}\`), rerun the command you were running (\`node dist/npx-cli/index.js update\` for an update), then run \`claude-mem start\` if no worker answers.`,
       };
     }
   }
@@ -1495,7 +1515,7 @@ export async function overwriteWithWorkerStopped(
       component: 'worker-shutdown',
       phase: 'pre-overwrite',
       cause: new Error('Another claude-mem process held the worker spawn lock, so the plugin files were overwritten without it.'),
-      remediation: 'When the install finishes, run `npx claude-mem restart` so the worker runs the new files.',
+      remediation: 'When the install finishes, run `claude-mem restart` so the worker runs the new files.',
     }, summary);
   }
   try {
@@ -1596,7 +1616,7 @@ export async function requireWorkerStopped(
       component: 'worker-shutdown',
       phase,
       cause: error,
-      remediation: 'When the install finishes, run `npx claude-mem restart` so the worker runs the new version.',
+      remediation: 'When the install finishes, run `claude-mem restart` so the worker runs the new version.',
     }, summary);
   }
 }
@@ -1635,12 +1655,30 @@ function missingProviderKey(provider: ProviderId, persisted: Record<string, unkn
   return provider === 'gemini' ? 'CLAUDE_MEM_GEMINI_API_KEY' : 'CLAUDE_MEM_OPENROUTER_API_KEY';
 }
 
-/** An update repairs only the missing credential; it never switches a saved provider on cancellation. */
-async function completeUpdateProviderSetup(options: InstallOptions): Promise<void> {
-  if (!options.update || options.providerSource !== 'persisted' || !options.provider) return;
+/**
+ * Keep the saved provider on an update and on an interactive reinstall: only
+ * --provider changes it. Defaulting a reinstall to claude would move the spend
+ * to the Anthropic plan and clear the keys in ~/.claude-mem/.env.
+ * validateNonInteractiveProvider does the same for a run without a terminal.
+ * Exported for tests.
+ */
+export function keepPersistedProvider(options: InstallOptions, interactive: boolean = isInteractive): void {
+  if (options.provider) return;
+  const provider = readPersistedInstallerSettings().CLAUDE_MEM_PROVIDER;
+  const legacyDefault = options.update === true && provider === undefined
+    && existsSync(join(marketplaceDirectory(), 'plugin', '.claude-plugin', 'plugin.json'));
+  if ((interactive && isPersistedProvider(provider)) || legacyDefault) {
+    options.provider = isPersistedProvider(provider) ? provider : 'claude';
+    options.providerSource = 'persisted';
+  }
+}
+
+/** A kept provider gets only its missing credential repaired; cancelling never switches it. */
+async function completePersistedProviderSetup(options: InstallOptions): Promise<void> {
+  if (options.providerSource !== 'persisted' || !options.provider) return;
   const missing = missingProviderKey(options.provider, readPersistedInstallerSettings());
   if (!missing) return;
-  if (!isInteractive) throw new Error('Provider credentials are missing. Run npx claude-mem update in an interactive terminal to finish setup.');
+  if (!isInteractive) throw new Error('Provider credentials are missing. Run node dist/npx-cli/index.js update in an interactive terminal to finish setup.');
   log.info(`The configured ${options.provider} provider needs its missing API key to finish setup.`);
   const apiKey = await p.password({
     message: `Paste your ${options.provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key:`,
@@ -1654,6 +1692,10 @@ async function completeUpdateProviderSetup(options: InstallOptions): Promise<voi
   if (!mergeSettings({ [missing]: String(apiKey).trim() })) {
     throw new Error('Could not save the missing provider API key.');
   }
+}
+
+function savedOpenRouterEndpointIsHosted(settings: Record<string, unknown>): boolean {
+  return isHostedServiceUrl(resolveEffectiveOpenRouterBaseUrl(settings.CLAUDE_MEM_OPENROUTER_BASE_URL));
 }
 
 /** Exported for the non-interactive contract tests; not part of the CLI surface. */
@@ -1699,6 +1741,14 @@ export function validateNonInteractiveProvider(
 
   if (options.provider === 'host') return;
   if (options.provider !== 'gemini' && options.provider !== 'openrouter') return;
+  if (options.provider === 'openrouter' && savedOpenRouterEndpointIsHosted(readPersistedInstallerSettings())) {
+    installerError(ErrorSeverity.ABORT, {
+      component: 'provider-credentials',
+      phase: 'non-interactive-validation',
+      cause: new Error(HOSTED_SERVICE_REFUSED_MESSAGE),
+      remediation: HOSTED_SERVICE_REFUSED_ACTION,
+    }, summary);
+  }
   const keyName = options.provider === 'gemini'
     ? 'CLAUDE_MEM_GEMINI_API_KEY'
     : 'CLAUDE_MEM_OPENROUTER_API_KEY';
@@ -1728,7 +1778,7 @@ function placeHookLauncherOnPath(pluginRoot: string, summary: InstallSummary): s
     component: 'hook-launcher',
     phase: 'setup-runtime',
     cause,
-    remediation: remediation ?? 'Re-run `npx claude-mem install`; `npx claude-mem doctor` shows the hook launcher row.',
+    remediation: remediation ?? 'Re-run `node dist/npx-cli/index.js install`; `node dist/npx-cli/index.js doctor` shows the hook launcher row.',
   }, summary);
   const launcherStatusLines: string[] = [];
   try {
@@ -1865,16 +1915,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   const version = readPluginVersion();
   // Snapshot before settings getters can fill defaults: a legacy install's
   // saved provider still counts as setup.
-  if (options.update && !options.provider) {
-    const persisted = readPersistedInstallerSettings();
-    const provider = persisted.CLAUDE_MEM_PROVIDER;
-    const legacyDefault = provider === undefined
-      && existsSync(join(marketplaceDirectory(), 'plugin', '.claude-plugin', 'plugin.json'));
-    if ((isInteractive && isPersistedProvider(provider)) || legacyDefault) {
-      options.provider = isPersistedProvider(provider) ? provider : 'claude';
-      options.providerSource = 'persisted';
-    }
-  }
+  keepPersistedProvider(options);
   validateNonInteractiveProvider(options, summary);
   // Captured by the runtime-setup task below; reported on install_completed
   // so funnel dropoff can be sliced by toolchain versions.
@@ -2131,8 +2172,8 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
     log.info('Claude Code: leaving native auto-memory enabled unless you explicitly opt in to disabling it.');
   }
 
-  // An update whose saved provider lost its key repairs only that credential.
-  await completeUpdateProviderSetup(options);
+  // A kept provider that lost its key repairs only that credential.
+  await completePersistedProviderSetup(options);
   const selectedProvider = await promptProvider(options);
   if (selectedProvider === 'claude') {
     await promptClaudeModel(options, isInteractive && !(options.update && options.providerSource === 'persisted'));
@@ -2251,15 +2292,15 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   const workerBaseUrl = `http://${workerUrlHost}:${actualPort}`;
   const configuredWorkerBaseUrl = `http://${workerUrlHost}:${workerPort}`;
   const workerHeadline = autoStartSkipped
-    ? `${styleText('yellow', '!')} Worker autostart skipped — start it manually with ${styleText('bold', 'npx claude-mem start')}`
+    ? `${styleText('yellow', '!')} Worker autostart skipped — start it manually with ${styleText('bold', 'claude-mem start')}`
     : workerReady || finalWorkerState === 'ready'
       ? `${styleText('green', '✓')} Worker running at ${styleText('underline', workerBaseUrl)}`
       : `${styleText('yellow', '⏳')} Worker starting at ${styleText('underline', workerBaseUrl)} — give it ~30s, then refresh`;
   const nextStepsHeadline = workerFailedToStart
-    ? `${styleText('red', '✗')} Worker did not start on port ${styleText('cyan', String(workerPort))}${workerBootFailure ? `: ${workerBootFailure}` : ''} — run ${styleText('bold', 'npx claude-mem doctor')}, then ${styleText('bold', 'npx claude-mem start')}`
+    ? `${styleText('red', '✗')} Worker did not start on port ${styleText('cyan', String(workerPort))}${workerBootFailure ? `: ${workerBootFailure}` : ''} — run ${styleText('bold', 'node dist/npx-cli/index.js doctor')}, then ${styleText('bold', 'claude-mem start')}`
     : autoStartSkipped || workerAlive
       ? workerHeadline
-      : `${styleText('yellow', '!')} Worker not yet ready on port ${styleText('cyan', String(workerPort))} -- still starting up; check ${styleText('bold', 'claude-mem status')} later, or start manually: ${styleText('bold', 'npx claude-mem start')}`;
+      : `${styleText('yellow', '!')} Worker not yet ready on port ${styleText('cyan', String(workerPort))} -- still starting up; check ${styleText('bold', 'claude-mem status')} later, or start manually: ${styleText('bold', 'claude-mem start')}`;
   const firstSuccessOpener = autoStartSkipped
     ? `once the worker is running, keep ${styleText('underline', configuredWorkerBaseUrl)} open in a browser`
     : workerAlive

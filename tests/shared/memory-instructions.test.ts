@@ -55,20 +55,28 @@ describe('MCP server instructions', () => {
   });
 
   it('fits whole inside the length Claude Code keeps of an MCP server\'s instructions', () => {
-    const text = mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: true });
+    const text = mcpServerInstructions({ workStateEnabled: true, deliverablesCaptureEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: true });
     expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS);
     expect(text.includes(REPO_INDEX_TRACE_RULE)).toBe(true);
     expect(mcpServerInstructions({ workStateEnabled: true, memoryInstructionsEnabled: true, repoIndexEnabled: false })).not.toContain('repo_index_trace');
     expect(WORK_STATE_RULE).toContain('work_state_write');
     expect(WORK_STATE_RULE).toContain('work_product');
-    expect(WORK_STATE_RULE).toContain('deliverables');
     expect(WORK_STATE_RULE).toContain('includeClosed=true');
     // The stop hook copies these too, so the rule names them.
-    expect(WORK_STATE_RULE).toContain('any deck, document, page, image or spreadsheet you wrote outside the source tree');
+    expect(text).toContain('any deck, document, page, image or spreadsheet you wrote outside the source tree');
+  });
+
+  it('promises copies of deliverables only while capture is on', () => {
+    for (const language of ['en', 'zh']) {
+      const options = { language, workStateEnabled: true, memoryInstructionsEnabled: true };
+      expect(mcpServerInstructions(options)).not.toContain('.claude-mem/deliverables');
+      expect(mcpServerInstructions({ ...options, deliverablesCaptureEnabled: true })).toContain('~/.claude-mem/deliverables/<project>/');
+      expect(mcpServerInstructions({ ...options, deliverablesCaptureEnabled: true, workStateEnabled: false })).not.toContain('.claude-mem/deliverables');
+    }
   });
 
   it('keeps Chinese guidance within the host limit and scoped to the enabled tools', () => {
-    const options = { workStateEnabled: true, memoryInstructionsEnabled: true };
+    const options = { workStateEnabled: true, deliverablesCaptureEnabled: true, memoryInstructionsEnabled: true };
     const text = mcpServerInstructions({ ...options, language: 'zh', repoIndexEnabled: true });
     expect(text.length).toBeLessThanOrEqual(CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS);
     expect(text).toContain('repo_index_trace');

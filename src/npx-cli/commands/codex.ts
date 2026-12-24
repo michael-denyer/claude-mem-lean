@@ -39,7 +39,7 @@ export function runCodexCommand(args: string[], resolveCommand: () => string = r
   const result = spawnSync(invocation.command, invocation.args, invocation.options);
   if (result.error) {
     console.error((result.error as NodeJS.ErrnoException).code === 'ENOENT'
-      ? 'Codex could not be found. Install Codex, then run npx claude-mem install --ide codex-cli.'
+      ? 'Codex could not be found. Install Codex, then run node dist/npx-cli/index.js install --ide codex-cli.'
       : `Could not launch Codex: ${result.error.message}`);
     return 1;
   }

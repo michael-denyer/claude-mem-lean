@@ -3,7 +3,13 @@ export { OPENROUTER_REASONING_EFFORTS, parseOpenRouterReasoningEffort, type Open
 
 import { getCredential } from '../../shared/EnvManager.js';
 import { isOpenRouterApiUrl, resolveOpenRouterChatCompletionsUrl } from '../../shared/openrouter-base-url.js';
-import { resolveEffectiveOpenRouterBaseUrl } from '../../shared/openrouter-endpoint.js';
+import {
+  HOSTED_SERVICE_REFUSED_ACTION,
+  HOSTED_SERVICE_REFUSED_CODE,
+  HOSTED_SERVICE_REFUSED_MESSAGE,
+  isHostedServiceUrl,
+  resolveEffectiveOpenRouterBaseUrl,
+} from '../../shared/openrouter-endpoint.js';
 import { openRouterAttributionHeaders } from '../../shared/openrouter-attribution.js';
 import { isMaxCompletionTokensCompatibilityError } from '../../shared/openrouter-token-compatibility.js';
 import { describeNetworkFailure, isConnectionRefused, networkFailureSuffix } from '../../shared/network-failure.js';
@@ -812,7 +818,18 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
   }
 
   protected getConfig(): OpenRouterConfig {
-    return resolveOpenRouterConfig();
+    const config = resolveOpenRouterConfig();
+    // Refused here, not in isOpenRouterAvailable: an unavailable provider falls
+    // back to the Anthropic plan, which would move the spend without asking.
+    if (isHostedServiceUrl(config.apiUrl)) {
+      throw new ClassifiedProviderError(HOSTED_SERVICE_REFUSED_MESSAGE, {
+        kind: 'setup_required',
+        cause: null,
+        code: HOSTED_SERVICE_REFUSED_CODE,
+        action: HOSTED_SERVICE_REFUSED_ACTION,
+      });
+    }
+    return config;
   }
 
   protected missingApiKeyError(): Error {

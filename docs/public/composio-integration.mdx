@@ -4,6 +4,10 @@ description: "Save and recall a project note through Composio local tools"
 icon: "robot"
 ---
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 The [Composio example](https://github.com/thedotmack/claude-mem/tree/main/examples/composio)
 saves a sample release checklist through `save_memory` and reads that exact
 observation through `get_observations` in a fresh Composio session. Composio's
@@ -20,7 +24,7 @@ no capture hooks, and does not inject context automatically.
 From a Claude-Mem checkout, install the example requirements in an isolated
 Python environment. Point `--mcp-server` at the installed Claude-Mem MCP bundle,
 or at the bundle produced by `npm run build` in your checkout. Check the worker
-with `npx claude-mem doctor` before running the example.
+with `node dist/npx-cli/index.js doctor` before running the example.
 
 ```powershell
 python -m venv .venv-composio

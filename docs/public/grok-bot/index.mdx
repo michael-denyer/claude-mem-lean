@@ -5,6 +5,10 @@ description: "Persistent memory for Grok Bot — no host hooks, no Claude CLI, n
 
 # Grok Bot Integration
 
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
+
 > **Your Grok Bot remembers.** Claude-mem captures what the agent does, compresses it, and injects it into later sessions.
 
 <CardGroup cols={2}>
@@ -12,7 +16,7 @@ description: "Persistent memory for Grok Bot — no host hooks, no Claude CLI, n
     Ingest is a transcript watcher on agent JSONL, not Cursor-style hooks.
   </Card>
   <Card title="Host observer" icon="server">
-    `npx claude-mem install --ide grok-bot --provider host` uses this Grok login. Without `--provider`, the installer uses your Claude plan.
+    `node dist/npx-cli/index.js install --ide grok-bot --provider host` uses this Grok login. Without `--provider`, the installer uses your Claude plan.
   </Card>
   <Card title="Independent of Cursor" icon="puzzle-piece">
     Install Grok Bot only, Cursor only, or both. Neither host requires the other.
@@ -46,7 +50,7 @@ Grok Bot does **not** use Claude Code hook stdin, so the `#2188` empty-stdin pat
 ### CLI (Grok Bot only)
 
 ```bash
-npx claude-mem install --ide grok-bot --provider host
+node dist/npx-cli/index.js install --ide grok-bot --provider host
 ```
 
 That starts a **local worker** with this Grok login as the observer.
@@ -54,20 +58,20 @@ That starts a **local worker** with this Grok login as the observer.
 `--ide` takes a **single** host. To also wire Cursor, run a second install (do not pass `--ide` twice on one command — only the last value is kept):
 
 ```bash
-npx claude-mem install --ide cursor
+node dist/npx-cli/index.js install --ide cursor
 ```
 
 Other options:
 
 ```bash
 # Remote observer (any OpenAI-compatible URL)
-npx claude-mem install --ide grok-bot --provider openrouter
+node dist/npx-cli/index.js install --ide grok-bot --provider openrouter
 ```
 
 `--provider` also accepts `claude` and `gemini`.
 
 <Warning>
-`npm install -g claude-mem` installs the SDK only. It does not start the worker, watcher, or observer. Always use `npx claude-mem install`.
+`npm install -g claude-mem` installs the upstream package, not this fork. Always use `node dist/npx-cli/index.js install`.
 </Warning>
 
 ### Plugin store
@@ -80,9 +84,9 @@ After the plugin is installed, still run the CLI above for a local worker.
 
 | Piece | Default | Opt-in / remote |
 | --- | --- | --- |
-| Worker | `npx claude-mem install --ide grok-bot --provider host` | — |
+| Worker | `node dist/npx-cli/index.js install --ide grok-bot --provider host` | — |
 | Observer | `--provider host` (loopback, logged-in Grok Bot, no API key) | `--provider openrouter`, `claude` or `gemini` |
-| MCP | `npx -y claude-mem mcp` | — |
+| MCP | `node ~/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs` | — |
 
 `--provider host` is an OpenRouter-shaped loopback: `CLAUDE_MEM_OPENROUTER_BASE_URL=http://127.0.0.1:<shim>/v1` plus a dummy non-empty API key. You do not configure that by hand.
 
@@ -162,8 +166,8 @@ Writes from this host stamp `platformSource=grok-bot`. When reading, do not drop
 Send a test turn from the bot, then run:
 
 ```bash
-npx claude-mem grok bot-status
-npx claude-mem grok bot-status --agent <bot-id>
+claude-mem grok bot-status
+claude-mem grok bot-status --agent <bot-id>
 ```
 
 The first command lists the configured transcript locations, each detected bot ID,
@@ -193,7 +197,7 @@ provide a transcript, use on-demand MCP recall where the client supports it.
 - Confirm the worker is up and you did **not** restart a healthy one.
 - Host observer: confirm the reply is XML (`skip_summary` or `observation`), and the shim is not on the worker port (macOS: worker 37777 → shim 37778).
 
-### `npx claude-mem install --ide grok-bot` is rejected
+### `node dist/npx-cli/index.js install --ide grok-bot` is rejected
 
 You are on npm **13.23.x or earlier**. This host lands in **13.24** with [PR #3842](https://github.com/thedotmack/claude-mem/pull/3842).
 
@@ -202,11 +206,11 @@ You are on npm **13.23.x or earlier**. This host lands in **13.24** with [PR #38
 `--ide` is a single string. Run a second install for Cursor; do not stack `--ide` flags on one command:
 
 ```bash
-npx claude-mem install --ide grok-bot
-npx claude-mem install --ide cursor
+node dist/npx-cli/index.js install --ide grok-bot
+node dist/npx-cli/index.js install --ide cursor
 ```
 
-Cursor uses hooks (`npx claude-mem hook cursor …`) and `platformSource=cursor`. Grok Bot still has no hooks. See [Cursor Integration](/cursor).
+Cursor uses hooks (`claude-mem hook cursor …`) and `platformSource=cursor`. Grok Bot still has no hooks. See [Cursor Integration](/cursor).
 
 ### This is not Grok Build
 

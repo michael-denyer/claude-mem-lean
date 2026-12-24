@@ -141,7 +141,7 @@ function resolvePluginMarketplaceRoot(preferredRoot?: string): string {
     if (resolved && missingMarketplaceFiles(resolved).length === 0) return resolved;
   }
 
-  throw new Error('Could not locate a Codex marketplace root with .agents/plugins/marketplace.json and plugin/.codex-plugin/plugin.json. Run npx claude-mem@latest install from the package or repo root.');
+  throw new Error('Could not locate a Codex marketplace root with .agents/plugins/marketplace.json and plugin/.codex-plugin/plugin.json. Run node dist/npx-cli/index.js install from the package or repo root.');
 }
 
 function lookupCodexOnWindows(): string | null {
@@ -464,7 +464,7 @@ function assertCodexMarketplaceSupported(spawn: CodexSpawn = codexSpawn): void {
   }
 
   if (version.localeCompare(MIN_CODEX_MARKETPLACE_VERSION, undefined, { numeric: true }) < 0) {
-    throw new Error(`Codex CLI ${version} is too old for plugin marketplace support. Update Codex CLI to ${MIN_CODEX_MARKETPLACE_VERSION} or newer, then run: npx claude-mem@latest install`);
+    throw new Error(`Codex CLI ${version} is too old for plugin marketplace support. Update Codex CLI to ${MIN_CODEX_MARKETPLACE_VERSION} or newer, then run: node dist/npx-cli/index.js install`);
   }
 }
 
@@ -582,7 +582,7 @@ export async function installCodexCli(marketplaceRootOverride?: string): Promise
 
   if (!commandExists(resolveCodexCommand())) {
     console.error('Codex CLI was not found on PATH.');
-    console.error('Install Codex, then run: npx claude-mem@latest install');
+    console.error('Install Codex, then run: node dist/npx-cli/index.js install');
     return 1;
   }
 
@@ -640,7 +640,7 @@ function performCodexInstall(marketplaceRootOverride?: string): number {
   console.log(`  Registered ${hooks.hookCount} claude-mem hooks in ${hooks.hooksPath}${hooks.changed ? '' : ' (already registered)'}`);
   const launcherPath = resolveLauncherBinaryPath(currentLauncherHostEnvironment());
   if (!existsSync(launcherPath)) {
-    console.warn(`  The claude-mem launcher is not at ${launcherPath} yet. Codex hooks run through it; run: npx claude-mem@latest install`);
+    console.warn(`  The claude-mem launcher is not at ${launcherPath} yet. Codex hooks run through it; run: node dist/npx-cli/index.js install`);
   }
   if (!cleanupLegacyCodexAgentsMdContext()) {
     console.warn(`  Native Codex hooks registered, but failed to remove legacy AGENTS.md context from ${CODEX_AGENTS_MD_PATH}.`);
@@ -676,7 +676,7 @@ across claude-mem updates. Codex asks again only when a hook's own
 definition changes or another tool's hook is removed ahead of it.
 
 For a fresh setup, the supported entry point is:
-  npx claude-mem@latest install
+  node dist/npx-cli/index.js install
 `);
   return 0;
 }
