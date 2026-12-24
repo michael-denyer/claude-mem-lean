@@ -150,7 +150,7 @@ describe('quota notice from the persisted dispatch mirror', () => {
     expect(health.quotaCooldown?.provider).toBe('claude');
     expect(health.quotaCooldown?.notice?.holds.map(hold => hold.role)).toEqual(['main', 'backup']);
     expect(health.quotaCooldown?.until).toBeGreaterThan(NOW + 90_000);
-    expect(renderObserverQuotaCooldownNotice(health)).toBe("⚠️ claude-mem has paused saving memories because OpenRouter isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:17 PM, when it tries again. You don't need to do anything, and restarting won't change it.\n" + MODEL_LINE);
+    expect(renderObserverQuotaCooldownNotice(health)).toBe("⚠️ claude-mem has paused saving memories because OpenRouter isn't available and its backup, your Claude plan, is paused (you've used 99% of your weekly Claude limit). Activity during the pause isn't saved; saving starts again with new activity after 8:17 PM, when it tries again. You don't need to do anything.\n" + MODEL_LINE);
   });
 
   it('keeps a live Gemini notice visible when the longer Claude hold belongs to another account', () => {

@@ -645,6 +645,12 @@ function legacyQuotaProviderName(provider: string, auth?: string): string {
   }
 }
 
+/** A restart forgets a pause from claude-mem's own usage guard, so only a provider's hold outlasts one. */
+function nothingToDo(...holds: ObserverQuotaNoticeHold[]): string {
+  const guarded = holds.some(({ reason }) => reason?.kind === 'limit_guard' || reason?.kind === 'reset_buffer_guard');
+  return `You don't need to do anything${guarded ? '' : ", and restarting won't change it"}.`;
+}
+
 /** SessionStart reports only a change to saving, using facts mirrored by dispatch. */
 export function renderObserverQuotaCooldownNotice(
   state: ObserverHealthState,
@@ -677,7 +683,7 @@ export function renderObserverQuotaCooldownNotice(
       && (!hold.auth || !context.servingAuth || hold.auth === context.servingAuth));
     if (!backup || (serving && !servingIsHeld)) return '';
     const backupTime = quotaRetryTime(backup.until, nowMs);
-    return `⚠️ claude-mem has paused saving memories because ${quotaHoldReason(backup, nowMs, true)}. Activity during the pause isn't saved; saving starts again with new activity after ${backupTime}, when it tries ${relayedProviderText(backup.retryName)} again. You don't need to do anything, and restarting won't change it.\n${QUOTA_PAUSE_MODEL_LINE}`;
+    return `⚠️ claude-mem has paused saving memories because ${quotaHoldReason(backup, nowMs, true)}. Activity during the pause isn't saved; saving starts again with new activity after ${backupTime}, when it tries ${relayedProviderText(backup.retryName)} again. ${nothingToDo(backup)}\n${QUOTA_PAUSE_MODEL_LINE}`;
   }
   const time = quotaRetryTime(main.until, nowMs);
   const retryName = relayedProviderText(main.retryName);
@@ -704,14 +710,14 @@ export function renderObserverQuotaCooldownNotice(
   if (backup) {
     const backupReason = quotaHoldReason(backup, nowMs, true, true);
     const earliestTime = quotaRetryTime(Math.min(main.until, backup.until), nowMs);
-    notice = `⚠️ claude-mem has paused saving memories because ${reason} and its backup, ${relayedProviderText(backup.displayName)}, is paused (${backupReason}). Activity during the pause isn't saved; saving starts again with new activity after ${earliestTime}, when it tries again. You don't need to do anything, and restarting won't change it.`;
+    notice = `⚠️ claude-mem has paused saving memories because ${reason} and its backup, ${relayedProviderText(backup.displayName)}, is paused (${backupReason}). Activity during the pause isn't saved; saving starts again with new activity after ${earliestTime}, when it tries again. ${nothingToDo(main, backup)}`;
   } else if (main.reason?.kind === 'busy') {
     notice = `⚠️ claude-mem has paused saving memories because ${reason}. Activity during the pause isn't saved; saving starts again with new activity after ${time}, when it tries ${retryName} again.`;
   } else {
     const chooseBackup = !context.backupProvider || context.backupProvider === context.mainProvider
       ? ' (To keep saving through limits, pick a backup in CLAUDE_MEM_QUOTA_FALLBACK_PROVIDER.)'
       : '';
-    notice = `⚠️ claude-mem has paused saving memories because ${reason}. Activity during the pause isn't saved; saving starts again with new activity after ${time}, when it tries ${retryName} again. You don't need to do anything, and restarting won't change it.${chooseBackup}`;
+    notice = `⚠️ claude-mem has paused saving memories because ${reason}. Activity during the pause isn't saved; saving starts again with new activity after ${time}, when it tries ${retryName} again. ${nothingToDo(main)}${chooseBackup}`;
   }
   return `${notice}\n${QUOTA_PAUSE_MODEL_LINE}`;
 }

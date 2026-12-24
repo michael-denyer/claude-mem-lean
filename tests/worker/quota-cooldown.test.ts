@@ -10,6 +10,7 @@ import {
   clearQuotaCooldown,
   getQuotaCooldown,
   resetQuotaCooldownsForTesting,
+  restateQuotaPauseAtWorkerStart,
   simulateWorkerRestartForTesting,
   syncObserverHealthQuotaCooldown,
   QUOTA_COOLDOWN_FILENAME,
@@ -437,6 +438,27 @@ describe('quota cooldown breaker (#3634)', () => {
       expect(tryAdmitQuotaProbe('claude').admitted).toBe(true);
     });
   }
+
+  it('takes down the notice of a guard pause the restarted worker no longer holds', () => {
+    const healthPath = join(paths.dataDir(), OBSERVER_HEALTH_FILENAME);
+    recordQuotaAbort('claude', 'quota:seven_day:quota_guard', 'Memory capture paused by the Claude usage reserve guard.');
+    expect(isObserverQuotaCooldownActive(readObserverHealth(healthPath))).toBe(true);
+
+    simulateWorkerRestartForTesting();
+    restateQuotaPauseAtWorkerStart();
+
+    expect(isObserverQuotaCooldownActive(readObserverHealth(healthPath))).toBe(false);
+  });
+
+  it('keeps the notice of a provider refusal the restarted worker still honors', () => {
+    const healthPath = join(paths.dataDir(), OBSERVER_HEALTH_FILENAME);
+    recordQuotaExhausted('claude', 'Weekly limit reached', 'weekly');
+
+    simulateWorkerRestartForTesting();
+    restateQuotaPauseAtWorkerStart();
+
+    expect(isObserverQuotaCooldownActive(readObserverHealth(healthPath))).toBe(true);
+  });
 
   for (const reason of ['quota:observer_text', 'quota:quota_exhausted', 'quota:rate_limit']) {
     it(`keeps a provider refusal armed across a restart (${reason})`, () => {
