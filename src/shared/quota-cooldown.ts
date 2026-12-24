@@ -50,6 +50,7 @@ import { resolveClaudeCredentialIdentity, resolveConfigDirProfileKey, type Claud
 import { SettingsDefaultsManager } from './SettingsDefaultsManager.js';
 import {
   clearObserverQuotaCooldown,
+  endObserverQuotaGuardPause,
   recordObserverQuotaCooldown,
   scrubErrorMessage,
   type ObserverQuotaCooldown,
@@ -367,13 +368,14 @@ function hydrateFromDisk(filePath: string = defaultCooldownFilePath()): void {
 
 /**
  * Restate the health mirror from what survived the last worker. A guard pause
- * does not, so without this its notice stays up after a restart ended it. Only
+ * does not, so without this its notices stay up after a restart ended it. Only
  * the worker calls this: a hook or CLI process holds no guard pause of its own
  * and would wipe the running worker's.
  */
 export function restateQuotaPauseAtWorkerStart(): void {
   hydrateFromDisk();
   syncObserverHealthQuotaCooldown();
+  endObserverQuotaGuardPause();
 }
 
 function persistToDisk(filePath: string = defaultCooldownFilePath()): void {

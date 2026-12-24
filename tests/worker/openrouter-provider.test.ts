@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { OpenRouterProvider } from '../../src/services/worker/OpenRouterProvider.js';
+import type { ClassifiedProviderError } from '../../src/services/worker/provider-errors.js';
+import { renderObserverHealthWarning } from '../../src/shared/observer-health.js';
 import { markEndpointRefusesStreamingForTests } from '../../src/services/worker/streamed-chat-completion.js';
 
 const NON_STREAMING_URL = 'https://non-streaming.example/v1/chat/completions';
@@ -61,9 +63,19 @@ describe('OpenRouterProvider with a saved hosted-service address', () => {
       () => provider.startSession({ sessionDbId: 1 } as never),
       () => provider.observeConversation({ sessionDbId: 1, contentSessionId: 'c' } as never),
     ]) {
-      const error = await turn().catch((e: unknown) => e) as { kind?: string; action?: string };
+      const error = await turn().catch((e: unknown) => e) as ClassifiedProviderError;
       expect(error.kind).toBe('setup_required');
       expect(error.action).toContain('CLAUDE_MEM_OPENROUTER_BASE_URL');
+
+      const now = Date.now();
+      const warning = renderObserverHealthWarning({
+        consecutiveFailures: 1, failingSinceAt: now, lastErrorAt: now, lastSuccessAt: null, quotaCooldown: null,
+        lastErrorProvider: 'openrouter', lastErrorMessage: error.message, lastErrorKind: error.kind,
+        lastErrorCode: error.code, lastErrorAction: error.action,
+      }, now);
+      expect(warning).toContain('CLAUDE_MEM_OPENROUTER_BASE_URL');
+      expect(warning).toContain('Restarting will NOT help here');
+      expect(warning).not.toContain('claude-mem restart');
     }
     expect(sent).toBe(0);
   });

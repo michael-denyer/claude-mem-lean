@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { paths } from './paths.js';
 import { loadFromFileOnce } from './hook-settings.js';
+import { HOSTED_SERVICE_REFUSED_CODE } from './openrouter-endpoint.js';
 import { viewerBaseUrl } from './viewer-url.js';
 import { relayedLine, relayedLink } from './relayed-text.js';
 import { logger } from '../utils/logger.js';
@@ -349,6 +350,19 @@ export function recordObserverQuotaCooldown(
         ...(cooldown.notice ? { notice: cooldown.notice } : {}),
       },
     }, filePath, prior);
+  });
+}
+
+/**
+ * End the failure streak of a guard pause whose worker is gone. Without this,
+ * three of them keep session start warning about a pause nothing holds. A
+ * provider's own refusal stays: a restart does not lift it.
+ */
+export function endObserverQuotaGuardPause(filePath: string = defaultHealthFilePath()): void {
+  withFileLedgerLock(filePath, () => {
+    const prior = readObserverHealth(filePath);
+    if (!prior || !isQuotaGuardPause(prior)) return;
+    writeObserverHealth({ ...prior, consecutiveFailures: 0, failingSinceAt: null, streakStartedAt: null }, filePath, prior);
   });
 }
 
@@ -861,7 +875,9 @@ export function renderObserverHealthWarning(
         ? 'Check Claude Settings → Usage for the current usage and reset time.'
         : `Check ${provider} usage settings for the current allowance and reset time.`,
       '',
-      'Restarting does not replenish allowance or clear the persisted cooldown.',
+      guard
+        ? 'Restarting does not replenish allowance: capture pauses again while usage is over the guard thresholds.'
+        : 'Restarting does not replenish allowance or clear the persisted cooldown.',
       '',
       '(Assistant: tell the user about this pause at the start of your first reply.',
       'Relay the reason accurately; do not call a precautionary pause provider exhaustion.',
@@ -913,6 +929,24 @@ export function renderObserverHealthWarning(
       '',
       'Restarting will NOT help here: after a restart the observer asks for the same model',
       'and gets the same refusal.',
+      '',
+      '(Assistant: tell the user about this outage at the very start of your first reply,',
+      'quoting the error and the "What to do" line above. Do NOT suggest restarting the worker.)',
+    ].join('\n');
+  }
+
+  // Nor can a restart change a saved address this build refuses to use.
+  if (state.lastErrorCode === HOSTED_SERVICE_REFUSED_CODE) {
+    return [
+      "⚠️ Heads up: claude-mem can't save memories right now.",
+      '',
+      `The memory observer (provider: ${provider}) is set to an address this build does not use (${sinceText}).`,
+      '',
+      ...renderFailureDetailLines(state, action),
+      '',
+      "Until the setting is changed, nothing from this session — or any other — will be remembered.",
+      '',
+      'Restarting will NOT help here: the worker reads the same setting again.',
       '',
       '(Assistant: tell the user about this outage at the very start of your first reply,',
       'quoting the error and the "What to do" line above. Do NOT suggest restarting the worker.)',

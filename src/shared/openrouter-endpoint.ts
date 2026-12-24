@@ -80,6 +80,8 @@ export function isHostedServiceUrl(url: string): boolean {
   }
 }
 
+/** lastErrorCode of the refusal, so the session-start warning offers no restart. */
+export const HOSTED_SERVICE_REFUSED_CODE = 'hosted_service_refused';
 export const HOSTED_SERVICE_REFUSED_MESSAGE =
   'The saved OpenRouter address is the hosted claude-mem service, which this build does not use. No request was sent.';
 export const HOSTED_SERVICE_REFUSED_ACTION =

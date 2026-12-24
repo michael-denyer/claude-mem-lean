@@ -32,7 +32,9 @@ import {
   isObserverUnhealthy,
   OBSERVER_HEALTH_FILENAME,
   readObserverHealth,
+  recordObserverFailure,
   recordObserverQuotaCooldown,
+  recordObserverSuccess,
 } from '../../src/shared/observer-health.js';
 import { paths } from '../../src/shared/paths.js';
 
@@ -448,6 +450,33 @@ describe('quota cooldown breaker (#3634)', () => {
     restateQuotaPauseAtWorkerStart();
 
     expect(isObserverQuotaCooldownActive(readObserverHealth(healthPath))).toBe(false);
+  });
+
+  it('ends the failure streak of a guard pause at restart, so session start stops warning', () => {
+    const healthPath = join(paths.dataDir(), OBSERVER_HEALTH_FILENAME);
+    recordObserverSuccess(healthPath);
+    for (let failure = 0; failure < 3; failure++) {
+      recordQuotaAbort('claude', 'quota:seven_day:quota_guard', 'Memory capture paused by the Claude usage reserve guard.');
+      recordObserverFailure('claude', { message: 'Memory capture paused by the Claude usage reserve guard.', kind: 'quota_guard' }, healthPath);
+    }
+    expect(isObserverUnhealthy(readObserverHealth(healthPath))).toBe(true);
+
+    simulateWorkerRestartForTesting();
+    restateQuotaPauseAtWorkerStart();
+
+    expect(isObserverUnhealthy(readObserverHealth(healthPath))).toBe(false);
+  });
+
+  it.each(['quota_exhausted', 'auth_invalid', 'setup_required'])('keeps the warning of a %s failure across a restart', (kind) => {
+    const healthPath = join(paths.dataDir(), OBSERVER_HEALTH_FILENAME);
+    recordObserverSuccess(healthPath);
+    for (let failure = 0; failure < 3; failure++) recordObserverFailure('claude', { message: 'refused', kind }, healthPath);
+    const before = readObserverHealth(healthPath);
+
+    simulateWorkerRestartForTesting();
+    restateQuotaPauseAtWorkerStart();
+
+    expect(readObserverHealth(healthPath)).toEqual(before);
   });
 
   it('keeps the notice of a provider refusal the restarted worker still honors', () => {

@@ -5,6 +5,7 @@ import { getCredential } from '../../shared/EnvManager.js';
 import { isOpenRouterApiUrl, resolveOpenRouterChatCompletionsUrl } from '../../shared/openrouter-base-url.js';
 import {
   HOSTED_SERVICE_REFUSED_ACTION,
+  HOSTED_SERVICE_REFUSED_CODE,
   HOSTED_SERVICE_REFUSED_MESSAGE,
   isHostedServiceUrl,
   resolveEffectiveOpenRouterBaseUrl,
@@ -824,6 +825,7 @@ export class OpenRouterProvider extends OpenAICompatibleProvider<OpenRouterConfi
       throw new ClassifiedProviderError(HOSTED_SERVICE_REFUSED_MESSAGE, {
         kind: 'setup_required',
         cause: null,
+        code: HOSTED_SERVICE_REFUSED_CODE,
         action: HOSTED_SERVICE_REFUSED_ACTION,
       });
     }
