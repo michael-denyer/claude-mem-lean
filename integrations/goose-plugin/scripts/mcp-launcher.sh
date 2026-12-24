@@ -4,8 +4,8 @@
 # Resolution order:
 #   1. Explicit CLAUDE_MEM_MCP_ENTRY environment variable
 #   2. Local claude-mem plugin installation (mcp-server.cjs)
-#   3. Globally installed claude-mem CLI
-#   4. npx fallback, unpinned so a later release can replace this server
+# There is no npm fallback: this fork is not on npm, where the name
+# claude-mem is the upstream package.
 
 set -eu
 
@@ -14,6 +14,7 @@ if [ -n "${CLAUDE_MEM_MCP_ENTRY:-}" ] && [ -f "${CLAUDE_MEM_MCP_ENTRY}" ]; then
 fi
 
 for candidate in \
+  "${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs" \
   "${HOME}/.claude-mem/plugin/scripts/mcp-server.cjs" \
   "${HOME}/.agents/plugins/claude-mem/scripts/mcp-server.cjs"; do
   if [ -f "${candidate}" ]; then
@@ -21,8 +22,5 @@ for candidate in \
   fi
 done
 
-if command -v claude-mem >/dev/null 2>&1; then
-  exec claude-mem mcp "$@"
-fi
-
-exec npx -y claude-mem mcp "$@"
+echo "claude-mem: mcp-server.cjs not found. Install claude-mem-lean, or set CLAUDE_MEM_MCP_ENTRY to its plugin/scripts/mcp-server.cjs." >&2
+exit 1

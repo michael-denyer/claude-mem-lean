@@ -106,10 +106,36 @@ class TestGooseOpenPluginManifests(unittest.TestCase):
             self.assertTrue(Path(expanded_cmd).is_file(), f"missing launcher: {expanded_cmd}")
             self.assertTrue(os.access(expanded_cmd, os.X_OK), f"launcher not executable: {expanded_cmd}")
 
-    def test_launcher_does_not_pin_a_claude_mem_version(self) -> None:
-        launcher = (PLUGIN_ROOT / "scripts" / "mcp-launcher.sh").read_text(encoding="utf-8")
-        self.assertNotRegex(launcher, r"claude-mem@\d")
-        self.assertIn("npx -y claude-mem mcp", launcher)
+    def run_launcher(self, home: Path) -> subprocess.CompletedProcess:
+        # Stand-ins for `claude-mem` and `npx`, so a test never starts either one.
+        stubs = home / "stubs"
+        stubs.mkdir()
+        for name in ("claude-mem", "npx"):
+            stub = stubs / name
+            stub.write_text(f"#!/bin/sh\necho 'ran {name}'\n", encoding="utf-8")
+            stub.chmod(0o755)
+        return subprocess.run(
+            ["sh", str(PLUGIN_ROOT / "scripts" / "mcp-launcher.sh")],
+            env={"HOME": str(home), "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_launcher_runs_the_installed_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            server = home / ".claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs"
+            server.parent.mkdir(parents=True)
+            server.write_text("console.log('installed server');\n", encoding="utf-8")
+            result = self.run_launcher(home)
+        self.assertEqual((result.returncode, result.stdout), (0, "installed server\n"))
+
+    def test_launcher_never_downloads_the_upstream_package(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.run_launcher(Path(folder))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("CLAUDE_MEM_MCP_ENTRY", result.stderr)
 
     def test_hooks_json_conforms_to_hooks_mod_rs(self) -> None:
         doc = json.loads((PLUGIN_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
@@ -130,7 +156,7 @@ class TestGooseOpenPluginManifests(unittest.TestCase):
     def test_readme_install_paths_match_this_folder(self) -> None:
         readme = (PLUGIN_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("integrations/goose-plugin", readme)
-        self.assertIn("git clone https://github.com/thedotmack/claude-mem.git", readme)
+        self.assertIn("git clone https://github.com/michael-denyer/claude-mem-lean.git", readme)
         self.assertNotIn("play1/goose/plugin", readme)
 
     def test_mcp_registry_server_json(self) -> None:

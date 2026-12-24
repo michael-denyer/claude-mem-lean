@@ -4,7 +4,7 @@
   "id": "claude-mem",
   "name": "Claude-Mem",
   "version": "1.0.0",
-  "description": "Claude-Mem memory search MCP server for Orca agents. Run npx claude-mem install first so the local worker is available. This plugin adds search only; it does not record Orca sessions.",
+  "description": "Claude-Mem memory search MCP server for Orca agents. Install the claude-mem-lean plugin first so the local worker is available. This plugin adds search only; it does not record Orca sessions.",
   "author": {
     "name": "thedotmack",
     "url": "https://github.com/thedotmack/claude-mem"
@@ -19,8 +19,8 @@
     "mcpServers": [
       {
         "name": "claude-mem",
-        "command": "npx",
-        "args": ["-y", "claude-mem", "mcp"],
+        "command": "sh",
+        "args": ["-c", "exec node \"$HOME/.claude/plugins/marketplaces/michael-denyer/plugin/scripts/mcp-server.cjs\""],
         "env": {
           "CLAUDE_MEM_SCOPE_MODE": "workspace"
         }

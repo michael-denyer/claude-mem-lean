@@ -4,14 +4,20 @@ description: Search Claude-Mem from Goose, and optionally record Goose sessions 
 icon: terminal
 ---
 
-Goose can search memory you already saved after `npx claude-mem install --ide goose`. That command does not record Goose sessions.
+<Note>
+Commands that start with `node dist/npx-cli/index.js` run from a [built checkout](/installation#build-a-checkout) of this fork.
+</Note>
 
-To record Goose sessions, install Claude-Mem first, then copy the Open Plugin from a checkout of the Claude-Mem repository. `npx claude-mem install` does not create `integrations/goose-plugin` in the current directory, and the npm package does not include that folder. Run the copy from the checkout root.
+Goose can search memory you already saved after `node dist/npx-cli/index.js install --ide goose`. That command does not record Goose sessions.
+
+To record Goose sessions, build a checkout, install Claude-Mem from it, then copy the Open Plugin from the checkout root.
 
 ```bash
-npx claude-mem install
-git clone https://github.com/thedotmack/claude-mem.git
-cd claude-mem
+git clone https://github.com/michael-denyer/claude-mem-lean.git
+cd claude-mem-lean
+npm install
+npm run build
+node dist/npx-cli/index.js install
 mkdir -p ~/.agents/plugins
 cp -R integrations/goose-plugin ~/.agents/plugins/claude-mem
 ```
