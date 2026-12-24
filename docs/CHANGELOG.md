@@ -4,6 +4,44 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [17.19.1] - 2026-12-24
+
+This release brings the fork up to upstream claude-mem v17.19.0, makes it local only, and fixes what a review of the fork's own changes found.
+
+### Changes since v13.39.0
+
+- The plugin is now `claude-mem-lean@michael-denyer`. If you still have `claude-mem@thedotmack`, disable it so that only one set of hooks runs.
+- The local worker is the only runtime. This fork has no hosted service, cloud sync, TeamBrain, My Work, usage analytics, reseller endpoint presets, or Postgres and Redis server.
+- Only the `mem-search` and `knowledge-agent` skills ship.
+- The OpenClaw, Cursor and Grok Bot plugin packages are removed. The installer still sets up Cursor.
+
+### Fixes
+
+- Running `install` again keeps your saved provider. An endpoint whose preset was removed keeps its address, key and model. `--model` still sets the model of a Codex provider that is kept.
+- A saved address of the upstream hosted service is refused before anything is sent. The installer, `doctor` and the session-start warning name the setting to change.
+- Memories whose titles are in Japanese, Chinese or Russian, or differ only by a number, no longer collapse into one row at session start.
+- The pause warning goes away when a restart ends a usage-guard pause.
+- Agents are told that claude-mem copies their files only when that setting is on.
+- Codex and Muse Code no longer run a `SubagentStop` hook that did nothing.
+- Messages, help, docs, and the Goose, Orca and CC Switch setups run this fork, not the upstream npm package. They name commands that exist, and Orca and CC Switch follow `CLAUDE_CONFIG_DIR`.
+- The committed worker bundle matches a clean build again.
+
+### Upgrade
+
+```bash
+claude plugin marketplace update michael-denyer
+```
+
+```bash
+claude plugin update claude-mem-lean@michael-denyer
+```
+
+Restart Claude Code afterwards. For other agents, pull and rebuild your checkout, then run `node dist/npx-cli/index.js update`. This fork is not on npm.
+
+### Upstream
+
+See the [upstream changelog](https://github.com/thedotmack/claude-mem/blob/main/docs/CHANGELOG.md) for v13.40.0 through v17.19.0. This fork does not include its hosted features.
+
 ## [17.19.0] - 2026-12-23
 
 ### Your secrets stay out of memory
