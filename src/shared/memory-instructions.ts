@@ -21,9 +21,13 @@ const chineseWorkStateRule = [
   '- 关闭事项：使用完全一致的 task 原文，或 work_state_read 显示的 id：{"close_task_id": <id>}',
   '- 状态：{"<key>": <value>}（以最新值为准，null 清除键，"status": "done" 关闭列表）',
   '- 工作成果（PR、演示文稿、页面、图片、报告）：附上 {"work_product": "https://…" 或 "/absolute/file"}，或 JSON 数组字符串 "[{\\"title\\": \\"<name>\\", \\"url\\": \\"https://…\\"}]"',
-  '- 交付物：结束前写好用户要求的文件并以 work_product 附上。停止时，claude-mem 会将这些文件以及你在源码树外写入的演示文稿、文档、页面、图片或电子表格复制到 ~/.claude-mem/deliverables/<project>/。',
+  '- 交付物：结束前写好用户要求的文件并以 work_product 附上。',
   '- 读取所有列表（包括已关闭的列表）：work_state_read(includeClosed=true)',
 ].join('\n');
+
+// Sent only while capture is on: with it off nothing is copied.
+const DELIVERABLES_COPY_RULE = '- On stop, claude-mem copies deliverables (and any deck, document, page, image or spreadsheet you wrote outside the source tree) to ~/.claude-mem/deliverables/<project>/.';
+const chineseDeliverablesCopyRule = '- 停止时，claude-mem 会将交付物以及你在源码树外写入的演示文稿、文档、页面、图片或电子表格复制到 ~/.claude-mem/deliverables/<project>/。';
 
 const chineseRepoIndexTraceRule = [
   '# 本地代码索引追踪',
@@ -38,7 +42,7 @@ export const WORK_STATE_RULE = [
   '- Close a task with its exact task string, or by the id work_state_read shows: {"close_task_id": <id>}',
   '- State: {"<key>": <value>} (latest value wins; null clears a key; "status": "done" closes the list)',
   '- Work products (PR, deck, page, image, report): attach {"work_product": "https://…" or "/absolute/file"}, or a JSON array string "[{\\"title\\": \\"<name>\\", \\"url\\": \\"https://…\\"}]"',
-  '- Deliverables: write requested files and attach as work_product before finishing; on stop, claude-mem copies them (and any deck, document, page, image or spreadsheet you wrote outside the source tree) to ~/.claude-mem/deliverables/<project>/.',
+  '- Deliverables: write requested files and attach as work_product before finishing.',
   '- Read all lists including closed: work_state_read(includeClosed=true)',
 ].join('\n');
 
@@ -65,10 +69,14 @@ export const CLAUDE_CODE_MCP_INSTRUCTIONS_MAX_CHARS = 4_096;
 export function mcpServerInstructions(options: {
   language?: string;
   workStateEnabled: boolean;
+  deliverablesCaptureEnabled?: boolean;
   memoryInstructionsEnabled: boolean;
   repoIndexEnabled?: boolean;
 }): string {
-  const workStateRule = options.language === 'zh' ? chineseWorkStateRule : WORK_STATE_RULE;
+  const workStateRule = [
+    options.language === 'zh' ? chineseWorkStateRule : WORK_STATE_RULE,
+    options.deliverablesCaptureEnabled ? (options.language === 'zh' ? chineseDeliverablesCopyRule : DELIVERABLES_COPY_RULE) : '',
+  ].filter(Boolean).join('\n');
   const memoryInstructions = options.language === 'zh' ? chineseMemoryInstructions : MEMORY_PLUGIN_INSTRUCTIONS;
   const repoIndexRule = options.language === 'zh' ? chineseRepoIndexTraceRule : REPO_INDEX_TRACE_RULE;
   return [

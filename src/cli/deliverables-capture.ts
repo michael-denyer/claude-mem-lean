@@ -17,6 +17,7 @@ import { copyDeliverableIntoBucket, sha256OfFile } from '../shared/deliverables.
 import { extractTranscriptFileActivity, type TranscriptWorkStateWrite } from '../shared/deliverables-transcript.js';
 import { DELIVERABLE_ERRORS_PER_EVENT, type SpooledDeliverable, type SpooledDeliverablesPayload, type RemoteDeliverablesPayload } from '../shared/hook-spool.js';
 import { usesRemoteHookSpool } from '../shared/hook-spool-remote.js';
+import { isDeliverablesCaptureEnabled } from '../shared/work-state-setting.js';
 import { getWorkerHost } from '../shared/worker-utils.js';
 import { getProjectContext } from '../utils/project-name.js';
 import { fileKind, isWorkProductField } from '../services/work-view/work-product.mjs';
@@ -53,10 +54,6 @@ export const DELIVERABLES_PER_STOP = 50;
 const GIT_TIMEOUT_MS = 5_000;
 /** A title from a work-state field, cut like work-product.mjs cuts titles. */
 const MAX_TITLE = 140;
-
-export function isDeliverablesCaptureEnabled(value: string | undefined): boolean {
-  return String(value ?? '').trim().toLowerCase() !== 'false';
-}
 
 /** The kind My Work shows: work-product.mjs's kind for files a person opens, document for text and markdown, otherwise file. */
 export function deliverableKind(path: string): string {

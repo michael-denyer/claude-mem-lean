@@ -52,7 +52,7 @@ import {
 } from './mcp-tool-visibility.js';
 import { loadFromFileOnce, readLocalApiToken } from '../shared/hook-settings.js';
 import { repoIndexTraceEnabled, repositoryTrace } from '../shared/repository-recall.js';
-import { isWorkStateBatchEnabled, isWorkStateEnabled } from '../shared/work-state-setting.js';
+import { isDeliverablesCaptureEnabled, isWorkStateBatchEnabled, isWorkStateEnabled } from '../shared/work-state-setting.js';
 import { parseWorkStateWriteArgs } from '../shared/work-state-batch.js';
 import { getProjectContext, type ProjectContext } from '../utils/project-name.js';
 import { withCheckoutProjects } from './checkout-search-scope.js';
@@ -1064,6 +1064,7 @@ function createMcpServer(getCwd?: CwdResolver): Server {
   const toolInstructions = mcpServerInstructions({
     language: ModeManager.getInstance().languageForMode(loadFromFileOnce().CLAUDE_MEM_MODE),
     workStateEnabled: workStateRuleIncluded,
+    deliverablesCaptureEnabled: isDeliverablesCaptureEnabled(loadFromFileOnce().CLAUDE_MEM_DELIVERABLES_ENABLED),
     memoryInstructionsEnabled: loadFromFileOnce().CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED !== 'false',
     repoIndexEnabled: repoIndexTraceEnabled(),
   });
