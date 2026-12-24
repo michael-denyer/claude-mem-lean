@@ -16,7 +16,7 @@ const REPO_ROOT = resolve(import.meta.dir, '..', '..');
 const HOOK_DEFINITIONS_PATH = join(REPO_ROOT, 'plugin', 'hooks', 'codex-hooks.json');
 const LAUNCHER_PATH = '/home/someone/.local/bin/claude-mem';
 const WINDOWS_LAUNCHER_PATH = 'C:\\Users\\some one\\AppData\\Local\\claude-mem\\bin\\claude-mem.exe';
-const CLAUDE_MEM_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
+const CLAUDE_MEM_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'PostCompact', 'SubagentStart', 'SessionEnd'];
 
 /** What two other tools already wrote: shared events, a matcher, an event claude-mem does not use. */
 function otherToolsHooks() {

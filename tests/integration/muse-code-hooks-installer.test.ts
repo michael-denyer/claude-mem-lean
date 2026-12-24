@@ -61,7 +61,7 @@ const withInstallPaths = (overrides: Record<string, unknown>, run: () => void) =
 
 const BUN = '/usr/local/bin/bun';
 const WORKER = '/plugin/scripts/worker-service.cjs';
-const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
+const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SubagentStart', 'SessionEnd'];
 const USER_HOOK = { matcher: 'bash', hooks: [{ type: 'command', command: '/usr/bin/audit --log', timeout: 5 }] };
 const USER_WORKER_HOOK = { matcher: '*', hooks: [{ type: 'command', command: `echo "${WORKER}" start` }] };
 
@@ -87,7 +87,6 @@ describe('Muse Code hook building and merge', () => {
       { matcher: '*', type: 'command', command: run('hook muse-code observation'), timeout: 120 },
       { matcher: '*', type: 'command', command: run('hook muse-code summarize'), timeout: 120 },
       { matcher: '*', type: 'command', command: run('hook muse-code subagent-context'), timeout: 20 },
-      { matcher: '*', type: 'command', command: run('hook muse-code subagent-stop'), timeout: 30 },
       { matcher: '*', type: 'command', command: run('hook muse-code session-end'), timeout: 30 },
     ]);
   });
@@ -401,10 +400,10 @@ describe('readMuseCodeStatus and checkMuseCodeStatus', () => {
 
   test('incomplete names the missing events and the MCP server', () => {
     const settings = fullSettings();
-    delete (settings.hooks as Record<string, unknown>).SubagentStop;
+    delete (settings.hooks as Record<string, unknown>).SubagentStart;
     settings.hooks.SessionStart = settings.hooks.SessionStart.slice(0, 1);
     delete (settings.mcpServers as Record<string, unknown>)['claude-mem'];
-    expect(statusOf(settings)).toEqual({ status: 'incomplete', detail: 'missing SessionStart, SubagentStop, the claude-mem MCP server' });
+    expect(statusOf(settings)).toEqual({ status: 'incomplete', detail: 'missing SessionStart, SubagentStart, the claude-mem MCP server' });
   });
 
   test('not installed with no file, or with only user hooks and servers', () => {

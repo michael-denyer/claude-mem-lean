@@ -66,10 +66,9 @@ Start a new Muse session so Muse reads the new settings.
 | `PostToolUseFailure` | `observation` | recorded as a failed tool call with Muse's `error` text |
 | `Stop` | `summarize` | uses `last_assistant_message` |
 | `SubagentStart` | `subagent-context` | a subagent starts with your memory timeline, as the main session does |
-| `SubagentStop` | `subagent-stop` | |
 | `SessionEnd` | `session-end` | |
 
-Each hook is a shell command (the Bun runtime plus the worker script, both quoted), uses the matcher `*` (except `PreToolUse`, which uses `^read_file$`), and has its own `timeout` in seconds: 60 for the worker start and context, 15 for `session-init` and `file-context`, 120 for `observation` and `summarize`, 20 for `subagent-context`, and 30 for `subagent-stop` and `session-end`.
+Each hook is a shell command (the Bun runtime plus the worker script, both quoted), uses the matcher `*` (except `PreToolUse`, which uses `^read_file$`), and has its own `timeout` in seconds: 60 for the worker start and context, 15 for `session-init` and `file-context`, 120 for `observation` and `summarize`, 20 for `subagent-context`, and 30 for `session-end`.
 
 ### Tool names
 
