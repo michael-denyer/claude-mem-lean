@@ -38,6 +38,21 @@ describe('Committed plugin bundles', () => {
     expect(conflictMarkerSearch.status).toBe(1);
   });
 
+  it('bundle no source from outside the repository', () => {
+    // Node looks for packages in parent folders too, so a build in a nested worktree can pick up another checkout's.
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: projectRoot, encoding: 'utf-8', maxBuffer: 256 * 1024 * 1024 });
+    const maps = git('ls-tree', '-r', '--name-only', 'HEAD', '--', 'plugin')
+      .split('\n')
+      .filter((trackedPath) => trackedPath.endsWith('.map'));
+    expect(maps).toContain('plugin/scripts/worker-dependencies.cjs.map');
+    const outside = maps.flatMap((mapPath) =>
+      (JSON.parse(git('show', 'HEAD:' + mapPath)).sources as string[])
+        .filter((source) => path.posix.join(path.posix.dirname(mapPath), source).startsWith('../'))
+        .map((source) => mapPath + ': ' + source));
+    expect(outside).toEqual([]);
+  });
+
   it('include the worker bundle in the syntax check', () => {
     expect(committedPluginScripts).toContain('plugin/scripts/worker-service.cjs');
   });

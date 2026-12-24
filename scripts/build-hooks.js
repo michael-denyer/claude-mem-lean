@@ -682,6 +682,9 @@ async function buildHooks() {
       // SDK shares it with the worker's schemas. The self-contained bundle test
       // (tests/infrastructure/worker-bundle-self-contained.test.ts) guards this.
       alias: { 'zod/v4': 'zod' },
+      // debug asks for this undeclared package in a try/catch. A build in a worktree
+      // inside another checkout found that checkout's copy and bundled it.
+      external: ['supports-color'],
       minify: true,
       ...SOURCEMAP_OPTS,
       ...workerLocationOptions,
