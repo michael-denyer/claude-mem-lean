@@ -109,7 +109,7 @@ export const SETTINGS_SCHEMA = {
   CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED: field('next-session', "Memory instructions",
     "Add memory-search guidance to the MCP instructions and the Rules + Tools file.", boolean),
   CLAUDE_MEM_WELCOME_HINT_ENABLED: field('next-session', "Welcome hint",
-    "Show the welcome hint for projects with no observations and allow eligible Claude-Mem messages at startup.", boolean),
+    "Show the welcome hint for projects with no observations.", boolean),
   CLAUDE_MEM_OBSERVER_ENABLED: field('record-and-summarize', 'Memory capture',
     'Generate new observations and session summaries with the selected AI provider. Turn this off to stop those capture calls; existing memories, search, and SessionStart context remain available.', boolean),
   CLAUDE_MEM_PROVIDER: field('record-and-summarize', 'AI Provider',

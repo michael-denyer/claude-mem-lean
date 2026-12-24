@@ -8,12 +8,8 @@ description: "Access 100+ AI models through OpenRouter's unified API and run obs
 Claude-mem supports [OpenRouter](https://openrouter.ai) as an alternative provider for observation extraction. OpenRouter provides a unified API to access 100+ models from different providers including Google, Meta, Mistral, DeepSeek, and many others.
 
 <Tip>
-**Memory runs off-plan**: With OpenRouter (or the claude-mem observer, which runs on this provider), observation extraction happens off your Claude plan — so memory work never shares your plan usage.
+**Memory runs off-plan**: With OpenRouter, observation extraction happens off your Claude plan — so memory work never shares your plan usage.
 </Tip>
-
-<Note>
-**claude-mem observer**: When you sign in during `npx claude-mem install` and choose the claude-mem observer, claude-mem configures this provider for you automatically with a provisioned key — no manual setup needed. The rest of this page covers bringing your own OpenRouter key.
-</Note>
 
 ## Why Use OpenRouter?
 
@@ -76,9 +72,9 @@ All free models support:
 | `CLAUDE_MEM_OPENROUTER_API_KEY` | string | — | Your OpenRouter API key |
 | `CLAUDE_MEM_OPENROUTER_MODEL` | string or array | `nvidia/nemotron-3.5-super-vl:free` | Model identifier, or a list to fall back through (see [Model fallbacks](#model-fallbacks)) |
 | `CLAUDE_MEM_OPENROUTER_BASE_URL` | string | — | Optional: custom OpenAI-compatible base URL, set in the settings file or environment only (see [Custom OpenAI-compatible gateways](#custom-openai-compatible-gateways)) |
-| `CLAUDE_MEM_OPENROUTER_SITE_URL` | string | — | Optional: URL for analytics attribution |
+| `CLAUDE_MEM_OPENROUTER_SITE_URL` | string | — | Optional: your own app's URL, sent to OpenRouter as `HTTP-Referer`. Empty sends nothing |
 | `CLAUDE_MEM_OPENROUTER_REASONING_EFFORT` | `none`, `minimal`, `low`, `medium`, `high` | — | Optional: reasoning effort for openrouter.ai models. `none` turns reasoning off, the fix for a model that spends the output budget thinking and answers with nothing. Every other value is sent as a reasoning token cap (`reasoning.max_tokens`: 455, 1,024, 4,096 or 16,384 tokens, matching OpenRouter's effort shares at the default 4,096-token answer cap) and added to `max_tokens`, so thinking cannot use the answer's budget. Summary turns cap a set effort at `low`. Unset sends nothing. Never sent to custom base URLs or the claude-mem observer |
-| `CLAUDE_MEM_OPENROUTER_APP_NAME` | string | `claude-mem` | Optional: App name for analytics |
+| `CLAUDE_MEM_OPENROUTER_APP_NAME` | string | — | Optional: your own app's name, sent to OpenRouter as `X-Title`. Empty sends nothing |
 | `CLAUDE_MEM_OPENROUTER_TEMPERATURE` | Number, 0–2 | Unset (0.3) | Optional worker sampling temperature, e.g. `0.7` or `"0.7"`. Settings file or environment; environment takes precedence. Overrides extra-body temperature when set. Blank or invalid values preserve existing behavior |
 | `CLAUDE_MEM_OPENROUTER_EXTRA_BODY` | JSON object | — | Optional: extra request fields (see [Extra request fields](#extra-request-fields)). Settings file or environment only |
 | `CLAUDE_MEM_OPENROUTER_OBSERVATION_BATCH_SIZE` | integer, 1–32 | `1` | Optional: queued observations to combine per request (see [Observation batching](#observation-batching)). Settings file or environment only |
@@ -178,7 +174,6 @@ As an environment variable it is the same object as a string: `CLAUDE_MEM_OPENRO
 
 - The value must be a JSON object. Anything else is ignored with a warning in the worker log.
 - It cannot replace `model`, `models`, `messages`, `stream`, `max_tokens` or `max_completion_tokens`. Those fields are dropped with a warning. Set the output cap with `CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS`.
-- It is never sent to the claude-mem observer.
 - When `CLAUDE_MEM_OPENROUTER_REASONING_EFFORT` is set, it decides `reasoning` and the extra body's `reasoning` field is ignored.
 - Set it in `~/.claude-mem/settings.json` or the environment. The settings UI and API do not write it.
 
@@ -195,7 +190,7 @@ By default the observer sends one queued tool event per request. When events arr
 
 The observer takes up to that many events already waiting in the session's queue, without waiting to fill a batch. A different prompt number, agent ID/type, working directory or a summary request ends the batch, and appended events must fit within twice the model's per-field character cap. A large event that needs condensation waits for its own turn, and an event carrying images also waits for its own turn. The default is `1`; values outside the integer range 1–32 use that default. Set it in `~/.claude-mem/settings.json` or the environment; an environment variable overrides the file, and the settings UI does not write it.
 
-This applies to every endpoint the provider serves: openrouter.ai, the claude-mem observer and a custom `CLAUDE_MEM_OPENROUTER_BASE_URL`. The [batching trade-offs](/usage/openai-compatible-provider#observation-batching) documented for the OpenAI-compatible provider are the same here: the model may combine related findings, returned observations share the batch's file evidence and attribution, and an invalid reply keeps the existing one-retry-then-discard policy for the whole batch.
+This applies to every endpoint the provider serves: openrouter.ai and a custom `CLAUDE_MEM_OPENROUTER_BASE_URL`. The [batching trade-offs](/usage/openai-compatible-provider#observation-batching) documented for the OpenAI-compatible provider are the same here: the model may combine related findings, returned observations share the batch's file evidence and attribution, and an invalid reply keeps the existing one-retry-then-discard policy for the whole batch.
 
 ## Model Selection Guide
 
@@ -346,8 +341,6 @@ OpenRouter uses an OpenAI-compatible REST API:
 **Headers**:
 ```
 Authorization: Bearer {apiKey}
-HTTP-Referer: https://github.com/thedotmack/claude-mem
-X-Title: claude-mem
 Content-Type: application/json
 ```
 
@@ -368,7 +361,7 @@ Content-Type: application/json
 
 | Feature | Claude (SDK) | Gemini | OpenRouter |
 |---------|-------------|--------|------------|
-| **Plan usage** | Shares your Claude plan | Off-plan (your Gemini key) | Off-plan (your OpenRouter credit or the claude-mem observer) |
+| **Plan usage** | Shares your Claude plan | Off-plan (your Gemini key) | Off-plan (your OpenRouter credit) |
 | **Models** | Claude only | Gemini only | 100+ models |
 | **Quality** | Highest | High | Varies by model |
 | **Rate limits** | Based on tier | 5-4000 RPM | Varies by model |
@@ -376,7 +369,7 @@ Content-Type: application/json
 | **Setup** | Automatic | API key required | API key required |
 
 <Tip>
-**Recommendation**: The claude-mem observer (chosen at install) is the easiest way to run memory off-plan. Bringing your own key? Start with the free `nvidia/nemotron-3.5-super-vl:free` model. If you need higher quality or encounter rate limits, switch to a premium model or the Claude provider.
+**Recommendation**: Start with the free `nvidia/nemotron-3.5-super-vl:free` model. If you need higher quality or encounter rate limits, switch to a premium model or the Claude provider.
 </Tip>
 
 ## Next Steps

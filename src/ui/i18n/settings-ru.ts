@@ -204,7 +204,7 @@ export const settingsRu: Record<string, string> & MeaningSearchTranslations = {
   "In a git checkout, leave memories made on your other unmerged local branches out of startup context and search. Merged, deleted and non-git work stays visible.": "В git-репозитории воспоминания из других ваших неслитых локальных веток не попадают в стартовый контекст и поиск. Слитая, удалённая и не связанная с git работа остаётся видимой.",
   "Add memory-search guidance to the MCP instructions and the Rules + Tools file.": "Добавляет правила поиска по памяти в инструкции MCP и файл Rules + Tools.",
   "Welcome hint": "Приветственная подсказка",
-  "Show the welcome hint for projects with no observations and allow eligible Claude-Mem messages at startup.": "Показывает приветственную подсказку для проектов без наблюдений и разрешает подходящие сообщения Claude-Mem при запуске.",
+  "Show the welcome hint for projects with no observations.": "Показывает приветственную подсказку для проектов без наблюдений.",
   "Claude": "Claude",
   "Provider by source": "Провайдер по источнику",
   "Map session sources to providers in JSON. Leave blank to use the selected provider for every source.": "Задайте провайдеров для источников сеансов в JSON. Если поле пустое, для всех источников используется выбранный провайдер.",
